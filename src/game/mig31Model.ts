@@ -14,6 +14,9 @@ export interface Mig31Rig {
   canopyMesh: THREE.Mesh;
   pilotGroup: THREE.Group;
   gearGroup: THREE.Group;
+  noseGearPivot: THREE.Group;
+  leftMainGearPivot: THREE.Group;
+  rightMainGearPivot: THREE.Group;
   missileMeshes: THREE.Group[];
   leftWingtipLocal: THREE.Vector3;
   rightWingtipLocal: THREE.Vector3;
@@ -370,19 +373,28 @@ export function createMig31Model(
   const strutGeo = track(new THREE.CylinderGeometry(0.06, 0.06, 1.02, 8));
   const tireGeo = track(new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12).rotateZ(Math.PI / 2));
 
+  const noseGearPivot = new THREE.Group();
+  noseGearPivot.position.set(0, -0.34, -4.45);
   const noseStrut = new THREE.Mesh(strutGeo, darkSteelMat);
-  noseStrut.position.set(0, -0.84, -4.45);
+  noseStrut.position.set(0, -0.5, 0);
   const noseTire = new THREE.Mesh(tireGeo, tireMat);
-  noseTire.position.set(0, -1.32, -4.45);
-  gearGroup.add(noseStrut, noseTire);
+  noseTire.position.set(0, -0.98, 0);
+  noseGearPivot.add(noseStrut, noseTire);
+  gearGroup.add(noseGearPivot);
 
-  for (const side of [-1, 1]) {
+  const buildMainGearPivot = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 1.55, -0.34, 1.55);
     const strut = new THREE.Mesh(strutGeo, darkSteelMat);
-    strut.position.set(side * 1.55, -0.84, 1.55);
+    strut.position.set(0, -0.5, 0);
     const tire = new THREE.Mesh(tireGeo, tireMat);
-    tire.position.set(side * 1.55, -1.32, 1.55);
-    gearGroup.add(strut, tire);
-  }
+    tire.position.set(0, -0.98, 0);
+    pivot.add(strut, tire);
+    gearGroup.add(pivot);
+    return pivot;
+  };
+  const leftMainGearPivot = buildMainGearPivot(-1);
+  const rightMainGearPivot = buildMainGearPivot(1);
   root.add(gearGroup);
 
   return {
@@ -398,6 +410,9 @@ export function createMig31Model(
     canopyMesh,
     pilotGroup,
     gearGroup,
+    noseGearPivot,
+    leftMainGearPivot,
+    rightMainGearPivot,
     missileMeshes,
     leftWingtipLocal: new THREE.Vector3(-6.2, 0.32, 3.8),
     rightWingtipLocal: new THREE.Vector3(6.2, 0.32, 3.8),
@@ -429,9 +444,22 @@ export function updateMig31RigAnimation(
   rig.leftRudder.rotation.y = -yawInput * 0.4;
   rig.rightRudder.rotation.y = -yawInput * 0.4;
 
-  rig.gearGroup.visible = gearAmount > 0.03;
+  const g = THREE.MathUtils.clamp(gearAmount, 0, 1);
+  const retract = 1 - g;
+  rig.gearGroup.visible = g > 0.03;
   if (rig.gearGroup.visible) {
-    rig.gearGroup.scale.setScalar(gearAmount);
+    const tuckScale = THREE.MathUtils.clamp(g * 1.45, 0.25, 1);
+    rig.noseGearPivot.rotation.x = -retract * 1.48;
+    rig.noseGearPivot.position.y = -0.34 + retract * 0.28;
+    rig.noseGearPivot.scale.setScalar(tuckScale);
+
+    rig.leftMainGearPivot.rotation.z = retract * 1.42;
+    rig.leftMainGearPivot.position.y = -0.34 + retract * 0.28;
+    rig.leftMainGearPivot.scale.setScalar(tuckScale);
+
+    rig.rightMainGearPivot.rotation.z = -retract * 1.42;
+    rig.rightMainGearPivot.position.y = -0.34 + retract * 0.28;
+    rig.rightMainGearPivot.scale.setScalar(tuckScale);
   }
 
   for (let i = 0; i < rig.missileMeshes.length; i++) {

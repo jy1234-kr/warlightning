@@ -1,0 +1,19 @@
+name = "falcon-strike"
+main = "src/worker.ts"
+compatibility_date = "2026-03-01"
+
+[assets]
+directory = "dist"
+binding = "ASSETS"
+
+[[durable_objects.bindings]]
+name = "COMBAT_ROOM"
+class_name = "CombatRoomDO"
+
+[[durable_objects.bindings]]
+name = "ROOM_REGISTRY"
+class_name = "RoomRegistryDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CombatRoomDO", "RoomRegistryDO"]

@@ -107,7 +107,6 @@ export class FlightAudioEngine {
     isLocked: boolean,
     incomingWarning: boolean,
     incomingSeeker: 'IR' | 'RADAR' = 'IR',
-    gEffectLevel = 0,
   ): void {
     if (!this.initialized || !this.ctx || !this.jetGain || !this.jetFilter || !this.burnerGain || !this.lockGain || !this.lockOsc) {
       return;
@@ -115,8 +114,7 @@ export class FlightAudioEngine {
 
     const now = this.ctx.currentTime;
     if (this.masterGain) {
-      const muffle = Math.max(0.18, 1 - Math.abs(gEffectLevel) * 0.72);
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.45 * muffle, now, 0.08);
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.45, now, 0.08);
     }
 
     if (!active) {
@@ -312,22 +310,6 @@ export class FlightAudioEngine {
       osc.start(t0);
       osc.stop(t0 + 0.12);
     });
-  }
-
-  public playGLocTone(): void {
-    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(92, now);
-    osc.frequency.exponentialRampToValueAtTime(34, now + 0.45);
-    gain.gain.setValueAtTime(0.24, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.5);
   }
 
   public playGearToggle(): void {

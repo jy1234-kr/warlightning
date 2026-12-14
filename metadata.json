@@ -1,6 +1,6 @@
 {
   "name": "Falcon Strike",
-  "description": "3D multiplayer F-16C aerial combat game with real-time WebSocket dogfighting, missile lock-on, and tactical HUD.",
+  "description": "3D multiplayer aerial & ground combat game featuring F-16C, F/A-18C, F-15C, Rafale, Typhoon, KF-21, Su-27, MiG-31, A-10C, B-52, cockpit view, tactical map, and Cloudflare Workers + Durable Objects multiplayer.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

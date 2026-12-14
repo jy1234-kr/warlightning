@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Check, Play, RotateCcw, Users, Plane, Shield, Bomb, Trophy, MapPin } from 'lucide-react';
+import { Copy, Check, Play, RotateCcw, Users, Plane, Shield, Bomb, Trophy, MapPin, Shuffle, Sliders } from 'lucide-react';
 import { AerialCombatEngine, type HudTelemetry } from './game/engine';
 import { HudOverlay } from './components/HudOverlay';
+import { TacticalMapModal } from './components/TacticalMapModal';
 import {
   AIRCRAFT_LOADOUTS,
+  FLYABLE_AIRCRAFT,
   MAX_BASE_HP,
   getLoadoutPreset,
   getUnitNameKo,
   getWeaponNameKo,
   getWeaponShortKo,
+  type BotAssignmentMode,
   type GameMode,
   type LoadoutId,
   type RoomSummary,
@@ -20,6 +23,7 @@ const INITIAL_HUD: HudTelemetry = {
   phase: 'TITLE',
   cameraMode: 'CHASE',
   gameMode: 'FULL_WARFARE',
+  botAssignmentMode: 'RANDOM',
   scoreLimit: 30,
   masterMode: 'NAV',
   unitType: 'F16',
@@ -29,6 +33,8 @@ const INITIAL_HUD: HudTelemetry = {
   bombKind: null,
   onGround: true,
   gearDown: true,
+  takeoffBlocked: false,
+  mapOpen: false,
   stealthLowAlt: true,
   invertPitch: false,
   aaZoom: false,
@@ -60,17 +66,12 @@ const INITIAL_HUD: HudTelemetry = {
   peakG: 1.0,
   maxPosG: 9.0,
   maxNegG: -3.0,
-  gEffect: 0,
-  gLockActive: false,
-  gLockTimer: 0,
   fuelPct: 100,
   fuelKg: 3200,
   maxFuelKg: 3200,
   bingoFuel: false,
   engineFlameout: false,
   refueling: false,
-  evasiveActive: false,
-  evasiveLabel: '',
   throttle: 0,
   afterburner: false,
   cannonHeat: 0,
@@ -118,7 +119,10 @@ const INITIAL_HUD: HudTelemetry = {
   targets: [],
   radarBlips: [],
   rwrThreats: [],
+  playerPos: { x: 0, y: 13.56, z: 6800 },
   players: [],
+  vehicles: [],
+  missilesList: [],
   killFeed: [],
   shootdownLog: [],
   muted: false,
@@ -126,9 +130,15 @@ const INITIAL_HUD: HudTelemetry = {
 
 const UNIT_OPTIONS: Array<{ id: UnitType; label: string; sub: string; accent: string }> = [
   { id: 'F16', label: 'F-16C', sub: '다목적 전투기', accent: 'sky' },
+  { id: 'FA18', label: 'F/A-18C', sub: '함재 전투공격기', accent: 'sky' },
+  { id: 'F15C', label: 'F-15C', sub: '제공 우세 전투기', accent: 'cyan' },
+  { id: 'RAFALE', label: '라팔', sub: '델타익 다목적기', accent: 'indigo' },
+  { id: 'TYPHOON', label: '타이푼', sub: '유럽 제공전투기', accent: 'cyan' },
+  { id: 'KF21', label: 'KF-21', sub: '보라매 차세대', accent: 'sky' },
   { id: 'A10', label: 'A-10C', sub: '근접지원 공격기', accent: 'amber' },
   { id: 'SU27', label: 'Su-27', sub: '제공 플랭커', accent: 'cyan' },
   { id: 'MIG31', label: 'MiG-31', sub: '고속 요격기', accent: 'indigo' },
+  { id: 'B52', label: 'B-52', sub: '전략 폭격기', accent: 'amber' },
   { id: 'AA_VEHICLE', label: '자주대공포', sub: '지상 대공방어', accent: 'emerald' },
 ];
 
@@ -186,6 +196,9 @@ export default function App() {
   const [runwayChoice, setRunwayChoice] = useState<number>(0);
   const [invertPitch, setInvertPitch] = useState(false);
   const [fillBots, setFillBots] = useState(true);
+  const [botAssignmentMode, setBotAssignmentMode] = useState<BotAssignmentMode>('RANDOM');
+  const [botUnitsBlue, setBotUnitsBlue] = useState<UnitType[]>(['F16', 'FA18', 'F15C', 'KF21']);
+  const [botUnitsRed, setBotUnitsRed] = useState<UnitType[]>(['SU27', 'MIG31', 'RAFALE', 'TYPHOON']);
   const [activeRooms, setActiveRooms] = useState<RoomSummary[]>([]);
   const [copiedInvite, setCopiedInvite] = useState(false);
 
@@ -240,6 +253,9 @@ export default function App() {
       runwayIndex: runwayChoice,
       invertPitch,
       fillBots,
+      botAssignmentMode,
+      botUnitsBlue,
+      botUnitsRed,
     });
   };
 
@@ -247,7 +263,7 @@ export default function App() {
     if (hud.phase !== 'TITLE') return;
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT') {
+      if (tag === 'INPUT' || tag === 'SELECT') {
         if (e.code === 'Enter') handleLaunch();
         return;
       }
@@ -287,17 +303,25 @@ export default function App() {
       'Shift/W 이륙가속',
       '마우스/WASD 기동',
       `Space ${getWeaponShortKo(activeLoadout.cannonWeapon)}`,
-      `${unitChoice === 'A10' ? 'R' : 'F'} ${getWeaponShortKo(activeLoadout.irMissileKind)}`,
     ];
+    if (activeLoadout.maxIrMissiles > 0) {
+      parts.push(`${unitChoice === 'A10' ? 'R' : 'F'} ${getWeaponShortKo(activeLoadout.irMissileKind)}`);
+    }
     if (activeLoadout.radarMissileKind) {
       parts.push(`R ${getWeaponShortKo(activeLoadout.radarMissileKind)}`);
     }
     if (activeLoadout.bombKind) {
-      parts.push(`${unitChoice === 'A10' ? 'B/F' : 'B'} ${getWeaponShortKo(activeLoadout.bombKind)}`);
+      parts.push(`${unitChoice === 'A10' || unitChoice === 'B52' ? 'B/F' : 'B'} ${getWeaponShortKo(activeLoadout.bombKind)}`);
     }
-    parts.push('V 회피기동 · G 착륙장치(착륙 보급) · T 표적전환 · X 플레어 · Z 채프 · Ctrl 에어브레이크');
+    parts.push('C 1인칭 조종석 · M 전술지도 · G 착륙장치 · X 플레어 · Z 채프 · N 음소거');
     return parts.join(' · ');
   };
+
+  const teamRunways = hud.runways.filter((r) => r.team === hud.team);
+  const mainRw = teamRunways.find((r) => r.isMain);
+  const fwdRw = teamRunways.find((r) => !r.isMain);
+  const mainRwDestroyed = Boolean(mainRw && (mainRw.hp <= 0 || mainRw.destructionPct >= 100));
+  const fwdRwDestroyed = Boolean(fwdRw && (fwdRw.hp <= 0 || fwdRw.destructionPct >= 100));
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#09111a]">
@@ -305,9 +329,9 @@ export default function App() {
 
       {/* Title Screen */}
       {hud.phase === 'TITLE' && (
-        <div className="absolute inset-0 flex flex-col justify-between p-4 md:p-7 pointer-events-none">
-          <div className="max-w-xl">
-            <svg viewBox="0 0 500 100" className="w-full max-w-[420px] drop-shadow-md">
+        <div className="absolute inset-0 flex flex-col justify-between p-4 md:p-6 pointer-events-none overflow-y-auto">
+          <div className="max-w-xl shrink-0">
+            <svg viewBox="0 0 540 96" className="w-full max-w-[440px] drop-shadow-md">
               <path d="M12 24 L38 24 L48 12 L24 12 Z M4 38 L52 38 L46 46 L10 46 Z" fill="#38bdf8" />
               <text
                 x="66"
@@ -320,21 +344,21 @@ export default function App() {
               >
                 FALCON STRIKE
               </text>
-              <line x1="66" y1="54" x2="465" y2="54" stroke="#38bdf8" strokeOpacity="0.55" strokeWidth="1.5" />
+              <line x1="66" y1="54" x2="520" y2="54" stroke="#38bdf8" strokeOpacity="0.55" strokeWidth="1.5" />
               <text
                 x="66"
-                y="74"
+                y="73"
                 fill="#cbd5e1"
                 fontFamily="JetBrains Mono, monospace"
-                fontSize="11.5"
-                letterSpacing="1.5"
+                fontSize="10.5"
+                letterSpacing="1"
               >
-                F-16C · A-10C · Su-27 · MiG-31 · 자주대공포
+                F-16C · F/A-18C · F-15C · 라팔 · 타이푼 · KF-21 · Su-27 · MiG-31 · A-10C · B-52
               </text>
             </svg>
           </div>
 
-          <div className="w-full max-w-2xl pointer-events-auto flex flex-col gap-2">
+          <div className="w-full max-w-3xl pointer-events-auto flex flex-col gap-2 my-auto">
             <div className="bg-[#09111a]/92 border border-slate-700/80 rounded p-4 flex flex-col gap-3">
               {/* Server Game Mode Selector */}
               <div>
@@ -360,31 +384,31 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 5-Unit Selector */}
+              {/* 11-Unit Selector */}
               <div>
                 <div className="font-mono-hud text-[10px] tracking-widest text-slate-400 mb-1.5">
-                  출격 기체 / 대공 차량 선택
+                  출격 기체 / 대공 차량 선택 (11종)
                 </div>
-                <div className="grid grid-cols-5 gap-1.5 font-mono-hud text-xs">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 font-mono-hud text-xs">
                   {UNIT_OPTIONS.map((u) => (
                     <button
                       key={u.id}
                       type="button"
                       onClick={() => handleSelectUnit(u.id)}
-                      className={`flex flex-col items-center justify-center py-2 px-1 rounded border cursor-pointer ${unitButtonClasses(
+                      className={`flex flex-col items-center justify-center py-1.5 px-1 rounded border cursor-pointer ${unitButtonClasses(
                         unitChoice === u.id,
                         u.accent,
                       )}`}
                     >
                       {u.id === 'AA_VEHICLE' ? (
                         <Shield className="w-3.5 h-3.5 mb-0.5" />
-                      ) : u.id === 'A10' ? (
+                      ) : u.id === 'A10' || u.id === 'B52' ? (
                         <Bomb className="w-3.5 h-3.5 mb-0.5" />
                       ) : (
                         <Plane className="w-3.5 h-3.5 mb-0.5" />
                       )}
                       <span className="text-[11px] leading-tight">{u.label}</span>
-                      <span className="text-[9px] opacity-75">{u.sub}</span>
+                      <span className="text-[8.5px] opacity-75">{u.sub}</span>
                     </button>
                   ))}
                 </div>
@@ -527,6 +551,94 @@ export default function App() {
                 </div>
               </div>
 
+              {/* AI Bot Aircraft Random / Manual Assignment */}
+              {fillBots && (
+                <div className="border-t border-slate-800 pt-2.5 flex flex-col gap-2 font-mono-hud text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] tracking-widest text-slate-400">
+                      AI 편대 기체 배정 방식
+                    </span>
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setBotAssignmentMode('RANDOM')}
+                        className={`flex items-center gap-1 px-2 py-1 rounded border cursor-pointer ${
+                          botAssignmentMode === 'RANDOM'
+                            ? 'bg-sky-950/80 border-sky-400 text-sky-200 font-bold'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <Shuffle className="w-3 h-3" />
+                        <span>랜덤 배정</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBotAssignmentMode('MANUAL')}
+                        className={`flex items-center gap-1 px-2 py-1 rounded border cursor-pointer ${
+                          botAssignmentMode === 'MANUAL'
+                            ? 'bg-amber-950/80 border-amber-400 text-amber-200 font-bold'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <Sliders className="w-3 h-3" />
+                        <span>수동 기종 지정</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {botAssignmentMode === 'MANUAL' && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 bg-slate-900/70 border border-slate-800 rounded p-2">
+                      <div>
+                        <div className="text-[10px] text-sky-300 font-bold mb-1">BLUE AI 편대</div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {botUnitsBlue.map((u, idx) => (
+                            <select
+                              key={`blue-bot-${idx}`}
+                              value={u}
+                              onChange={(e) => {
+                                const next = [...botUnitsBlue];
+                                next[idx] = e.target.value as UnitType;
+                                setBotUnitsBlue(next);
+                              }}
+                              className="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[10.5px] text-slate-200 focus:outline-none focus:border-sky-400"
+                            >
+                              {FLYABLE_AIRCRAFT.map((air) => (
+                                <option key={air} value={air}>
+                                  B{idx + 1}: {getUnitNameKo(air)}
+                                </option>
+                              ))}
+                            </select>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-rose-300 font-bold mb-1">RED AI 편대</div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {botUnitsRed.map((u, idx) => (
+                            <select
+                              key={`red-bot-${idx}`}
+                              value={u}
+                              onChange={(e) => {
+                                const next = [...botUnitsRed];
+                                next[idx] = e.target.value as UnitType;
+                                setBotUnitsRed(next);
+                              }}
+                              className="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[10.5px] text-slate-200 focus:outline-none focus:border-rose-400"
+                            >
+                              {FLYABLE_AIRCRAFT.map((air) => (
+                                <option key={air} value={air}>
+                                  R{idx + 1}: {getUnitNameKo(air)}
+                                </option>
+                              ))}
+                            </select>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {activeRooms.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800">
                   <span className="font-mono-hud text-[10px] text-slate-400">진행 중인 서버:</span>
@@ -569,7 +681,16 @@ export default function App() {
           hud={hud}
           onCycleCamera={() => engineRef.current?.cycleCamera()}
           onToggleMute={() => engineRef.current?.toggleMute()}
+          onOpenMap={() => engineRef.current?.toggleMapView()}
           onPause={() => engineRef.current?.setPhase('PAUSED')}
+        />
+      )}
+
+      {/* 'M' Key Tactical Map Modal */}
+      {hud.phase === 'PLAYING' && hud.mapOpen && !hud.matchWinner && (
+        <TacticalMapModal
+          hud={hud}
+          onClose={() => engineRef.current?.toggleMapView(false)}
         />
       )}
 
@@ -705,25 +826,31 @@ export default function App() {
               <div className="flex gap-1.5">
                 <button
                   type="button"
+                  disabled={mainRwDestroyed}
                   onClick={() => setRunwayChoice(0)}
-                  className={`px-2 py-1 rounded border cursor-pointer ${
-                    runwayChoice === 0
-                      ? 'bg-sky-950 border-sky-400 text-sky-200'
-                      : 'bg-slate-900 border-slate-700 text-slate-400'
+                  className={`px-2 py-1 rounded border ${
+                    mainRwDestroyed
+                      ? 'bg-rose-950/60 border-rose-700 text-rose-300 opacity-70 cursor-not-allowed'
+                      : runwayChoice === 0
+                        ? 'bg-sky-950 border-sky-400 text-sky-200 cursor-pointer'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 cursor-pointer'
                   }`}
                 >
-                  1번 본기지
+                  1번 본기지{mainRwDestroyed ? ' (파괴)' : ''}
                 </button>
                 <button
                   type="button"
+                  disabled={fwdRwDestroyed}
                   onClick={() => setRunwayChoice(1)}
-                  className={`px-2 py-1 rounded border cursor-pointer ${
-                    runwayChoice === 1
-                      ? 'bg-sky-950 border-sky-400 text-sky-200'
-                      : 'bg-slate-900 border-slate-700 text-slate-400'
+                  className={`px-2 py-1 rounded border ${
+                    fwdRwDestroyed
+                      ? 'bg-rose-950/60 border-rose-700 text-rose-300 opacity-70 cursor-not-allowed'
+                      : runwayChoice === 1
+                        ? 'bg-sky-950 border-sky-400 text-sky-200 cursor-pointer'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 cursor-pointer'
                   }`}
                 >
-                  2번 전진기지
+                  2번 전진기지{fwdRwDestroyed ? ' (파괴)' : ''}
                 </button>
               </div>
             </div>
@@ -731,7 +858,7 @@ export default function App() {
             {/* Switch Aircraft / AA Vehicle */}
             <div>
               <div className="text-[10px] text-slate-400 mb-1">기체 / 대공포 변경 및 재출격</div>
-              <div className="grid grid-cols-5 gap-1.5 text-xs">
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-xs">
                 {UNIT_OPTIONS.map((u) => (
                   <button
                     key={u.id}
@@ -742,7 +869,7 @@ export default function App() {
                       setLoadoutChoice(defLoadout);
                       engineRef.current?.switchUnit(u.id, runwayChoice, defLoadout);
                     }}
-                    className={`flex flex-col items-center justify-center py-2 px-1 rounded border cursor-pointer ${unitButtonClasses(
+                    className={`flex flex-col items-center justify-center py-1.5 px-1 rounded border cursor-pointer ${unitButtonClasses(
                       hud.unitType === u.id,
                       u.accent,
                     )}`}
@@ -750,6 +877,41 @@ export default function App() {
                     <span className="text-[10px]">{u.label}</span>
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* Live AI Bot Assignment Control */}
+            <div className="flex items-center justify-between gap-2 text-[11px] border-t border-slate-800 pt-2">
+              <span className="text-slate-400">AI 기체 배정:</span>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBotAssignmentMode('RANDOM');
+                    engineRef.current?.updateBotConfig('RANDOM', botUnitsBlue, botUnitsRed, true);
+                  }}
+                  className={`px-2 py-1 rounded border cursor-pointer ${
+                    hud.botAssignmentMode === 'RANDOM'
+                      ? 'bg-sky-950 border-sky-400 text-sky-200 font-bold'
+                      : 'bg-slate-900 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  랜덤 배정
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBotAssignmentMode('MANUAL');
+                    engineRef.current?.updateBotConfig('MANUAL', botUnitsBlue, botUnitsRed, true);
+                  }}
+                  className={`px-2 py-1 rounded border cursor-pointer ${
+                    hud.botAssignmentMode === 'MANUAL'
+                      ? 'bg-amber-950 border-amber-400 text-amber-200 font-bold'
+                      : 'bg-slate-900 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  수동 지정 적용
+                </button>
               </div>
             </div>
 

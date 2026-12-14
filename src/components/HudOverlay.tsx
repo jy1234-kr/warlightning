@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Volume2, VolumeX, Camera, Pause, Crosshair, ShieldAlert, Radio, ListChecks, Fuel, PlaneLanding, Zap } from 'lucide-react';
+import { Volume2, VolumeX, Camera, Pause, Crosshair, ShieldAlert, Radio, ListChecks, Fuel, PlaneLanding, Map as MapIcon } from 'lucide-react';
 import type { CameraMode, HudTelemetry } from '../game/engine';
 import {
   getUnitNameKo,
@@ -13,17 +13,30 @@ interface HudOverlayProps {
   hud: HudTelemetry;
   onCycleCamera: (mode?: CameraMode) => void;
   onToggleMute: () => void;
+  onOpenMap: () => void;
   onPause: () => void;
 }
 
 function unitShortLabel(unitType: UnitType): string {
   switch (unitType) {
+    case 'FA18':
+      return 'F/A-18C';
+    case 'F15C':
+      return 'F-15C';
+    case 'RAFALE':
+      return '라팔';
+    case 'TYPHOON':
+      return '타이푼';
+    case 'KF21':
+      return 'KF-21';
     case 'A10':
       return 'A-10C';
     case 'SU27':
       return 'SU-27';
     case 'MIG31':
       return 'MIG-31';
+    case 'B52':
+      return 'B-52';
     case 'AA_VEHICLE':
       return '대공장갑차';
     case 'F16':
@@ -66,6 +79,14 @@ function cannonNameKo(unitType: UnitType): string {
       return getWeaponShortKo('GSH-30-1');
     case 'MIG31':
       return getWeaponShortKo('GSH-6-23');
+    case 'TYPHOON':
+      return getWeaponShortKo('BK-27');
+    case 'RAFALE':
+      return getWeaponShortKo('GIAT-30');
+    case 'FA18':
+    case 'F15C':
+    case 'KF21':
+    case 'B52':
     case 'F16':
     default:
       return getWeaponShortKo('CANNON');
@@ -76,6 +97,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   hud,
   onCycleCamera,
   onToggleMute,
+  onOpenMap,
   onPause,
 }) => {
   const [tabHeld, setTabHeld] = useState(false);
@@ -110,7 +132,16 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const isIrLocked = hud.lockProgress >= lockThreshold && !!hud.lockedTargetId;
   const isRadarLocked = hud.radarLockProgress >= 0.85 && !!hud.radarLockedTargetId;
   const hpPct = Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100);
-  const rotateTargetKts = hud.unitType === 'A10' ? 120 : hud.unitType === 'MIG31' ? 160 : 145;
+  const rotateTargetKts =
+    hud.unitType === 'A10'
+      ? 120
+      : hud.unitType === 'B52'
+        ? 140
+        : hud.unitType === 'MIG31'
+          ? 160
+          : hud.unitType === 'RAFALE' || hud.unitType === 'TYPHOON'
+            ? 135
+            : 142;
   const thrPct = Math.round(hud.throttle * 100);
   const hudColor = '#39ff88';
   const hudShadow = { textShadow: '0 1px 2px rgba(0,0,0,0.95), 0 0 8px rgba(0,0,0,0.7)' };
@@ -122,9 +153,15 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
   const shootdownByType: Record<UnitType, number> = {
     F16: 0,
+    FA18: 0,
+    F15C: 0,
+    RAFALE: 0,
+    TYPHOON: 0,
+    KF21: 0,
     A10: 0,
     SU27: 0,
     MIG31: 0,
+    B52: 0,
     AA_VEHICLE: 0,
   };
   for (const item of hud.shootdownLog) {
@@ -170,34 +207,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
     altTicks.push({ val: a, dy: (altCenter - a) * 0.45, major: a % 100 === 0 });
   }
 
-  const bombButtonKey = hud.unitType === 'A10' ? 'F/B' : 'B';
+  const bombButtonKey = hud.unitType === 'A10' || hud.unitType === 'B52' ? 'F/B' : 'B';
   const irKey = hud.unitType === 'A10' ? 'R' : 'F';
-
-  // Physiological G-LOC / Greyout / Redout vignette calculation
-  const posGreyout = hud.gEffect > 0.12 ? Math.min(0.95, (hud.gEffect - 0.12) * 1.08) : 0;
-  const negRedout = hud.gEffect < -0.12 ? Math.min(0.82, (-hud.gEffect - 0.12) * 0.95) : 0;
 
   return (
     <div className="fixed inset-0 pointer-events-none select-none overflow-hidden text-[#39ff88]">
-      {/* G-LOC / Tunnel Vision Greyout & Negative-G Redout Screen Vignette */}
-      {!isAa && hud.alive && (posGreyout > 0.01 || hud.gLockActive) && (
-        <div
-          className="fixed inset-0 pointer-events-none transition-opacity duration-75"
-          style={{
-            background: hud.gLockActive
-              ? 'rgba(3, 5, 9, 0.92)'
-              : `radial-gradient(circle at center, rgba(4,7,12,${(posGreyout * 0.25).toFixed(2)}) ${Math.max(12, 58 - posGreyout * 44)}%, rgba(2,4,8,${Math.min(0.96, posGreyout * 1.05).toFixed(2)}) 100%)`,
-          }}
-        />
-      )}
-      {!isAa && hud.alive && negRedout > 0.01 && (
-        <div
-          className="fixed inset-0 pointer-events-none"
-          style={{
-            background: `radial-gradient(circle at center, rgba(127,29,29,${(negRedout * 0.18).toFixed(2)}) ${Math.max(18, 60 - negRedout * 40)}%, rgba(153,27,27,${(negRedout * 0.78).toFixed(2)}) 100%)`,
-          }}
-        />
-      )}
 
       {/* Friendly Runway ILS Approach Marker */}
       {!isAa && hud.friendlyRunway && (
@@ -267,10 +281,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 y1={hud.bombFallLine.y1}
                 x2={hud.bombFallLine.x2}
                 y2={hud.bombFallLine.y2}
-                stroke={hud.bombFallLine.safe ? '#39ff88' : '#f43f5e'}
-                strokeWidth="1.4"
+                stroke={hud.bombFallLine.onTarget ? '#39ff88' : hud.bombFallLine.safe ? '#fbbf24' : '#f43f5e'}
+                strokeWidth={hud.bombFallLine.onTarget ? '1.8' : '1.4'}
                 strokeDasharray={hud.bombFallLine.safe ? undefined : '5 5'}
-                strokeOpacity="0.82"
+                strokeOpacity="0.86"
               />
             </svg>
           )}
@@ -278,30 +292,53 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             className="absolute -translate-x-1/2 -translate-y-1/2"
             style={{ left: hud.ccip.x, top: hud.ccip.y }}
           >
-            <svg width="38" height="38" viewBox="0 0 38 38">
-              <circle
-                cx="19"
-                cy="19"
-                r="13"
-                fill="none"
-                stroke={hud.ccip.safe ? '#fbbf24' : '#f43f5e'}
-                strokeWidth="1.8"
-                strokeDasharray={hud.ccip.safe ? undefined : '4 3'}
-              />
-              <circle cx="19" cy="19" r="2.2" fill={hud.ccip.safe ? '#fbbf24' : '#f43f5e'} />
-              <line x1="2" y1="19" x2="9" y2="19" stroke={hud.ccip.safe ? '#fbbf24' : '#f43f5e'} strokeWidth="1.5" />
-              <line x1="29" y1="19" x2="36" y2="19" stroke={hud.ccip.safe ? '#fbbf24' : '#f43f5e'} strokeWidth="1.5" />
-              <line x1="19" y1="2" x2="19" y2="9" stroke={hud.ccip.safe ? '#fbbf24' : '#f43f5e'} strokeWidth="1.5" />
-              <line x1="19" y1="29" x2="19" y2="36" stroke={hud.ccip.safe ? '#fbbf24' : '#f43f5e'} strokeWidth="1.5" />
-            </svg>
-            <div
-              className={`font-mono-hud text-[9px] text-center font-bold tracking-wider ${
-                hud.ccip.safe ? 'text-amber-300' : 'text-rose-400'
-              }`}
-              style={hudShadow}
-            >
-              {hud.ccip.safe ? `${getWeaponShortKo(hud.bombKind!)} CCIP` : '신관 미무장(고도 부족)'}
-            </div>
+            {(() => {
+              const ccipColor = hud.ccip.onTarget ? '#39ff88' : hud.ccip.safe ? '#fbbf24' : '#f43f5e';
+              return (
+                <>
+                  <svg width="42" height="42" viewBox="0 0 42 42" className="mx-auto">
+                    <circle
+                      cx="21"
+                      cy="21"
+                      r="14"
+                      fill="none"
+                      stroke={ccipColor}
+                      strokeWidth={hud.ccip.onTarget ? '2.2' : '1.8'}
+                      strokeDasharray={hud.ccip.safe ? undefined : '4 3'}
+                    />
+                    {hud.ccip.onTarget && (
+                      <polygon
+                        points="21,11 31,21 21,31 11,21"
+                        fill="none"
+                        stroke="#39ff88"
+                        strokeWidth="1.4"
+                      />
+                    )}
+                    <circle cx="21" cy="21" r="2.4" fill={ccipColor} />
+                    <line x1="2" y1="21" x2="10" y2="21" stroke={ccipColor} strokeWidth="1.5" />
+                    <line x1="32" y1="21" x2="40" y2="21" stroke={ccipColor} strokeWidth="1.5" />
+                    <line x1="21" y1="2" x2="21" y2="10" stroke={ccipColor} strokeWidth="1.5" />
+                    <line x1="21" y1="32" x2="21" y2="40" stroke={ccipColor} strokeWidth="1.5" />
+                  </svg>
+                  <div
+                    className={`font-mono-hud text-[9.5px] text-center font-bold tracking-wider whitespace-nowrap tabular-nums ${
+                      hud.ccip.onTarget
+                        ? 'text-emerald-300'
+                        : hud.ccip.safe
+                          ? 'text-amber-300'
+                          : 'text-rose-400'
+                    }`}
+                    style={hudShadow}
+                  >
+                    {!hud.ccip.safe
+                      ? '신관 미무장(고도 부족)'
+                      : hud.ccip.onTarget
+                        ? `명중 예상 · ${getWeaponShortKo(hud.bombKind!)} · ${hud.ccip.distance}M (${hud.ccip.etaSec.toFixed(1)}s)`
+                        : `착탄 예상 · ${getWeaponShortKo(hud.bombKind!)} · ${hud.ccip.distance}M (${hud.ccip.etaSec.toFixed(1)}s)`}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </>
       )}
@@ -325,6 +362,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       {hud.targets.map((t) => {
         const isRadarTarget = t.id === hud.radarLockedTargetId;
         const isSelected = t.id === hud.selectedTargetId;
+        const isSam = t.kind === 'SAM';
         const distLabel = t.distance >= 1000 ? `${(t.distance / 1000).toFixed(1)}KM` : `${t.distance}M`;
         const strokeColor = t.isLocked
           ? '#ff4d4f'
@@ -332,9 +370,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             ? '#38bdf8'
             : isSelected
               ? '#39ff88'
-              : t.onScreen
-                ? '#fbbf24'
-                : '#f97316';
+              : isSam
+                ? '#fb923c'
+                : t.onScreen
+                  ? '#fbbf24'
+                  : '#f97316';
         return (
           <React.Fragment key={t.id}>
             <div
@@ -351,6 +391,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     fill="none"
                     stroke={strokeColor}
                     strokeWidth={t.isLocked || isRadarTarget || isSelected ? '2' : '1.4'}
+                    strokeDasharray={t.onScreen ? undefined : '3 3'}
+                  />
+                ) : isSam ? (
+                  <polygon
+                    points="21,5 36,34 6,34"
+                    fill="none"
+                    stroke={strokeColor}
+                    strokeWidth={t.isLocked || isRadarTarget || isSelected ? '2' : '1.5'}
                     strokeDasharray={t.onScreen ? undefined : '3 3'}
                   />
                 ) : (
@@ -387,11 +435,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 )}
               </svg>
               <div
-                className="font-mono-hud text-[10px] leading-tight text-center mt-0.5 text-amber-300 whitespace-nowrap tabular-nums"
+                className={`font-mono-hud text-[10px] leading-tight text-center mt-0.5 whitespace-nowrap tabular-nums ${
+                  isSam ? 'text-orange-300' : 'text-amber-300'
+                }`}
                 style={hudShadow}
               >
                 <div className="font-bold tracking-wider">
-                  {t.callsign} · {unitShortLabel(t.unitType)}
+                  {isSam ? `${t.callsign} · SAM 요격` : `${t.callsign} · ${unitShortLabel(t.unitType)}`}
                 </div>
                 <div>
                   {distLabel}
@@ -789,10 +839,12 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 <span className="text-slate-300 mr-1.5">기관포:</span>
                 <span className="text-[#39ff88]">{cannonNameKo(hud.unitType)}</span>
               </span>
-              <span>
-                <span className="text-slate-300 mr-1.5">{getWeaponShortKo(hud.irMissileKind)}:</span>
-                <span className="text-amber-200">{hud.missiles}/{hud.maxMissiles}발</span>
-              </span>
+              {hud.maxMissiles > 0 && (
+                <span>
+                  <span className="text-slate-300 mr-1.5">{getWeaponShortKo(hud.irMissileKind)}:</span>
+                  <span className="text-amber-200">{hud.missiles}/{hud.maxMissiles}발</span>
+                </span>
+              )}
               {hasBvrRadar && hud.radarMissileKind && (
                 <span>
                   <span className="text-slate-300 mr-1.5">{getWeaponShortKo(hud.radarMissileKind)}:</span>
@@ -810,7 +862,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               <span className={hud.gearDown ? 'text-sky-300' : 'text-slate-400'}>
                 [G] {hud.gearDown ? '착륙장치 하강' : '착륙장치 격납'}
               </span>
-              <span className="text-slate-400">[V] 회피기동 · [T] 표적전환</span>
+              <span className="text-slate-400">[T] 표적전환(기체·SAM)</span>
             </div>
             {hud.stealthLowAlt && (
               <div className="text-[11px] text-cyan-300 tracking-wider mt-0.5">
@@ -923,14 +975,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         ))}
       </div>
 
-      {/* Center-Top Alerts: G-LOC, Refueling, Fuel, Evasive, Takeoff, Missile, Terrain & Lock */}
+      {/* Center-Top Alerts: Refueling, Fuel, Gear, Takeoff, Missile, Terrain & Lock */}
       <div className="absolute top-28 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 font-mono-hud">
-        {hud.gLockActive && (
-          <div className="bg-rose-950/95 border border-rose-400 text-rose-100 px-4 py-1.5 rounded text-xs font-bold tracking-widest">
-            G-LOC 중력가속도 의식 상실 — 회복 중 ({hud.gLockTimer.toFixed(1)}s)
-          </div>
-        )}
-
         {!isAa && hud.refueling && hud.alive && (
           <div className="flex items-center gap-2 bg-emerald-950/92 border border-emerald-400 text-emerald-100 px-3.5 py-1 rounded text-xs font-bold tracking-wider">
             <Fuel className="w-3.5 h-3.5 text-emerald-300" />
@@ -940,7 +986,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
         )}
 
-        {!isAa && hud.onGround && !hud.refueling && hud.alive && (
+        {!isAa && hud.onGround && hud.takeoffBlocked && hud.alive && (
+          <div className="bg-rose-950/95 border border-rose-500 text-rose-100 px-3.5 py-1 rounded text-xs font-bold tracking-wider">
+            활주로 파괴됨 — 이륙 및 보급 불가! [ESC]에서 타 활주로 또는 자주대공포로 전환하세요
+          </div>
+        )}
+
+        {!isAa && hud.onGround && !hud.takeoffBlocked && !hud.refueling && hud.alive && (
           <div className="bg-[#09111a]/88 border border-sky-400/70 text-sky-200 px-3.5 py-1 rounded text-xs font-bold tracking-wider">
             {hud.speedKnots < rotateTargetKts
               ? `활주로 이륙 — W/Shift 가속 (${hud.speedKnots}/${rotateTargetKts + 5} KTS) · Ctrl 정지 시 보급`
@@ -948,10 +1000,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
         )}
 
-        {!isAa && !hud.onGround && hud.evasiveActive && (
-          <div className="flex items-center gap-1.5 bg-sky-950/92 border border-sky-400 text-sky-100 px-3.5 py-1 rounded text-xs font-bold tracking-wider">
-            <Zap className="w-3.5 h-3.5 text-amber-300" />
-            <span>회피 기동 중: {hud.evasiveLabel}</span>
+        {!isAa && hud.alive && !hud.onGround && hud.gearDown && hud.aglMeters > 45 && (
+          <div className="bg-sky-950/90 border border-sky-400/70 text-sky-200 px-3 py-1 rounded text-[11px] font-bold tracking-wider">
+            [G] 착륙장치 격납 — 항력 감소
           </div>
         )}
 
@@ -990,8 +1041,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           >
             <ShieldAlert className="w-4 h-4 text-rose-400" />
             {hud.incomingSeeker === 'RADAR'
-              ? '레이더 미사일 접근 — [Z] 채프 · [V] 노치 회피'
-              : '적외선 미사일 접근 — [X] 플레어 · [V] 브레이크'}
+              ? '레이더 미사일 접근 — [Z] 채프 투하 · 급기동 회피'
+              : '적외선 미사일 접근 — [X] 플레어 투하 · 급기동 회피'}
           </div>
         )}
 
@@ -1081,6 +1132,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     fill={b.team === hud.team ? '#38bdf8' : '#fb923c'}
                     stroke={b.isLocked ? '#fbbf24' : 'none'}
                     strokeWidth="1.5"
+                  />
+                ) : b.kind === 'SAM' ? (
+                  <polygon
+                    key={b.id}
+                    points={`${b.dx * 88},${b.dz * 88 - 4.5} ${b.dx * 88 + 4},${b.dz * 88 + 3.5} ${b.dx * 88 - 4},${b.dz * 88 + 3.5}`}
+                    fill="#fb923c"
+                    stroke={b.isLocked ? '#fbbf24' : '#fff'}
+                    strokeWidth="1"
                   />
                 ) : (
                   <circle
@@ -1209,14 +1268,16 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
         )}
 
-        <div className="px-2 border-l border-slate-700/70 whitespace-nowrap">
-          <div className="text-[10px] text-slate-400">
-            {getWeaponShortKo(hud.irMissileKind)} [{irKey}]
+        {hud.maxMissiles > 0 && (
+          <div className="px-2 border-l border-slate-700/70 whitespace-nowrap">
+            <div className="text-[10px] text-slate-400">
+              {getWeaponShortKo(hud.irMissileKind)} [{irKey}]
+            </div>
+            <div className="font-bold text-slate-100">
+              {hud.missiles}/{hud.maxMissiles}
+            </div>
           </div>
-          <div className="font-bold text-slate-100">
-            {hud.missiles}/{hud.maxMissiles}
-          </div>
-        </div>
+        )}
 
         {hasBvrRadar && hud.radarMissileKind && (
           <div className="px-2 border-l border-slate-700/70 whitespace-nowrap">
@@ -1258,18 +1319,31 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </button>
           <button
             type="button"
+            onClick={onOpenMap}
+            className={`flex items-center gap-1 px-2 py-1 rounded cursor-pointer whitespace-nowrap ${
+              hud.mapOpen ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+            }`}
+            title="전구 전술 지도 (M)"
+          >
+            <MapIcon className="w-3.5 h-3.5 text-[#39ff88]" />
+            <span>지도 [M]</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onCycleCamera()}
-            className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+            className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer whitespace-nowrap"
             title="시점 전환 (C)"
           >
             <Camera className="w-3.5 h-3.5 text-sky-400" />
-            <span>{hud.cameraMode === 'COCKPIT' && isAa ? '조준경' : hud.cameraMode}</span>
+            <span>
+              {hud.cameraMode === 'COCKPIT' ? (isAa ? '조준경' : '1인칭 조종석') : hud.cameraMode}
+            </span>
           </button>
           <button
             type="button"
             onClick={onToggleMute}
             className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
-            title="음소거 (M)"
+            title="음소거 (N)"
           >
             {hud.muted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-400" />}
           </button>
@@ -1346,15 +1420,17 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 <div className="text-[11px] font-bold text-amber-300 mb-1.5">
                   격추 항공기 기록 ({hud.shootdownLog.length}건)
                 </div>
-                <div className="flex flex-wrap gap-2 text-[10px] text-slate-300 pb-2 mb-2 border-b border-slate-800">
+                <div className="flex flex-wrap gap-x-2.5 gap-y-1 text-[10px] text-slate-300 pb-2 mb-2 border-b border-slate-800">
                   <span>F-16C: {shootdownByType.F16}대</span>
-                  <span>·</span>
+                  <span>F/A-18C: {shootdownByType.FA18}대</span>
+                  <span>F-15C: {shootdownByType.F15C}대</span>
+                  <span>라팔: {shootdownByType.RAFALE}대</span>
+                  <span>타이푼: {shootdownByType.TYPHOON}대</span>
+                  <span>KF-21: {shootdownByType.KF21}대</span>
                   <span>A-10C: {shootdownByType.A10}대</span>
-                  <span>·</span>
                   <span>Su-27: {shootdownByType.SU27}대</span>
-                  <span>·</span>
                   <span>MiG-31: {shootdownByType.MIG31}대</span>
-                  <span>·</span>
+                  <span>B-52: {shootdownByType.B52}대</span>
                   <span>대공포: {shootdownByType.AA_VEHICLE}대</span>
                 </div>
                 <div className="flex flex-col gap-1 max-h-48 overflow-y-auto text-[11px]">

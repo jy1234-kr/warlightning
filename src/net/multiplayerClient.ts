@@ -1,11 +1,13 @@
 import type {
   BombKind,
+  BotAssignmentMode,
   ClientMessage,
   GameMode,
   KillFeedItem,
   LoadoutId,
   MissileKind,
   MissileSeekerKind,
+  ProjectileKind,
   Quat,
   RoomStatePayload,
   ServerMessage,
@@ -36,19 +38,24 @@ export interface MultiplayerCallbacks {
   onStatusChange: (status: 'connecting' | 'connected' | 'disconnected', pingMs: number) => void;
 }
 
+export interface JoinRoomConfig {
+  roomId: string;
+  callsign: string;
+  mode?: GameMode;
+  team?: TeamId;
+  unitType?: UnitType;
+  loadoutId?: LoadoutId;
+  runwayIndex?: number;
+  fillBots: boolean;
+  botAssignmentMode?: BotAssignmentMode;
+  botUnitsBlue?: UnitType[];
+  botUnitsRed?: UnitType[];
+}
+
 export class MultiplayerClient {
   private ws: WebSocket | null = null;
   private callbacks: MultiplayerCallbacks;
-  private joinConfig: {
-    roomId: string;
-    callsign: string;
-    mode?: GameMode;
-    team?: TeamId;
-    unitType?: UnitType;
-    loadoutId?: LoadoutId;
-    runwayIndex?: number;
-    fillBots: boolean;
-  } | null = null;
+  private joinConfig: JoinRoomConfig | null = null;
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
   private intentionallyClosed = false;
@@ -58,16 +65,7 @@ export class MultiplayerClient {
     this.callbacks = callbacks;
   }
 
-  public connect(config: {
-    roomId: string;
-    callsign: string;
-    mode?: GameMode;
-    team?: TeamId;
-    unitType?: UnitType;
-    loadoutId?: LoadoutId;
-    runwayIndex?: number;
-    fillBots: boolean;
-  }): void {
+  public connect(config: JoinRoomConfig): void {
     this.joinConfig = config;
     this.intentionallyClosed = false;
     this.openSocket();
@@ -88,7 +86,10 @@ export class MultiplayerClient {
 
     this.callbacks.onStatusChange('connecting', this.pingMs);
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${window.location.host}/ws`;
+    const roomQuery = this.joinConfig?.roomId
+      ? `?room=${encodeURIComponent(this.joinConfig.roomId.trim().toUpperCase())}`
+      : '';
+    const url = `${proto}//${window.location.host}/ws${roomQuery}`;
     const ws = new WebSocket(url);
     this.ws = ws;
 
@@ -104,6 +105,9 @@ export class MultiplayerClient {
           loadoutId: this.joinConfig.loadoutId,
           runwayIndex: this.joinConfig.runwayIndex,
           fillBots: this.joinConfig.fillBots,
+          botAssignmentMode: this.joinConfig.botAssignmentMode,
+          botUnitsBlue: this.joinConfig.botUnitsBlue,
+          botUnitsRed: this.joinConfig.botUnitsRed,
         });
       }
       this.callbacks.onStatusChange('connected', this.pingMs);
@@ -186,6 +190,27 @@ export class MultiplayerClient {
     this.send({ type: 'switch_unit', unitType, loadoutId, runwayIndex });
   }
 
+  public sendUpdateBotConfig(
+    botAssignmentMode: BotAssignmentMode,
+    botUnitsBlue?: UnitType[],
+    botUnitsRed?: UnitType[],
+    fillBots?: boolean,
+  ): void {
+    if (this.joinConfig) {
+      this.joinConfig.botAssignmentMode = botAssignmentMode;
+      if (botUnitsBlue) this.joinConfig.botUnitsBlue = botUnitsBlue;
+      if (botUnitsRed) this.joinConfig.botUnitsRed = botUnitsRed;
+      if (fillBots !== undefined) this.joinConfig.fillBots = fillBots;
+    }
+    this.send({
+      type: 'update_bot_config',
+      fillBots,
+      botAssignmentMode,
+      botUnitsBlue,
+      botUnitsRed,
+    });
+  }
+
   public sendFlightUpdate(payload: {
     pos: Vec3;
     quat: Quat;
@@ -217,7 +242,7 @@ export class MultiplayerClient {
   public sendFireCannon(
     muzzlePos: Vec3,
     dir: Vec3,
-    kind: 'CANNON' | 'GAU8' | 'GSH30' | 'GSH23' = 'CANNON',
+    kind: Exclude<ProjectileKind, 'FLAK'> = 'CANNON',
   ): void {
     this.send({ type: 'fire_cannon', kind, muzzlePos, dir });
   }

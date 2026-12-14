@@ -22,6 +22,9 @@ export interface FalconRig {
   canopyMesh: THREE.Mesh;
   pilotGroup: THREE.Group;
   gearGroup: THREE.Group;
+  noseGearPivot: THREE.Group;
+  leftMainGearPivot: THREE.Group;
+  rightMainGearPivot: THREE.Group;
   missileMeshes: THREE.Group[];
   leftWingtipLocal: THREE.Vector3;
   rightWingtipLocal: THREE.Vector3;
@@ -534,22 +537,31 @@ export function createFalconModel(
   const mainTireGeo = track(new THREE.CylinderGeometry(0.32, 0.32, 0.2, 12));
   mainTireGeo.rotateZ(Math.PI / 2);
 
-  // Nose gear
+  // Nose gear pivot
+  const noseGearPivot = new THREE.Group();
+  noseGearPivot.position.set(0, -0.34, -3.6);
   const noseStrut = new THREE.Mesh(strutGeo, darkMetalMat);
-  noseStrut.position.set(0, -0.82, -3.6);
+  noseStrut.position.set(0, -0.48, 0);
   const noseTire = new THREE.Mesh(noseTireGeo, tireMat);
-  noseTire.position.set(0, -1.28, -3.6);
-  gearGroup.add(noseStrut, noseTire);
+  noseTire.position.set(0, -0.94, 0);
+  noseGearPivot.add(noseStrut, noseTire);
+  gearGroup.add(noseGearPivot);
 
-  // Left & Right main gear
-  for (const side of [-1, 1]) {
+  // Left & Right main gear pivots
+  const buildMainGearPivot = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.9, -0.34, 1.45);
     const mainStrut = new THREE.Mesh(strutGeo, darkMetalMat);
-    mainStrut.position.set(side * 1.15, -0.78, 1.45);
+    mainStrut.position.set(side * 0.25, -0.44, 0);
     mainStrut.rotation.z = side * 0.22;
     const mainTire = new THREE.Mesh(mainTireGeo, tireMat);
-    mainTire.position.set(side * 1.28, -1.24, 1.45);
-    gearGroup.add(mainStrut, mainTire);
-  }
+    mainTire.position.set(side * 0.38, -0.9, 0);
+    pivot.add(mainStrut, mainTire);
+    gearGroup.add(pivot);
+    return pivot;
+  };
+  const leftMainGearPivot = buildMainGearPivot(-1);
+  const rightMainGearPivot = buildMainGearPivot(1);
   root.add(gearGroup);
 
   return {
@@ -565,6 +577,9 @@ export function createFalconModel(
     canopyMesh,
     pilotGroup,
     gearGroup,
+    noseGearPivot,
+    leftMainGearPivot,
+    rightMainGearPivot,
     missileMeshes,
     leftWingtipLocal: new THREE.Vector3(-4.9, 0.0, 3.3),
     rightWingtipLocal: new THREE.Vector3(4.9, 0.0, 3.3),
@@ -598,10 +613,23 @@ export function updateFalconRigAnimation(
   rig.rightStab.rotation.x = -targetElev * 0.75 + targetAileron * 0.25;
   rig.rudder.rotation.y = -yawInput * 0.42;
 
-  // Landing gear retraction
-  rig.gearGroup.visible = gearAmount > 0.03;
+  // Articulated landing gear retraction into wheel bays
+  const g = THREE.MathUtils.clamp(gearAmount, 0, 1);
+  const retract = 1 - g;
+  rig.gearGroup.visible = g > 0.03;
   if (rig.gearGroup.visible) {
-    rig.gearGroup.scale.setScalar(gearAmount);
+    const tuckScale = THREE.MathUtils.clamp(g * 1.45, 0.22, 1);
+    rig.noseGearPivot.rotation.x = retract * 1.48;
+    rig.noseGearPivot.position.y = -0.34 + retract * 0.28;
+    rig.noseGearPivot.scale.setScalar(tuckScale);
+
+    rig.leftMainGearPivot.rotation.z = retract * 1.38;
+    rig.leftMainGearPivot.position.y = -0.34 + retract * 0.28;
+    rig.leftMainGearPivot.scale.setScalar(tuckScale);
+
+    rig.rightMainGearPivot.rotation.z = -retract * 1.38;
+    rig.rightMainGearPivot.position.y = -0.34 + retract * 0.28;
+    rig.rightMainGearPivot.scale.setScalar(tuckScale);
   }
 
   // Missile pylons visibility

@@ -14,6 +14,9 @@ export interface Su27Rig {
   canopyMesh: THREE.Mesh;
   pilotGroup: THREE.Group;
   gearGroup: THREE.Group;
+  noseGearPivot: THREE.Group;
+  leftMainGearPivot: THREE.Group;
+  rightMainGearPivot: THREE.Group;
   missileMeshes: THREE.Group[];
   leftWingtipLocal: THREE.Vector3;
   rightWingtipLocal: THREE.Vector3;
@@ -392,19 +395,28 @@ export function createSu27Model(
   const strutGeo = track(new THREE.CylinderGeometry(0.055, 0.055, 0.96, 8));
   const tireGeo = track(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 12).rotateZ(Math.PI / 2));
 
+  const noseGearPivot = new THREE.Group();
+  noseGearPivot.position.set(0, -0.34, -4.1);
   const noseStrut = new THREE.Mesh(strutGeo, titaniumMat);
-  noseStrut.position.set(0, -0.82, -4.1);
+  noseStrut.position.set(0, -0.48, 0);
   const noseTire = new THREE.Mesh(tireGeo, tireMat);
-  noseTire.position.set(0, -1.28, -4.1);
-  gearGroup.add(noseStrut, noseTire);
+  noseTire.position.set(0, -0.94, 0);
+  noseGearPivot.add(noseStrut, noseTire);
+  gearGroup.add(noseGearPivot);
 
-  for (const side of [-1, 1]) {
+  const buildMainGearPivot = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 1.45, -0.34, 1.6);
     const strut = new THREE.Mesh(strutGeo, titaniumMat);
-    strut.position.set(side * 1.45, -0.82, 1.6);
+    strut.position.set(0, -0.48, 0);
     const tire = new THREE.Mesh(tireGeo, tireMat);
-    tire.position.set(side * 1.45, -1.28, 1.6);
-    gearGroup.add(strut, tire);
-  }
+    tire.position.set(0, -0.94, 0);
+    pivot.add(strut, tire);
+    gearGroup.add(pivot);
+    return pivot;
+  };
+  const leftMainGearPivot = buildMainGearPivot(-1);
+  const rightMainGearPivot = buildMainGearPivot(1);
   root.add(gearGroup);
 
   return {
@@ -420,6 +432,9 @@ export function createSu27Model(
     canopyMesh,
     pilotGroup,
     gearGroup,
+    noseGearPivot,
+    leftMainGearPivot,
+    rightMainGearPivot,
     missileMeshes,
     leftWingtipLocal: new THREE.Vector3(-6.75, 0.0, 4.1),
     rightWingtipLocal: new THREE.Vector3(6.75, 0.0, 4.1),
@@ -451,9 +466,22 @@ export function updateSu27RigAnimation(
   rig.leftRudder.rotation.y = -yawInput * 0.42;
   rig.rightRudder.rotation.y = -yawInput * 0.42;
 
-  rig.gearGroup.visible = gearAmount > 0.03;
+  const g = THREE.MathUtils.clamp(gearAmount, 0, 1);
+  const retract = 1 - g;
+  rig.gearGroup.visible = g > 0.03;
   if (rig.gearGroup.visible) {
-    rig.gearGroup.scale.setScalar(gearAmount);
+    const tuckScale = THREE.MathUtils.clamp(g * 1.45, 0.22, 1);
+    rig.noseGearPivot.rotation.x = -retract * 1.48;
+    rig.noseGearPivot.position.y = -0.34 + retract * 0.26;
+    rig.noseGearPivot.scale.setScalar(tuckScale);
+
+    rig.leftMainGearPivot.rotation.z = retract * 1.4;
+    rig.leftMainGearPivot.position.y = -0.34 + retract * 0.26;
+    rig.leftMainGearPivot.scale.setScalar(tuckScale);
+
+    rig.rightMainGearPivot.rotation.z = -retract * 1.4;
+    rig.rightMainGearPivot.position.y = -0.34 + retract * 0.26;
+    rig.rightMainGearPivot.scale.setScalar(tuckScale);
   }
 
   for (let i = 0; i < rig.missileMeshes.length; i++) {

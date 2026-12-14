@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { ARENA_RADIUS, RUNWAYS, WATER_LEVEL, terrainHeightAt } from '../shared/protocol';
+import { ARENA_RADIUS, RUNWAYS, WATER_LEVEL, terrainHeightAt, type RunwayStatusSnapshot } from '../shared/protocol';
 
 export interface WorldHandles {
   group: THREE.Group;
   clouds: THREE.InstancedMesh;
   waterMesh: THREE.Mesh;
   setBaseHealth: (blueRatio: number, redRatio: number) => void;
+  setRunwayHealth: (runways: RunwayStatusSnapshot[]) => void;
   update: (elapsed: number, playerPos: THREE.Vector3) => void;
   dispose: () => void;
 }
@@ -31,7 +32,7 @@ function createProceduralTerrainTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(64, 64);
+  tex.repeat.set(96, 96);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -58,7 +59,7 @@ function createProceduralWaterNormal(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(92, 92);
+  tex.repeat.set(140, 140);
   return tex;
 }
 
@@ -107,12 +108,12 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
     return d;
   };
 
-  // Expanded sky dome & lighter exponential fog for large-scale BVR warfare
+  // Expanded sky dome & lighter atmospheric exponential fog for 33km theater
   const skyColor = new THREE.Color(0x9ec4df);
   scene.background = skyColor;
-  scene.fog = new THREE.FogExp2(0xa9cbe2, 0.000085);
+  scene.fog = new THREE.FogExp2(0xa9cbe2, 0.000042);
 
-  const skyGeo = track(new THREE.SphereGeometry(16000, 32, 20));
+  const skyGeo = track(new THREE.SphereGeometry(38000, 32, 20));
   const skyMat = track(
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
@@ -147,9 +148,9 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
   group.add(skyDome);
 
-  // 1. Expanded Procedural Alpine Fjord Terrain Mesh
+  // 1. Expanded Procedural Alpine Fjord Terrain Mesh (39km x 39km visual floor)
   const terrainSize = ARENA_RADIUS * 2.38;
-  const segs = isSoftwareGl ? 130 : 185;
+  const segs = isSoftwareGl ? 150 : 220;
   const terrainGeo = track(new THREE.PlaneGeometry(terrainSize, terrainSize, segs, segs));
   terrainGeo.rotateX(-Math.PI / 2);
 
@@ -216,7 +217,7 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
   waterMesh.receiveShadow = true;
   group.add(waterMesh);
 
-  // 3. Multiple Runways (Main Airbases + Forward Airstrips for BLUE and RED)
+  // 3. Multiple Runways (Main Airbases + Forward Airstrips) + Destroyed Crater Overlays
   const runwayTex = track(createRunwayTexture());
   runwayTex.anisotropy = Math.min(8, maxAnisotropy || 4);
   const runwayMat = track(
@@ -227,6 +228,23 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
+    }),
+  );
+  const craterMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x1a1c20,
+      roughness: 0.96,
+      metalness: 0.05,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
+  );
+  const closedXMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xf43f5e,
+      transparent: true,
+      opacity: 0.9,
     }),
   );
 
@@ -240,6 +258,7 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
     BLUE: new THREE.Group(),
     RED: new THREE.Group(),
   };
+  const runwayDamageOverlays = new Map<string, THREE.Group>();
 
   for (const rw of RUNWAYS) {
     const rwGeo = track(new THREE.PlaneGeometry(rw.halfWidth * 1.9, rw.halfLen * 2));
@@ -249,6 +268,29 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
     rwMesh.rotation.y = rw.yaw;
     rwMesh.receiveShadow = true;
     group.add(rwMesh);
+
+    // Destroyed Runway Crater + Red X Hazard Overlay (shown when runway HP <= 0)
+    const dmgGroup = new THREE.Group();
+    dmgGroup.position.set(rw.x, rw.y + 0.42, rw.z);
+    dmgGroup.rotation.y = rw.yaw;
+    dmgGroup.visible = false;
+
+    for (let c = -2; c <= 2; c++) {
+      const crater = new THREE.Mesh(track(new THREE.CircleGeometry(18 + (Math.abs(c) % 2) * 5, 14).rotateX(-Math.PI / 2)), craterMat);
+      crater.position.set((c % 2) * 10, 0.05, c * (rw.halfLen * 0.32));
+      dmgGroup.add(crater);
+    }
+    for (const zSign of [-1, 0, 1]) {
+      const xBarA = new THREE.Mesh(track(new THREE.BoxGeometry(44, 0.45, 5)), closedXMat);
+      xBarA.position.set(0, 0.25, zSign * rw.halfLen * 0.48);
+      xBarA.rotation.y = Math.PI / 4;
+      const xBarB = new THREE.Mesh(track(new THREE.BoxGeometry(44, 0.45, 5)), closedXMat);
+      xBarB.position.set(0, 0.25, zSign * rw.halfLen * 0.48);
+      xBarB.rotation.y = -Math.PI / 4;
+      dmgGroup.add(xBarA, xBarB);
+    }
+    group.add(dmgGroup);
+    runwayDamageOverlays.set(rw.id, dmgGroup);
 
     const teamAccent = rw.team === 'BLUE' ? 0x38bdf8 : 0xf43f5e;
     const accentMat = track(
@@ -262,7 +304,7 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
 
     if (rw.isMain) {
       const complex = baseGroups[rw.team];
-      complex.position.set(rw.x + 82, rw.y, rw.z);
+      complex.position.set(rw.x + 88, rw.y, rw.z);
       group.add(complex);
 
       for (let i = 0; i < 3; i++) {
@@ -287,7 +329,6 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
       silo2.position.set(28, 8, 46);
       complex.add(bunker, beaconRing, silo1, silo2);
     } else {
-      // Forward Airstrip Hangar + Fuel Depot
       const fwdHangar = new THREE.Mesh(hangarGeo, hangarMat);
       fwdHangar.position.set(rw.x + 70, rw.y + 6, rw.z);
       fwdHangar.castShadow = !isSoftwareGl;
@@ -303,8 +344,8 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
     group.add(towerStem, towerCab);
   }
 
-  // 4. Instanced Pine Groves Across Expanded Map
-  const treeCount = 260;
+  // 4. Instanced Pine Groves Across Expanded 33km Map
+  const treeCount = 380;
   const treeGeo = track(new THREE.ConeGeometry(9, 32, 7));
   treeGeo.translate(0, 16, 0);
   const treeMat = track(new THREE.MeshStandardMaterial({ color: 0x2f4d35, roughness: 0.88, metalness: 0.02 }));
@@ -313,11 +354,11 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
   const treeColor = new THREE.Color();
   let placed = 0;
   let attempts = 0;
-  while (placed < treeCount && attempts < 2400) {
+  while (placed < treeCount && attempts < 4000) {
     attempts++;
-    const tx = (Math.random() - 0.5) * 9600;
-    const tz = (Math.random() - 0.5) * 9600;
-    const nearRunway = RUNWAYS.some((rw) => Math.abs(tx - rw.x) < 190 && Math.abs(tz - rw.z) < rw.halfLen + 110);
+    const tx = (Math.random() - 0.5) * 28000;
+    const tz = (Math.random() - 0.5) * 28000;
+    const nearRunway = RUNWAYS.some((rw) => Math.abs(tx - rw.x) < 200 && Math.abs(tz - rw.z) < rw.halfLen + 120);
     if (nearRunway) continue;
     const ty = terrainHeightAt(tx, tz);
     if (ty > 14 && ty < 155) {
@@ -338,8 +379,8 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
   trees.computeBoundingSphere();
   group.add(trees);
 
-  // 5. High-Altitude Volumetric-Style Cloud Deck (Expanded for MiG-31 Intercepts)
-  const cloudCount = 220;
+  // 5. High-Altitude Volumetric Cloud Deck (Expanded across 33km theater)
+  const cloudCount = 320;
   const cloudGeo = track(new THREE.IcosahedronGeometry(1, 1));
   const cloudMat = track(
     new THREE.MeshStandardMaterial({
@@ -352,15 +393,15 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
   );
   const clouds = new THREE.InstancedMesh(cloudGeo, cloudMat, cloudCount);
   for (let i = 0; i < cloudCount; i++) {
-    const cx = (Math.random() - 0.5) * 13600;
-    const cz = (Math.random() - 0.5) * 13600;
-    const cy = 780 + Math.random() * 980;
+    const cx = (Math.random() - 0.5) * 38000;
+    const cz = (Math.random() - 0.5) * 38000;
+    const cy = 880 + Math.random() * 1450;
     dummy.position.set(cx, cy, cz);
     dummy.rotation.set(0, Math.random() * Math.PI, 0);
     dummy.scale.set(
-      140 + Math.random() * 210,
-      30 + Math.random() * 42,
-      110 + Math.random() * 170,
+      170 + Math.random() * 240,
+      36 + Math.random() * 52,
+      130 + Math.random() * 200,
     );
     dummy.updateMatrix();
     clouds.setMatrixAt(i, dummy.matrix);
@@ -378,6 +419,14 @@ export function createWorld(scene: THREE.Scene, isSoftwareGl: boolean, maxAnisot
     setBaseHealth: (blueRatio: number, redRatio: number) => {
       baseGroups.BLUE.scale.y = Math.max(0.22, blueRatio);
       baseGroups.RED.scale.y = Math.max(0.22, redRatio);
+    },
+    setRunwayHealth: (runways: RunwayStatusSnapshot[]) => {
+      for (const rw of runways) {
+        const overlay = runwayDamageOverlays.get(rw.id);
+        if (overlay) {
+          overlay.visible = rw.hp <= 0;
+        }
+      }
     },
     update: (elapsed: number, playerPos: THREE.Vector3) => {
       waterNorm.offset.set(elapsed * 0.015, elapsed * 0.01);

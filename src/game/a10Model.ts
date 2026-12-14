@@ -22,6 +22,9 @@ export interface A10Rig {
   canopyMesh: THREE.Mesh;
   pilotGroup: THREE.Group;
   gearGroup: THREE.Group;
+  noseGearPivot: THREE.Group;
+  leftMainGearPivot: THREE.Group;
+  rightMainGearPivot: THREE.Group;
   bombMeshes: THREE.Group[];
   muzzleLocal: THREE.Vector3;
   dispose: () => void;
@@ -383,19 +386,28 @@ export function createA10Model(
   const tireGeo = track(new THREE.CylinderGeometry(0.32, 0.32, 0.24, 12));
   tireGeo.rotateZ(Math.PI / 2);
 
+  const noseGearPivot = new THREE.Group();
+  noseGearPivot.position.set(0.22, -0.4, -4.6);
   const noseStrut = new THREE.Mesh(strutGeo, gearMat);
-  noseStrut.position.set(0.22, -0.9, -4.6);
+  noseStrut.position.set(0, -0.5, 0);
   const noseTire = new THREE.Mesh(tireGeo, gearMat);
-  noseTire.position.set(0.22, -1.35, -4.6);
-  gearGroup.add(noseStrut, noseTire);
+  noseTire.position.set(0, -0.95, 0);
+  noseGearPivot.add(noseStrut, noseTire);
+  gearGroup.add(noseGearPivot);
 
-  for (const side of [-1, 1]) {
+  const buildMainGearPivot = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 2.55, -0.4, -0.75);
     const mainStrut = new THREE.Mesh(strutGeo, gearMat);
-    mainStrut.position.set(side * 2.55, -0.9, -0.75);
+    mainStrut.position.set(0, -0.5, 0);
     const mainTire = new THREE.Mesh(tireGeo, gearMat);
-    mainTire.position.set(side * 2.55, -1.35, -0.75);
-    gearGroup.add(mainStrut, mainTire);
-  }
+    mainTire.position.set(0, -0.95, 0);
+    pivot.add(mainStrut, mainTire);
+    gearGroup.add(pivot);
+    return pivot;
+  };
+  const leftMainGearPivot = buildMainGearPivot(-1);
+  const rightMainGearPivot = buildMainGearPivot(1);
   root.add(gearGroup);
 
   return {
@@ -412,6 +424,9 @@ export function createA10Model(
     canopyMesh,
     pilotGroup,
     gearGroup,
+    noseGearPivot,
+    leftMainGearPivot,
+    rightMainGearPivot,
     bombMeshes,
     muzzleLocal: new THREE.Vector3(-0.1, -0.34, -8.0),
     dispose: () => {
@@ -450,9 +465,23 @@ export function updateA10RigAnimation(
     rig.bombMeshes[i].visible = i < bombsRemaining;
   }
 
-  rig.gearGroup.visible = gearAmount > 0.03;
+  const g = THREE.MathUtils.clamp(gearAmount, 0, 1);
+  const retract = 1 - g;
+  rig.gearGroup.visible = g > 0.03;
   if (rig.gearGroup.visible) {
-    rig.gearGroup.scale.setScalar(gearAmount);
+    const tuckScale = THREE.MathUtils.clamp(g * 1.45, 0.25, 1);
+    rig.noseGearPivot.rotation.x = retract * 1.48;
+    rig.noseGearPivot.position.y = -0.4 + retract * 0.25;
+    rig.noseGearPivot.scale.setScalar(tuckScale);
+
+    // A-10 main gear retracts forward into the signature wing fairing pods
+    rig.leftMainGearPivot.rotation.x = -retract * 1.45;
+    rig.leftMainGearPivot.position.y = -0.4 + retract * 0.12;
+    rig.leftMainGearPivot.scale.setScalar(tuckScale);
+
+    rig.rightMainGearPivot.rotation.x = -retract * 1.45;
+    rig.rightMainGearPivot.position.y = -0.4 + retract * 0.12;
+    rig.rightMainGearPivot.scale.setScalar(tuckScale);
   }
 
   const flicker = 0.9 + Math.sin(time * 42) * 0.1;

@@ -14,20 +14,26 @@ import {
   getAircraftFlightSpecs,
   getLoadoutPreset,
   getWeaponShortKo,
+  isAircraftUnit,
   isOverRunway,
   terrainHeightAt,
   type BombKind,
+  type BotAssignmentMode,
   type GameMode,
   type HudMasterMode,
   type KillFeedItem,
   type LoadoutId,
   type MissileKind,
   type MissileSeekerKind,
+  type MissileSnapshot,
   type PlayerSnapshot,
+  type ProjectileKind,
   type RoomStatePayload,
   type RunwayStatusSnapshot,
   type TeamId,
   type UnitType,
+  type Vec3,
+  type VehicleSnapshot,
 } from '../shared/protocol';
 import {
   createFalconModel,
@@ -54,6 +60,41 @@ import {
   type Mig31Rig,
 } from './mig31Model';
 import {
+  createB52Model,
+  updateB52RigAnimation,
+  type B52Rig,
+} from './b52Model';
+import {
+  createFa18Model,
+  updateFa18RigAnimation,
+  type Fa18Rig,
+} from './fa18Model';
+import {
+  createF15cModel,
+  updateF15cRigAnimation,
+  type F15cRig,
+} from './f15cModel';
+import {
+  createRafaleModel,
+  updateRafaleRigAnimation,
+  type RafaleRig,
+} from './rafaleModel';
+import {
+  createTyphoonModel,
+  updateTyphoonRigAnimation,
+  type TyphoonRig,
+} from './typhoonModel';
+import {
+  createKf21Model,
+  updateKf21RigAnimation,
+  type Kf21Rig,
+} from './kf21Model';
+import {
+  createCockpitInterior,
+  updateCockpitInterior,
+  type CockpitInteriorRig,
+} from './cockpitInterior';
+import {
   createAaVehicleModel,
   updateAaVehicleRig,
   type AaVehicleRig,
@@ -69,7 +110,7 @@ export interface TargetIndicator {
   id: string;
   callsign: string;
   team: TeamId;
-  kind: 'JET' | 'AA';
+  kind: 'JET' | 'AA' | 'SAM';
   unitType: UnitType;
   x: number;
   y: number;
@@ -88,7 +129,7 @@ export interface TargetIndicator {
 export interface RadarBlip {
   id: string;
   team: TeamId;
-  kind: 'JET' | 'AA' | 'RUNWAY';
+  kind: 'JET' | 'AA' | 'SAM' | 'RUNWAY';
   dx: number;
   dz: number;
   isLocked: boolean;
@@ -117,6 +158,10 @@ export interface CcipMarker {
   y: number;
   visible: boolean;
   safe: boolean;
+  onTarget: boolean;
+  etaSec: number;
+  distance: number;
+  clamped: boolean;
 }
 
 export interface BombFallLine {
@@ -125,6 +170,7 @@ export interface BombFallLine {
   x2: number;
   y2: number;
   safe: boolean;
+  onTarget: boolean;
 }
 
 export interface DlzInfo {
@@ -162,6 +208,7 @@ export interface HudTelemetry {
   phase: GamePhase;
   cameraMode: CameraMode;
   gameMode: GameMode;
+  botAssignmentMode: BotAssignmentMode;
   scoreLimit: number;
   masterMode: HudMasterMode;
   unitType: UnitType;
@@ -171,6 +218,8 @@ export interface HudTelemetry {
   bombKind: BombKind | null;
   onGround: boolean;
   gearDown: boolean;
+  takeoffBlocked: boolean;
+  mapOpen: boolean;
   stealthLowAlt: boolean;
   invertPitch: boolean;
   aaZoom: boolean;
@@ -202,17 +251,12 @@ export interface HudTelemetry {
   peakG: number;
   maxPosG: number;
   maxNegG: number;
-  gEffect: number;
-  gLockActive: boolean;
-  gLockTimer: number;
   fuelPct: number;
   fuelKg: number;
   maxFuelKg: number;
   bingoFuel: boolean;
   engineFlameout: boolean;
   refueling: boolean;
-  evasiveActive: boolean;
-  evasiveLabel: string;
   throttle: number;
   afterburner: boolean;
   cannonHeat: number;
@@ -260,18 +304,31 @@ export interface HudTelemetry {
   targets: TargetIndicator[];
   radarBlips: RadarBlip[];
   rwrThreats: RwrThreat[];
+  playerPos: Vec3;
   players: PlayerSnapshot[];
+  vehicles: VehicleSnapshot[];
+  missilesList: MissileSnapshot[];
   killFeed: KillFeedItem[];
   shootdownLog: KillFeedItem[];
   muted: boolean;
 }
 
-type AirRig = FalconRig | A10Rig | Su27Rig | Mig31Rig;
+type AirRig =
+  | FalconRig
+  | A10Rig
+  | Su27Rig
+  | Mig31Rig
+  | B52Rig
+  | Fa18Rig
+  | F15cRig
+  | RafaleRig
+  | TyphoonRig
+  | Kf21Rig;
 
 interface RemoteJetEntity {
   id: string;
   team: TeamId;
-  unitType: 'F16' | 'A10' | 'SU27' | 'MIG31';
+  unitType: Exclude<UnitType, 'AA_VEHICLE'>;
   rig: AirRig;
   targetPos: THREE.Vector3;
   targetQuat: THREE.Quaternion;
@@ -279,6 +336,7 @@ interface RemoteJetEntity {
   alive: boolean;
   onGround: boolean;
   gearDown: boolean;
+  gearAmount: number;
   missiles: number;
   radarMissiles: number;
   bombs: number;
@@ -348,10 +406,24 @@ export class AerialCombatEngine {
   private localA10Rig: A10Rig | null = null;
   private localSu27Rig: Su27Rig | null = null;
   private localMig31Rig: Mig31Rig | null = null;
+  private localB52Rig: B52Rig | null = null;
+  private localFa18Rig: Fa18Rig | null = null;
+  private localF15cRig: F15cRig | null = null;
+  private localRafaleRig: RafaleRig | null = null;
+  private localTyphoonRig: TyphoonRig | null = null;
+  private localKf21Rig: Kf21Rig | null = null;
+  private cockpitInterior: CockpitInteriorRig | null = null;
   private localAaRig: AaVehicleRig | null = null;
   private showcaseRig: FalconRig | null = null;
   private remoteJets = new Map<string, RemoteJetEntity>();
   private remoteVehicles = new Map<string, RemoteVehicleEntity>();
+
+  private bombImpactGroup!: THREE.Group;
+  private bombImpactOuterRing!: THREE.Mesh;
+  private bombImpactInnerRing!: THREE.Mesh;
+  private bombImpactCrossA!: THREE.Mesh;
+  private bombImpactCrossB!: THREE.Mesh;
+  private bombImpactBeacon!: THREE.Mesh;
 
   private tracerPool!: THREE.InstancedMesh;
   private missilePool!: THREE.InstancedMesh;
@@ -374,12 +446,15 @@ export class AerialCombatEngine {
   private phase: GamePhase = 'TITLE';
   private cameraMode: CameraMode = 'CHASE';
   private gameMode: GameMode = 'FULL_WARFARE';
+  private botAssignmentMode: BotAssignmentMode = 'RANDOM';
   private scoreLimit = 30;
   private unitType: UnitType = 'F16';
   private loadoutId: LoadoutId = 'F16_CAP';
   private runwayIndex = 0;
   private invertPitch = false;
   private aaZoom = false;
+  private mapOpen = false;
+  private takeoffBlocked = false;
   private pointerLocked = false;
   private connectionStatus: 'connecting' | 'connected' | 'disconnected' = 'disconnected';
   private pingMs = 0;
@@ -389,7 +464,7 @@ export class AerialCombatEngine {
   private team: TeamId = 'BLUE';
 
   // Flight State
-  private playerPos = new THREE.Vector3(0, 13.56, 2650);
+  private playerPos = new THREE.Vector3(0, 13.56, 6800);
   private playerQuat = new THREE.Quaternion();
   private playerVel = new THREE.Vector3(0, 0, 0);
   private speed = 0;
@@ -402,15 +477,8 @@ export class AerialCombatEngine {
   private maxFuel = 3200;
   private gLoad = 1.0;
   private peakG = 1.0;
-  private gStrain = 0;
-  private gEffect = 0;
-  private gLockTimer = 0;
   private vsiMps = 0;
   private aoaDeg = 0;
-  private evasiveTimer = 0;
-  private evasiveKind: 'NOTCH_BREAK' | 'BARREL_ROLL' | 'HIGH_G_BREAK' = 'HIGH_G_BREAK';
-  private evasiveDir = 1;
-  private evasiveLabel = '';
   private bingoAlertCooldown = 0;
   private refueling = false;
   private isFiringGau8 = false;
@@ -522,11 +590,14 @@ export class AerialCombatEngine {
         if (msg.attackerId === this.playerId) {
           this.audio.playHitMarker();
           this.hitFlash = 1.0;
+          const isSam = msg.victimId.startsWith('sam-') || msg.victimId.startsWith('msl-');
           const isBase = msg.victimId.includes('BASE') || msg.victimId.includes('MAIN') || msg.victimId.includes('FWD');
           this.combatBanner = {
-            text: isBase ? '활주로 타격' : msg.damage >= 55 ? '치명타' : '명중',
-            subtext: `${getWeaponShortKo(msg.weapon)} +${Math.round(msg.damage * 0.6)}`,
-            tone: isBase ? 'base' : 'hit',
+            text: isSam ? 'SAM 요격 성공' : isBase ? '활주로 타격' : msg.damage >= 55 ? '치명타' : '명중',
+            subtext: isSam
+              ? `${getWeaponShortKo(msg.weapon)} +80`
+              : `${getWeaponShortKo(msg.weapon)} +${Math.round(msg.damage * 0.6)}`,
+            tone: isSam ? 'kill' : isBase ? 'base' : 'hit',
             timer: 1.5,
           };
         }
@@ -624,7 +695,7 @@ export class AerialCombatEngine {
       (this.container.clientWidth || window.innerWidth) /
         (this.container.clientHeight || window.innerHeight),
       0.4,
-      22000,
+      56000,
     );
 
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -635,12 +706,12 @@ export class AerialCombatEngine {
     this.scene.add(hemi);
 
     const sun = new THREE.DirectionalLight(0xfff1d6, 2.1);
-    sun.position.set(2200, 3200, 1800);
+    sun.position.set(3200, 4800, 2600);
     sun.castShadow = !this.isSoftwareGl;
     sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.camera.near = 200;
-    sun.shadow.camera.far = 7500;
-    const d = 2200;
+    sun.shadow.camera.far = 14000;
+    const d = 3200;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
@@ -650,10 +721,14 @@ export class AerialCombatEngine {
     this.scene.add(sun);
 
     const rimLight = new THREE.DirectionalLight(0x8bc6fc, 0.55);
-    rimLight.position.set(-1800, 900, -2200);
+    rimLight.position.set(-2400, 1200, -2800);
     this.scene.add(rimLight);
 
     this.world = createWorld(this.scene, this.isSoftwareGl, this.maxAniso);
+
+    this.cockpitInterior = createCockpitInterior();
+    this.cockpitInterior.root.visible = false;
+    this.scene.add(this.cockpitInterior.root);
 
     // Pooled instanced projectiles, missiles, bombs, flares, chaff, and particles
     const tracerGeo = new THREE.CylinderGeometry(0.22, 0.22, 13, 6);
@@ -719,6 +794,61 @@ export class AerialCombatEngine {
       });
     }
 
+    // 3D Terrain-Projected Bomb Impact Preview Marker
+    this.bombImpactGroup = new THREE.Group();
+    this.bombImpactGroup.visible = false;
+
+    const outerGeo = new THREE.RingGeometry(52, 62, 40);
+    outerGeo.rotateX(-Math.PI / 2);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.bombImpactOuterRing = new THREE.Mesh(outerGeo, outerMat);
+
+    const innerGeo = new THREE.RingGeometry(12, 16, 28);
+    innerGeo.rotateX(-Math.PI / 2);
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.bombImpactInnerRing = new THREE.Mesh(innerGeo, innerMat);
+
+    const crossMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    this.bombImpactCrossA = new THREE.Mesh(new THREE.BoxGeometry(46, 0.8, 3.2), crossMat);
+    this.bombImpactCrossB = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.8, 46), crossMat);
+
+    const beaconGeo = new THREE.CylinderGeometry(1.4, 4.2, 150, 12, 1, true);
+    beaconGeo.translate(0, 75, 0);
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.28,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.bombImpactBeacon = new THREE.Mesh(beaconGeo, beaconMat);
+
+    this.bombImpactGroup.add(
+      this.bombImpactOuterRing,
+      this.bombImpactInnerRing,
+      this.bombImpactCrossA,
+      this.bombImpactCrossB,
+      this.bombImpactBeacon,
+    );
+    this.scene.add(this.bombImpactGroup);
+
     void Promise.all([loadFalconTextures(this.maxAniso), loadA10Textures(this.maxAniso)]).then(
       ([f16Textures, a10Textures]) => {
         if (this.disposed) return;
@@ -776,6 +906,54 @@ export class AerialCombatEngine {
     this.localMig31Rig.root.visible = this.phase !== 'TITLE' && this.unitType === 'MIG31';
     this.scene.add(this.localMig31Rig.root);
 
+    if (this.localB52Rig) {
+      this.scene.remove(this.localB52Rig.root);
+      this.localB52Rig.dispose();
+    }
+    this.localB52Rig = createB52Model(team, this.isSoftwareGl, this.maxAniso);
+    this.localB52Rig.root.visible = this.phase !== 'TITLE' && this.unitType === 'B52';
+    this.scene.add(this.localB52Rig.root);
+
+    if (this.localFa18Rig) {
+      this.scene.remove(this.localFa18Rig.root);
+      this.localFa18Rig.dispose();
+    }
+    this.localFa18Rig = createFa18Model(team, this.isSoftwareGl, this.maxAniso);
+    this.localFa18Rig.root.visible = this.phase !== 'TITLE' && this.unitType === 'FA18';
+    this.scene.add(this.localFa18Rig.root);
+
+    if (this.localF15cRig) {
+      this.scene.remove(this.localF15cRig.root);
+      this.localF15cRig.dispose();
+    }
+    this.localF15cRig = createF15cModel(team, this.isSoftwareGl, this.maxAniso);
+    this.localF15cRig.root.visible = this.phase !== 'TITLE' && this.unitType === 'F15C';
+    this.scene.add(this.localF15cRig.root);
+
+    if (this.localRafaleRig) {
+      this.scene.remove(this.localRafaleRig.root);
+      this.localRafaleRig.dispose();
+    }
+    this.localRafaleRig = createRafaleModel(team, this.isSoftwareGl, this.maxAniso);
+    this.localRafaleRig.root.visible = this.phase !== 'TITLE' && this.unitType === 'RAFALE';
+    this.scene.add(this.localRafaleRig.root);
+
+    if (this.localTyphoonRig) {
+      this.scene.remove(this.localTyphoonRig.root);
+      this.localTyphoonRig.dispose();
+    }
+    this.localTyphoonRig = createTyphoonModel(team, this.isSoftwareGl, this.maxAniso);
+    this.localTyphoonRig.root.visible = this.phase !== 'TITLE' && this.unitType === 'TYPHOON';
+    this.scene.add(this.localTyphoonRig.root);
+
+    if (this.localKf21Rig) {
+      this.scene.remove(this.localKf21Rig.root);
+      this.localKf21Rig.dispose();
+    }
+    this.localKf21Rig = createKf21Model(team, this.isSoftwareGl, this.maxAniso);
+    this.localKf21Rig.root.visible = this.phase !== 'TITLE' && this.unitType === 'KF21';
+    this.scene.add(this.localKf21Rig.root);
+
     if (this.localAaRig) {
       this.scene.remove(this.localAaRig.root);
       this.localAaRig.dispose();
@@ -786,7 +964,7 @@ export class AerialCombatEngine {
   }
 
   public lockMouse(): void {
-    if (this.phase !== 'PLAYING' || this.matchWinner) return;
+    if (this.phase !== 'PLAYING' || this.matchWinner || this.mapOpen) return;
     const el = this.renderer.domElement;
     if (document.pointerLockElement === el) return;
     try {
@@ -819,16 +997,22 @@ export class AerialCombatEngine {
     runwayIndex?: number;
     invertPitch?: boolean;
     fillBots: boolean;
+    botAssignmentMode?: BotAssignmentMode;
+    botUnitsBlue?: UnitType[];
+    botUnitsRed?: UnitType[];
   }): void {
     this.audio.unlock();
     this.roomId = options.roomId.trim().toUpperCase() || 'ALPHA-1';
     this.callsign = options.callsign.trim().toUpperCase() || 'FALCON-1';
     this.gameMode = options.mode || 'FULL_WARFARE';
+    this.botAssignmentMode = options.botAssignmentMode || 'RANDOM';
     this.team = options.team || 'BLUE';
     this.unitType = options.unitType || 'F16';
     this.loadoutId = getLoadoutPreset(this.unitType, options.loadoutId).id;
     this.runwayIndex = options.runwayIndex ?? 0;
     this.invertPitch = Boolean(options.invertPitch);
+    this.mapOpen = false;
+    this.takeoffBlocked = false;
     this.matchWinner = null;
     this.matchWinnerCallsign = null;
     this.matchWinReason = null;
@@ -851,8 +1035,22 @@ export class AerialCombatEngine {
       loadoutId: this.loadoutId,
       runwayIndex: this.runwayIndex,
       fillBots: options.fillBots,
+      botAssignmentMode: options.botAssignmentMode,
+      botUnitsBlue: options.botUnitsBlue,
+      botUnitsRed: options.botUnitsRed,
     });
     this.lockMouse();
+    this.emitHud();
+  }
+
+  public updateBotConfig(
+    botAssignmentMode: BotAssignmentMode,
+    botUnitsBlue?: UnitType[],
+    botUnitsRed?: UnitType[],
+    fillBots?: boolean,
+  ): void {
+    this.botAssignmentMode = botAssignmentMode;
+    this.net.sendUpdateBotConfig(botAssignmentMode, botUnitsBlue, botUnitsRed, fillBots);
     this.emitHud();
   }
 
@@ -863,6 +1061,7 @@ export class AerialCombatEngine {
     this.cameraInitialized = false;
     this.heldKeys.clear();
     this.aaZoom = false;
+    this.mapOpen = false;
     this.lastMouseX = null;
     this.lastMouseY = null;
     this.mousePitchImpulse = 0;
@@ -876,6 +1075,8 @@ export class AerialCombatEngine {
     this.matchWinnerCallsign = null;
     this.matchWinReason = null;
     this.cameraInitialized = false;
+    this.mapOpen = false;
+    this.takeoffBlocked = false;
     this.heldKeys.clear();
     this.mousePitchImpulse = 0;
     this.mouseRollImpulse = 0;
@@ -888,12 +1089,32 @@ export class AerialCombatEngine {
     this.emitHud();
   }
 
+  public toggleMapView(force?: boolean): void {
+    if (this.phase !== 'PLAYING' || this.matchWinner) return;
+    this.mapOpen = force !== undefined ? force : !this.mapOpen;
+    if (this.mapOpen) {
+      this.unlockMouse();
+      this.heldKeys.clear();
+      this.mouseFire = false;
+    } else {
+      this.lockMouse();
+    }
+    this.emitHud();
+  }
+
   private hideAllLocalRigs(): void {
     if (this.localRig) this.localRig.root.visible = false;
     if (this.localA10Rig) this.localA10Rig.root.visible = false;
     if (this.localSu27Rig) this.localSu27Rig.root.visible = false;
     if (this.localMig31Rig) this.localMig31Rig.root.visible = false;
+    if (this.localB52Rig) this.localB52Rig.root.visible = false;
+    if (this.localFa18Rig) this.localFa18Rig.root.visible = false;
+    if (this.localF15cRig) this.localF15cRig.root.visible = false;
+    if (this.localRafaleRig) this.localRafaleRig.root.visible = false;
+    if (this.localTyphoonRig) this.localTyphoonRig.root.visible = false;
+    if (this.localKf21Rig) this.localKf21Rig.root.visible = false;
     if (this.localAaRig) this.localAaRig.root.visible = false;
+    if (this.cockpitInterior) this.cockpitInterior.root.visible = false;
   }
 
   private syncLocalRigVisibility(): void {
@@ -902,12 +1123,23 @@ export class AerialCombatEngine {
     if (this.localA10Rig) this.localA10Rig.root.visible = show && this.unitType === 'A10';
     if (this.localSu27Rig) this.localSu27Rig.root.visible = show && this.unitType === 'SU27';
     if (this.localMig31Rig) this.localMig31Rig.root.visible = show && this.unitType === 'MIG31';
+    if (this.localB52Rig) this.localB52Rig.root.visible = show && this.unitType === 'B52';
+    if (this.localFa18Rig) this.localFa18Rig.root.visible = show && this.unitType === 'FA18';
+    if (this.localF15cRig) this.localF15cRig.root.visible = show && this.unitType === 'F15C';
+    if (this.localRafaleRig) this.localRafaleRig.root.visible = show && this.unitType === 'RAFALE';
+    if (this.localTyphoonRig) this.localTyphoonRig.root.visible = show && this.unitType === 'TYPHOON';
+    if (this.localKf21Rig) this.localKf21Rig.root.visible = show && this.unitType === 'KF21';
     if (this.localAaRig) this.localAaRig.root.visible = show && this.unitType === 'AA_VEHICLE';
+    if (this.cockpitInterior) {
+      this.cockpitInterior.root.visible =
+        show && this.cameraMode === 'COCKPIT' && this.unitType !== 'AA_VEHICLE';
+    }
   }
 
   public setPhase(phase: GamePhase): void {
     this.phase = phase;
     if (phase === 'TITLE') {
+      this.mapOpen = false;
       this.unlockMouse();
       this.net.disconnect();
       this.clearRemoteEntities();
@@ -918,6 +1150,7 @@ export class AerialCombatEngine {
       if (this.showcaseRig) this.showcaseRig.root.visible = true;
       this.hideAllLocalRigs();
     } else if (phase === 'PAUSED') {
+      this.mapOpen = false;
       this.unlockMouse();
       this.heldKeys.clear();
       this.mouseFire = false;
@@ -925,7 +1158,7 @@ export class AerialCombatEngine {
       this.audio.updateFlightLoop(false, 0, false, 0, false, false);
     } else if (phase === 'PLAYING') {
       this.audio.unlock();
-      this.lockMouse();
+      if (!this.mapOpen) this.lockMouse();
       if (this.showcaseRig) this.showcaseRig.root.visible = false;
       this.syncLocalRigVisibility();
     }
@@ -936,6 +1169,7 @@ export class AerialCombatEngine {
     const order: CameraMode[] = ['CHASE', 'COCKPIT', 'TACTICAL'];
     const next = order[(order.indexOf(this.cameraMode) + 1) % order.length];
     this.cameraMode = next;
+    this.syncLocalRigVisibility();
     this.emitHud();
   }
 
@@ -947,6 +1181,7 @@ export class AerialCombatEngine {
 
   private applyServerState(state: RoomStatePayload, isWelcome: boolean): void {
     this.gameMode = state.mode;
+    this.botAssignmentMode = state.botAssignmentMode || 'RANDOM';
     this.scoreLimit = state.scoreLimit;
     this.blueScore = state.blueScore;
     this.redScore = state.redScore;
@@ -956,6 +1191,7 @@ export class AerialCombatEngine {
     this.runways = state.runways || [];
     if (state.matchWinner && !this.matchWinner) {
       this.matchWinner = state.matchWinner;
+      this.mapOpen = false;
       this.unlockMouse();
       this.heldKeys.clear();
       this.mouseFire = false;
@@ -968,6 +1204,7 @@ export class AerialCombatEngine {
       state.blueBaseHp / Math.max(1, state.maxBaseHp),
       state.redBaseHp / Math.max(1, state.maxBaseHp),
     );
+    this.world?.setRunwayHealth(this.runways);
 
     this.serverPlayers = state.players;
     this.serverVehicles = state.vehicles;
@@ -1019,11 +1256,6 @@ export class AerialCombatEngine {
           this.fuel = p.fuel ?? this.maxFuel;
           this.gLoad = 1.0;
           this.peakG = 1.0;
-          this.gStrain = 0;
-          this.gEffect = 0;
-          this.gLockTimer = 0;
-          this.evasiveTimer = 0;
-          this.evasiveLabel = '';
           this.vsiMps = 0;
           this.aoaDeg = 0;
           this.aaHeading = p.heading;
@@ -1062,10 +1294,22 @@ export class AerialCombatEngine {
             rig = createSu27Model(p.team, this.isSoftwareGl, this.maxAniso);
           } else if (p.unitType === 'MIG31') {
             rig = createMig31Model(p.team, this.isSoftwareGl, this.maxAniso);
+          } else if (p.unitType === 'B52') {
+            rig = createB52Model(p.team, this.isSoftwareGl, this.maxAniso);
+          } else if (p.unitType === 'FA18') {
+            rig = createFa18Model(p.team, this.isSoftwareGl, this.maxAniso);
+          } else if (p.unitType === 'F15C') {
+            rig = createF15cModel(p.team, this.isSoftwareGl, this.maxAniso);
+          } else if (p.unitType === 'RAFALE') {
+            rig = createRafaleModel(p.team, this.isSoftwareGl, this.maxAniso);
+          } else if (p.unitType === 'TYPHOON') {
+            rig = createTyphoonModel(p.team, this.isSoftwareGl, this.maxAniso);
+          } else if (p.unitType === 'KF21') {
+            rig = createKf21Model(p.team, this.isSoftwareGl, this.maxAniso);
           } else if (p.unitType === 'F16' && this.textures) {
             rig = createFalconModel(this.textures, p.team, this.isSoftwareGl, false);
           }
-          if (rig) {
+          if (rig && isAircraftUnit(p.unitType)) {
             rig.root.position.set(p.pos.x, p.pos.y, p.pos.z);
             rig.root.quaternion.set(p.quat.x, p.quat.y, p.quat.z, p.quat.w);
             this.scene.add(rig.root);
@@ -1080,6 +1324,7 @@ export class AerialCombatEngine {
               alive: p.alive,
               onGround: p.onGround,
               gearDown: Boolean(p.gearDown),
+              gearAmount: p.onGround || p.gearDown ? 1 : 0,
               missiles: p.missiles,
               radarMissiles: p.radarMissiles,
               bombs: p.bombs,
@@ -1269,6 +1514,10 @@ export class AerialCombatEngine {
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
     if (e.code === 'Escape') {
+      if (this.mapOpen) {
+        this.toggleMapView(false);
+        return;
+      }
       if (this.phase === 'PLAYING' && !this.matchWinner) this.setPhase('PAUSED');
       else if (this.phase === 'PAUSED') this.setPhase('PLAYING');
       return;
@@ -1277,14 +1526,18 @@ export class AerialCombatEngine {
     if (this.phase !== 'PLAYING' || this.matchWinner) return;
 
     if (!e.repeat) {
+      if (e.code === 'KeyM') {
+        this.toggleMapView();
+        return;
+      }
+      if (this.mapOpen) return;
       if (e.code === 'KeyC') this.cycleCamera();
-      else if (e.code === 'KeyM') this.toggleMute();
+      else if (e.code === 'KeyN') this.toggleMute();
       else if (e.code === 'KeyG' && this.unitType !== 'AA_VEHICLE') this.toggleGear();
-      else if (e.code === 'KeyV' && this.unitType !== 'AA_VEHICLE') this.triggerEvasiveManeuver();
       else if (e.code === 'KeyT') this.cycleTarget();
       else if (e.code === 'KeyB') this.tryFireBomb();
       else if (e.code === 'KeyF') {
-        if (this.unitType === 'A10') this.tryFireBomb();
+        if (this.unitType === 'A10' || (this.maxMissiles === 0 && this.maxBombs > 0)) this.tryFireBomb();
         else this.tryFireIrMissile();
       } else if (e.code === 'KeyR') {
         if (this.unitType === 'A10') this.tryFireIrMissile();
@@ -1298,7 +1551,9 @@ export class AerialCombatEngine {
       }
     }
 
-    this.heldKeys.add(e.code);
+    if (!this.mapOpen) {
+      this.heldKeys.add(e.code);
+    }
   };
 
   private handleKeyUp = (e: KeyboardEvent): void => {
@@ -1315,13 +1570,13 @@ export class AerialCombatEngine {
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
-    if (this.phase !== 'PLAYING' || this.matchWinner) return;
+    if (this.phase !== 'PLAYING' || this.matchWinner || this.mapOpen) return;
     this.audio.unlock();
     this.lockMouse();
     if (e.button === 0) {
       this.mouseFire = true;
     } else if (e.button === 2) {
-      if (this.unitType === 'A10') this.tryFireBomb();
+      if (this.unitType === 'A10' || (this.maxMissiles === 0 && this.maxBombs > 0)) this.tryFireBomb();
       else this.tryFireIrMissile();
     }
   };
@@ -1373,7 +1628,7 @@ export class AerialCombatEngine {
   };
 
   private toggleGear(): void {
-    if (!this.alive || this.unitType === 'AA_VEHICLE' || this.gLockTimer > 0) return;
+    if (!this.alive || this.unitType === 'AA_VEHICLE') return;
     if (this.onGround) {
       this.manualGearDown = true;
       return;
@@ -1390,89 +1645,55 @@ export class AerialCombatEngine {
 
   private cycleTarget(): void {
     if (!this.alive) return;
-    const candidates = this.serverPlayers
-      .filter((p) => p.alive && p.team !== this.team)
-      .map((p) => {
-        const d = Math.hypot(p.pos.x - this.playerPos.x, p.pos.y - this.playerPos.y, p.pos.z - this.playerPos.z);
-        return { p, d };
-      })
-      .filter(({ p, d }) => !(p.stealthLowAlt && d > 950))
-      .sort((a, b) => a.d - b.d);
+    const candidates: Array<{ id: string; label: string; d: number }> = [];
+
+    for (const p of this.serverPlayers) {
+      if (!p.alive || p.team === this.team) continue;
+      const d = Math.hypot(p.pos.x - this.playerPos.x, p.pos.y - this.playerPos.y, p.pos.z - this.playerPos.z);
+      if (p.stealthLowAlt && d > 950) continue;
+      candidates.push({ id: p.id, label: p.callsign, d });
+    }
+
+    for (const m of this.serverMissiles) {
+      if (m.kind !== 'SAM' || m.team === this.team) continue;
+      const d = Math.hypot(m.pos.x - this.playerPos.x, m.pos.y - this.playerPos.y, m.pos.z - this.playerPos.z);
+      candidates.push({ id: m.id, label: '지대공 미사일 (SAM)', d });
+    }
+
+    candidates.sort((a, b) => a.d - b.d);
 
     if (candidates.length === 0) {
       this.preferredTargetId = null;
       return;
     }
-    const curIdx = candidates.findIndex((c) => c.p.id === this.preferredTargetId);
-    const next = candidates[(curIdx + 1) % candidates.length].p;
+    const curIdx = candidates.findIndex((c) => c.id === this.preferredTargetId);
+    const next = candidates[(curIdx + 1) % candidates.length];
     this.preferredTargetId = next.id;
     this.combatBanner = {
-      text: `표적 지정: ${next.callsign}`,
-      subtext: `${Math.round(candidates.find((c) => c.p.id === next.id)!.d)}M`,
+      text: `표적 지정: ${next.label}`,
+      subtext: `${Math.round(next.d)}M`,
       tone: 'hit',
       timer: 1.3,
     };
   }
 
-  private triggerEvasiveManeuver(): void {
-    if (!this.alive || this.onGround || this.unitType === 'AA_VEHICLE' || this.gLockTimer > 0) return;
-
-    let threatPos: { x: number; y: number; z: number } | null = null;
-    let threatSeeker: MissileSeekerKind = this.incomingSeeker;
-    let bestDist = Infinity;
-
-    for (const m of this.serverMissiles) {
-      if (m.targetId !== this.playerId || m.team === this.team) continue;
-      const d = Math.hypot(m.pos.x - this.playerPos.x, m.pos.y - this.playerPos.y, m.pos.z - this.playerPos.z);
-      if (d < bestDist) {
-        bestDist = d;
-        threatPos = m.pos;
-        threatSeeker = m.seeker;
-      }
-    }
-    if (!threatPos && this.missileWarningTimer > 0 && this.activeWarningPos) {
-      threatPos = this.activeWarningPos;
-    }
-
-    _right.set(1, 0, 0).applyQuaternion(this.playerQuat).normalize();
-    let dirSign = Math.random() < 0.5 ? 1 : -1;
-    if (threatPos) {
-      _v1.set(threatPos.x - this.playerPos.x, threatPos.y - this.playerPos.y, threatPos.z - this.playerPos.z).normalize();
-      dirSign = _v1.dot(_right) >= 0 ? -1 : 1; // Break perpendicular / away from seeker bearing
-    }
-    this.evasiveDir = dirSign;
-
-    if (threatPos && threatSeeker === 'RADAR') {
-      this.evasiveKind = 'NOTCH_BREAK';
-      this.evasiveTimer = 1.55;
-      this.evasiveLabel = '레이더 노치 브레이크 (90° 회피)';
-      if (this.chaff > 0 && this.chaffCooldown <= 0) this.tryDeployChaff();
-    } else if (threatPos && threatSeeker === 'IR') {
-      this.evasiveKind = 'HIGH_G_BREAK';
-      this.evasiveTimer = 1.45;
-      this.evasiveLabel = '고G 열추적 회피 기동';
-      this.afterburner = false;
-      if (this.flares > 0 && this.flareCooldown <= 0) this.tryDeployFlare();
-    } else {
-      this.evasiveKind = 'BARREL_ROLL';
-      this.evasiveTimer = 1.25;
-      this.evasiveLabel = '전술 배럴 롤';
-    }
-  }
-
   private tryFireBomb(): void {
     const preset = getLoadoutPreset(this.unitType, this.loadoutId);
-    if (!this.alive || !preset.bombKind || this.onGround || this.bombs <= 0 || this.bombCooldown > 0 || this.gLockTimer > 0) return;
+    if (!this.alive || !preset.bombKind || this.onGround || this.bombs <= 0 || this.bombCooldown > 0) return;
     const bombKind: BombKind = preset.bombKind;
-    this.bombCooldown = 0.38;
+    this.bombCooldown = this.unitType === 'B52' ? 0.18 : 0.38;
     this.bombs -= 1;
 
+    const isGuided = bombKind === 'AGM-65' || bombKind === 'AGM-86' || bombKind === 'TAURUS';
     _fwd.set(0, 0, -1).applyQuaternion(this.playerQuat).normalize();
     _up.set(0, 1, 0).applyQuaternion(this.playerQuat).normalize();
-    _v1.copy(this.playerPos).addScaledVector(_up, -1.6).addScaledVector(_fwd, bombKind === 'AGM-65' ? 4.5 : 0.5);
+    _v1.copy(this.playerPos).addScaledVector(_up, -1.8).addScaledVector(_fwd, isGuided ? 4.5 : 0.5);
 
-    if (bombKind === 'AGM-65') {
-      const launchSpd = Math.max(250, this.speed + 95);
+    if (isGuided) {
+      const launchSpd =
+        bombKind === 'AGM-86' || bombKind === 'TAURUS'
+          ? Math.max(280, this.speed + 110)
+          : Math.max(250, this.speed + 95);
       _v2.copy(_fwd).multiplyScalar(launchSpd);
     } else {
       _v2.set(this.playerVel.x, this.playerVel.y - 6, this.playerVel.z);
@@ -1483,15 +1704,15 @@ export class AerialCombatEngine {
       { x: _v1.x, y: _v1.y, z: _v1.z },
       { x: _v2.x, y: _v2.y, z: _v2.z },
       { x: this.playerQuat.x, y: this.playerQuat.y, z: this.playerQuat.z, w: this.playerQuat.w },
-      bombKind === 'AGM-65' ? this.groundTargetId : null,
+      isGuided ? this.groundTargetId : null,
     );
-    if (bombKind === 'AGM-65') this.audio.playMissileLaunch();
+    if (isGuided) this.audio.playMissileLaunch();
     else this.audio.playBombRelease();
     this.cameraShake = Math.min(0.9, this.cameraShake + 0.16);
   }
 
   private tryFireIrMissile(): void {
-    if (!this.alive || this.missiles <= 0 || this.missileFireCooldown > 0 || this.gLockTimer > 0) return;
+    if (!this.alive || this.missiles <= 0 || this.missileFireCooldown > 0) return;
     if (this.unitType !== 'AA_VEHICLE' && this.onGround) return;
 
     this.missileFireCooldown = 1.1;
@@ -1541,7 +1762,7 @@ export class AerialCombatEngine {
 
   private tryFireRadarMissile(): void {
     const preset = getLoadoutPreset(this.unitType, this.loadoutId);
-    if (!this.alive || !preset.radarMissileKind || this.unitType === 'AA_VEHICLE' || this.onGround || this.gLockTimer > 0) return;
+    if (!this.alive || !preset.radarMissileKind || this.unitType === 'AA_VEHICLE' || this.onGround) return;
     if (this.radarMissiles <= 0 || this.radarMissileCooldown > 0) return;
 
     this.radarMissileCooldown = 1.3;
@@ -1564,7 +1785,7 @@ export class AerialCombatEngine {
   }
 
   private tryDeployFlare(): void {
-    if (!this.alive || this.flares <= 0 || this.flareCooldown > 0 || this.onGround || this.gLockTimer > 0) return;
+    if (!this.alive || this.flares <= 0 || this.flareCooldown > 0 || this.onGround) return;
     this.flareCooldown = 0.85;
     this.flares -= 1;
 
@@ -1581,7 +1802,7 @@ export class AerialCombatEngine {
   }
 
   private tryDeployChaff(): void {
-    if (!this.alive || this.chaff <= 0 || this.chaffCooldown > 0 || this.onGround || this.gLockTimer > 0) return;
+    if (!this.alive || this.chaff <= 0 || this.chaffCooldown > 0 || this.onGround) return;
     this.chaffCooldown = 0.9;
     this.chaff -= 1;
 
@@ -1722,12 +1943,14 @@ export class AerialCombatEngine {
 
     const isA10 = this.unitType === 'A10';
     const isMig31 = this.unitType === 'MIG31';
+    const isB52 = this.unitType === 'B52';
     const specs = getAircraftFlightSpecs(this.unitType);
     this.maxFuel = specs.maxFuelKg;
 
     if (!this.alive || this.matchWinner) {
       this.hideAllLocalRigs();
-      this.audio.updateFlightLoop(false, 0, false, 0, false, false, 'IR', 0);
+      this.bombImpactGroup.visible = false;
+      this.audio.updateFlightLoop(false, 0, false, 0, false, false, 'IR');
       return;
     }
     this.syncLocalRigVisibility();
@@ -1749,48 +1972,10 @@ export class AerialCombatEngine {
     this.mousePitchImpulse *= impulseDecay;
     this.mouseRollImpulse *= impulseDecay;
 
-    let pitchCmd = THREE.MathUtils.clamp(kbPitch + this.mousePitchImpulse, -1, 1);
-    let rollCmd = THREE.MathUtils.clamp(kbRoll + this.mouseRollImpulse, -1, 1);
-    let burnerKey = this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight');
+    const pitchCmd = THREE.MathUtils.clamp(kbPitch + this.mousePitchImpulse, -1, 1);
+    const rollCmd = THREE.MathUtils.clamp(kbRoll + this.mouseRollImpulse, -1, 1);
+    const burnerKey = this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight');
     const brakeKey = this.heldKeys.has('ControlLeft') || this.heldKeys.has('ControlRight');
-
-    // G-LOC Blackout / Redout incapacitation
-    if (this.gLockTimer > 0) {
-      this.gLockTimer = Math.max(0, this.gLockTimer - dt);
-      pitchCmd = -0.14;
-      rollCmd = this.evasiveDir * 0.12;
-      yawCmd = 0;
-      burnerKey = false;
-      this.mousePitchImpulse = 0;
-      this.mouseRollImpulse = 0;
-      this.evasiveTimer = 0;
-    } else if (this.evasiveTimer > 0 && !this.onGround) {
-      if (Math.abs(kbPitch) > 0.65 || Math.abs(kbRoll) > 0.65) {
-        this.evasiveTimer = 0;
-        this.evasiveLabel = '';
-      } else {
-        this.evasiveTimer = Math.max(0, this.evasiveTimer - dt);
-        _right.set(1, 0, 0).applyQuaternion(this.playerQuat).normalize();
-        const bankSinNow = _right.y;
-        if (this.evasiveKind === 'NOTCH_BREAK') {
-          const desiredBank = this.evasiveDir * 0.96;
-          rollCmd = THREE.MathUtils.clamp((desiredBank - bankSinNow) * 2.2, -1, 1);
-          pitchCmd = this.evasiveTimer > 0.45 ? 0.82 : 0.45;
-          burnerKey = false;
-        } else if (this.evasiveKind === 'HIGH_G_BREAK') {
-          rollCmd = this.evasiveDir * 0.88;
-          pitchCmd = 0.86;
-          burnerKey = false;
-        } else {
-          // Tactical Barrel Roll
-          rollCmd = this.evasiveDir * 1.0;
-          pitchCmd = 0.68;
-        }
-        if (this.evasiveTimer <= 0) {
-          this.evasiveLabel = '';
-        }
-      }
-    }
 
     const inputDamp = 1 - Math.exp(-12 * dt);
     this.smoothPitch = THREE.MathUtils.lerp(this.smoothPitch, pitchCmd, inputDamp);
@@ -1798,17 +1983,26 @@ export class AerialCombatEngine {
     this.smoothYaw = THREE.MathUtils.lerp(this.smoothYaw, yawCmd, inputDamp);
 
     const engineFlameout = this.fuel <= 0;
-    const canBurner = !isA10 && !engineFlameout && this.fuel > specs.maxFuelKg * 0.03;
+    const canBurner = !isA10 && !isB52 && !engineFlameout && this.fuel > specs.maxFuelKg * 0.03;
 
     if (this.onGround) {
+      const runwayInfo = isOverRunway(this.playerPos.x, this.playerPos.z);
+      const onRwStatus = runwayInfo.runwayId
+        ? this.runways.find((r) => r.id === runwayInfo.runwayId)
+        : undefined;
+      const anyFriendlyIntact =
+        this.runways.length === 0 || this.runways.some((r) => r.team === this.team && r.hp > 0);
+      const runwayDestroyedHere = onRwStatus ? onRwStatus.hp <= 0 : false;
+      this.takeoffBlocked = runwayDestroyedHere || !anyFriendlyIntact;
+
       const accelRequested =
         !engineFlameout &&
-        this.gLockTimer <= 0 &&
+        !this.takeoffBlocked &&
         (burnerKey || this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp'));
-      const brakeRequested = brakeKey;
+      const brakeRequested = brakeKey || this.takeoffBlocked;
 
-      const takeoffCap = isA10 ? 150 : isMig31 ? 215 : 190;
-      const takeoffAccel = isA10 ? 44 : isMig31 ? 68 : 56;
+      const takeoffCap = isA10 ? 150 : isB52 ? 165 : isMig31 ? 215 : 190;
+      const takeoffAccel = isA10 ? 44 : isB52 ? 38 : isMig31 ? 68 : 56;
       if (accelRequested) {
         this.afterburner = canBurner && burnerKey;
         this.throttle = THREE.MathUtils.lerp(this.throttle, 1.0, 1 - Math.exp(-3.5 * dt));
@@ -1823,6 +2017,10 @@ export class AerialCombatEngine {
         this.speed = Math.max(0, this.speed - 16 * dt);
       }
 
+      if (this.takeoffBlocked) {
+        this.speed = Math.min(12, this.speed);
+      }
+
       if (!this.refueling && this.fuel > 0) {
         const gndBurn = this.afterburner
           ? specs.abFuelBurnPerSec
@@ -1835,13 +2033,12 @@ export class AerialCombatEngine {
       _euler.y += steerYaw * dt;
       _euler.z = 0;
 
-      const rotateUp = this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown');
-      const runwayInfo = isOverRunway(this.playerPos.x, this.playerPos.z);
-      const liftSpeed = isA10 ? 64 : isMig31 ? 86 : 74;
+      const rotateUp = (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown')) && !this.takeoffBlocked;
+      const liftSpeed = isA10 ? 64 : isB52 ? 72 : isMig31 ? 86 : 74;
 
-      if (this.speed > liftSpeed - 6 && rotateUp) {
+      if (!this.takeoffBlocked && this.speed > liftSpeed - 6 && rotateUp) {
         _euler.x = Math.min(0.28, _euler.x + 0.55 * dt);
-      } else if (this.speed > liftSpeed + 14 && !runwayInfo.onRunway) {
+      } else if (!this.takeoffBlocked && this.speed > liftSpeed + 14 && !runwayInfo.onRunway) {
         _euler.x = Math.min(0.24, _euler.x + 0.65 * dt);
       } else {
         _euler.x = THREE.MathUtils.lerp(_euler.x, 0, 1 - Math.exp(-8 * dt));
@@ -1854,9 +2051,12 @@ export class AerialCombatEngine {
       this.playerPos.z += this.playerVel.z * dt;
 
       const groundElevation = Math.max(WATER_LEVEL, runwayInfo.elevation);
-      if ((this.speed >= liftSpeed && _euler.x > 0.08) || this.speed >= liftSpeed + 28) {
+      if (
+        !this.takeoffBlocked &&
+        ((this.speed >= liftSpeed && _euler.x > 0.08) || this.speed >= liftSpeed + 28)
+      ) {
         this.onGround = false;
-        this.manualGearDown = false;
+        // Landing gear stays extended on liftoff until the pilot manually retracts it with [G]
         this.playerPos.y = Math.max(this.playerPos.y + 1.4, groundElevation + 2.8);
       } else {
         this.manualGearDown = true;
@@ -1865,10 +2065,9 @@ export class AerialCombatEngine {
 
       this.gearAmount = 1.0;
       this.gLoad = 1.0;
-      this.gStrain = Math.abs(this.gStrain) < 0.02 ? 0 : this.gStrain * Math.exp(-1.5 * dt);
-      this.gEffect = this.gStrain;
       this.aoaDeg = THREE.MathUtils.radToDeg(_euler.x) * 0.4;
     } else {
+      this.takeoffBlocked = false;
       this.afterburner = burnerKey && canBurner;
       const targetThrottle = engineFlameout ? 0 : this.afterburner ? 1.0 : brakeKey ? 0.34 : 0.78;
       this.throttle = THREE.MathUtils.lerp(this.throttle, targetThrottle, 1 - Math.exp(-3.5 * dt));
@@ -1897,8 +2096,7 @@ export class AerialCombatEngine {
       _right.set(1, 0, 0).applyQuaternion(this.playerQuat).normalize();
       _up.set(0, 1, 0).applyQuaternion(this.playerQuat).normalize();
 
-      // Structural G-force calculation & aerodynamic FLCS G-limiter
-      const bankSin = THREE.MathUtils.clamp(_right.y, -1, 1);
+      // Structural G-force calculation & aerodynamic FLCS G-limiter (no screen blackout)
       const baseLiftG = Math.max(-0.5, _up.y * (1 - Math.abs(_fwd.y) * 0.35));
       const speedAuthority = THREE.MathUtils.clamp(this.speed / Math.max(90, specs.cruiseSpeed), 0.45, 1.35);
       const rawPullG = this.smoothPitch * specs.maxPosG * 1.02 * speedAuthority;
@@ -1911,31 +2109,6 @@ export class AerialCombatEngine {
 
       this.gLoad = THREE.MathUtils.lerp(this.gLoad, clampedInstantG, 1 - Math.exp(-8 * dt));
       if (this.gLoad > this.peakG) this.peakG = this.gLoad;
-
-      // Physiological pilot G-strain & G-LOC (Blackout / Redout)
-      const posThresh = Math.max(4.4, specs.maxPosG * 0.64);
-      const negThresh = Math.min(-1.2, specs.maxNegG * 0.55);
-      if (this.gLoad > posThresh) {
-        const overRatio = (this.gLoad - posThresh) / Math.max(1.5, specs.maxPosG - posThresh);
-        this.gStrain = Math.min(1.0, this.gStrain + (0.18 + overRatio * 0.24) * dt);
-      } else if (this.gLoad < negThresh) {
-        const overRatio = (negThresh - this.gLoad) / Math.max(1.0, Math.abs(specs.maxNegG - negThresh));
-        this.gStrain = Math.max(-1.0, this.gStrain - (0.26 + overRatio * 0.3) * dt);
-      } else {
-        if (this.gStrain > 0) this.gStrain = Math.max(0, this.gStrain - 0.36 * dt);
-        else if (this.gStrain < 0) this.gStrain = Math.min(0, this.gStrain + 0.42 * dt);
-      }
-
-      if (Math.abs(this.gStrain) >= 1.0 && this.gLockTimer <= 0) {
-        this.gLockTimer = 3.2;
-        this.evasiveTimer = 0;
-        this.evasiveLabel = '';
-        this.audio.playGLocTone();
-      }
-      this.gEffect =
-        this.gLockTimer > 0
-          ? Math.sign(this.gStrain || 1) * Math.min(1, this.gLockTimer * 0.65 + 0.35)
-          : THREE.MathUtils.clamp(this.gStrain, -1, 1);
 
       const inducedBleed =
         Math.max(0, Math.abs(this.gLoad) - 1.5) * 3.2 +
@@ -1964,7 +2137,7 @@ export class AerialCombatEngine {
         this.playerQuat.premultiply(_q1).normalize();
       }
 
-      if (Math.abs(rollCmd) < 0.05 && _up.y > 0.5 && Math.abs(bankSinAfter) < 0.35 && this.evasiveTimer <= 0) {
+      if (Math.abs(rollCmd) < 0.05 && _up.y > 0.5 && Math.abs(bankSinAfter) < 0.35) {
         _q1.setFromAxisAngle(_v1.set(0, 0, 1), bankSinAfter * 0.65 * dt);
         this.playerQuat.multiply(_q1).normalize();
       }
@@ -2035,8 +2208,8 @@ export class AerialCombatEngine {
     const rawVsi = (this.playerPos.y - prevY) / Math.max(0.001, dt);
     this.vsiMps = THREE.MathUtils.lerp(this.vsiMps, rawVsi, 1 - Math.exp(-8 * dt));
 
-    // Internal Cannon (blocked during G-LOC or on ground)
-    const firingCannon = !this.onGround && this.gLockTimer <= 0 && (this.heldKeys.has('Space') || this.mouseFire);
+    // Internal Cannon (blocked on ground)
+    const firingCannon = !this.onGround && (this.heldKeys.has('Space') || this.mouseFire);
     this.isFiringGau8 = false;
     if (this.cannonOverheated) {
       this.cannonHeat = Math.max(0, this.cannonHeat - dt * 0.38);
@@ -2047,15 +2220,19 @@ export class AerialCombatEngine {
       if (this.cannonHeat >= 1) this.cannonOverheated = true;
       if (this.cannonCooldown <= 0) {
         this.cannonCooldown = isA10 ? 0.055 : 0.075;
-        _v1.copy(this.playerPos).addScaledVector(_fwd, isA10 ? 8.2 : 7.5);
-        const cannonKind =
+        _v1.copy(this.playerPos).addScaledVector(_fwd, isA10 ? 8.2 : isB52 ? 9.5 : 7.5);
+        const cannonKind: Exclude<ProjectileKind, 'FLAK'> =
           isA10
             ? 'GAU8'
             : this.unitType === 'SU27'
               ? 'GSH30'
               : this.unitType === 'MIG31'
                 ? 'GSH23'
-                : 'CANNON';
+                : this.unitType === 'TYPHOON'
+                  ? 'BK27'
+                  : this.unitType === 'RAFALE'
+                    ? 'GIAT30'
+                    : 'CANNON';
         this.net.sendFireCannon(
           { x: _v1.x, y: _v1.y, z: _v1.z },
           { x: _fwd.x, y: _fwd.y, z: _fwd.z },
@@ -2069,6 +2246,7 @@ export class AerialCombatEngine {
     }
 
     const totalVisualMissiles = this.missiles + this.radarMissiles;
+    const isCockpit = this.cameraMode === 'COCKPIT';
 
     if (this.unitType === 'F16' && this.localRig) {
       this.localRig.root.position.copy(this.playerPos);
@@ -2082,7 +2260,7 @@ export class AerialCombatEngine {
         this.smoothYaw,
         totalVisualMissiles,
         this.elapsed,
-        this.cameraMode === 'COCKPIT',
+        isCockpit,
         this.gearAmount,
       );
     } else if (this.unitType === 'A10' && this.localA10Rig) {
@@ -2098,7 +2276,7 @@ export class AerialCombatEngine {
         this.bombs,
         this.isFiringGau8,
         this.elapsed,
-        this.cameraMode === 'COCKPIT',
+        isCockpit,
         this.gearAmount,
       );
     } else if (this.unitType === 'SU27' && this.localSu27Rig) {
@@ -2113,7 +2291,7 @@ export class AerialCombatEngine {
         this.smoothYaw,
         totalVisualMissiles,
         this.elapsed,
-        this.cameraMode === 'COCKPIT',
+        isCockpit,
         this.gearAmount,
       );
     } else if (this.unitType === 'MIG31' && this.localMig31Rig) {
@@ -2128,8 +2306,115 @@ export class AerialCombatEngine {
         this.smoothYaw,
         totalVisualMissiles,
         this.elapsed,
-        this.cameraMode === 'COCKPIT',
+        isCockpit,
         this.gearAmount,
+      );
+    } else if (this.unitType === 'B52' && this.localB52Rig) {
+      this.localB52Rig.root.position.copy(this.playerPos);
+      this.localB52Rig.root.quaternion.copy(this.playerQuat);
+      updateB52RigAnimation(
+        this.localB52Rig,
+        this.throttle,
+        this.smoothPitch,
+        this.smoothRoll,
+        this.smoothYaw,
+        this.bombs,
+        this.elapsed,
+        isCockpit,
+        this.gearAmount,
+      );
+    } else if (this.unitType === 'FA18' && this.localFa18Rig) {
+      this.localFa18Rig.root.position.copy(this.playerPos);
+      this.localFa18Rig.root.quaternion.copy(this.playerQuat);
+      updateFa18RigAnimation(
+        this.localFa18Rig,
+        this.throttle,
+        this.afterburner,
+        this.smoothPitch,
+        this.smoothRoll,
+        this.smoothYaw,
+        totalVisualMissiles,
+        this.elapsed,
+        isCockpit,
+        this.gearAmount,
+      );
+    } else if (this.unitType === 'F15C' && this.localF15cRig) {
+      this.localF15cRig.root.position.copy(this.playerPos);
+      this.localF15cRig.root.quaternion.copy(this.playerQuat);
+      updateF15cRigAnimation(
+        this.localF15cRig,
+        this.throttle,
+        this.afterburner,
+        this.smoothPitch,
+        this.smoothRoll,
+        this.smoothYaw,
+        totalVisualMissiles,
+        this.elapsed,
+        isCockpit,
+        this.gearAmount,
+      );
+    } else if (this.unitType === 'RAFALE' && this.localRafaleRig) {
+      this.localRafaleRig.root.position.copy(this.playerPos);
+      this.localRafaleRig.root.quaternion.copy(this.playerQuat);
+      updateRafaleRigAnimation(
+        this.localRafaleRig,
+        this.throttle,
+        this.afterburner,
+        this.smoothPitch,
+        this.smoothRoll,
+        this.smoothYaw,
+        totalVisualMissiles,
+        this.elapsed,
+        isCockpit,
+        this.gearAmount,
+      );
+    } else if (this.unitType === 'TYPHOON' && this.localTyphoonRig) {
+      this.localTyphoonRig.root.position.copy(this.playerPos);
+      this.localTyphoonRig.root.quaternion.copy(this.playerQuat);
+      updateTyphoonRigAnimation(
+        this.localTyphoonRig,
+        this.throttle,
+        this.afterburner,
+        this.smoothPitch,
+        this.smoothRoll,
+        this.smoothYaw,
+        totalVisualMissiles,
+        this.elapsed,
+        isCockpit,
+        this.gearAmount,
+      );
+    } else if (this.unitType === 'KF21' && this.localKf21Rig) {
+      this.localKf21Rig.root.position.copy(this.playerPos);
+      this.localKf21Rig.root.quaternion.copy(this.playerQuat);
+      updateKf21RigAnimation(
+        this.localKf21Rig,
+        this.throttle,
+        this.afterburner,
+        this.smoothPitch,
+        this.smoothRoll,
+        this.smoothYaw,
+        totalVisualMissiles,
+        this.elapsed,
+        isCockpit,
+        this.gearAmount,
+      );
+    }
+
+    if (this.cockpitInterior && isCockpit) {
+      const eye = this.getCockpitEyeLocal(this.unitType);
+      this.cockpitInterior.root.position
+        .set(eye.x, eye.y, eye.z)
+        .applyQuaternion(this.playerQuat)
+        .add(this.playerPos);
+      this.cockpitInterior.root.quaternion.copy(this.playerQuat);
+      updateCockpitInterior(
+        this.cockpitInterior,
+        this.smoothPitch,
+        this.smoothRoll,
+        this.throttle,
+        this.afterburner,
+        this.missileWarningTimer > 0 || this.takeoffBlocked || this.fuel <= this.maxFuel * 0.25,
+        this.elapsed,
       );
     }
 
@@ -2141,7 +2426,6 @@ export class AerialCombatEngine {
       this.lockProgress >= 0.85 || this.radarLockProgress >= 0.8,
       this.missileWarningTimer > 0,
       this.incomingSeeker,
-      this.gEffect,
     );
 
     this.netSyncTimer += dt;
@@ -2366,7 +2650,8 @@ export class AerialCombatEngine {
       remote.rig.root.position.lerp(remote.targetPos, posDamp);
       remote.rig.root.quaternion.slerp(remote.targetQuat, rotDamp);
       const totalMsl = remote.missiles + remote.radarMissiles;
-      const gearWeight = remote.onGround || remote.gearDown ? 1 : 0;
+      const targetGear = remote.onGround || remote.gearDown ? 1 : 0;
+      remote.gearAmount = THREE.MathUtils.lerp(remote.gearAmount, targetGear, 1 - Math.exp(-3.8 * dt));
       if (remote.unitType === 'A10') {
         updateA10RigAnimation(
           remote.rig as A10Rig,
@@ -2379,7 +2664,7 @@ export class AerialCombatEngine {
           false,
           this.elapsed,
           false,
-          gearWeight,
+          remote.gearAmount,
         );
       } else if (remote.unitType === 'SU27') {
         updateSu27RigAnimation(
@@ -2392,7 +2677,7 @@ export class AerialCombatEngine {
           totalMsl,
           this.elapsed,
           false,
-          gearWeight,
+          remote.gearAmount,
         );
       } else if (remote.unitType === 'MIG31') {
         updateMig31RigAnimation(
@@ -2405,7 +2690,84 @@ export class AerialCombatEngine {
           totalMsl,
           this.elapsed,
           false,
-          gearWeight,
+          remote.gearAmount,
+        );
+      } else if (remote.unitType === 'B52') {
+        updateB52RigAnimation(
+          remote.rig as B52Rig,
+          remote.throttle,
+          remote.pitchInput,
+          remote.rollInput,
+          remote.yawInput,
+          remote.bombs,
+          this.elapsed,
+          false,
+          remote.gearAmount,
+        );
+      } else if (remote.unitType === 'FA18') {
+        updateFa18RigAnimation(
+          remote.rig as Fa18Rig,
+          remote.throttle,
+          remote.afterburner,
+          remote.pitchInput,
+          remote.rollInput,
+          remote.yawInput,
+          totalMsl,
+          this.elapsed,
+          false,
+          remote.gearAmount,
+        );
+      } else if (remote.unitType === 'F15C') {
+        updateF15cRigAnimation(
+          remote.rig as F15cRig,
+          remote.throttle,
+          remote.afterburner,
+          remote.pitchInput,
+          remote.rollInput,
+          remote.yawInput,
+          totalMsl,
+          this.elapsed,
+          false,
+          remote.gearAmount,
+        );
+      } else if (remote.unitType === 'RAFALE') {
+        updateRafaleRigAnimation(
+          remote.rig as RafaleRig,
+          remote.throttle,
+          remote.afterburner,
+          remote.pitchInput,
+          remote.rollInput,
+          remote.yawInput,
+          totalMsl,
+          this.elapsed,
+          false,
+          remote.gearAmount,
+        );
+      } else if (remote.unitType === 'TYPHOON') {
+        updateTyphoonRigAnimation(
+          remote.rig as TyphoonRig,
+          remote.throttle,
+          remote.afterburner,
+          remote.pitchInput,
+          remote.rollInput,
+          remote.yawInput,
+          totalMsl,
+          this.elapsed,
+          false,
+          remote.gearAmount,
+        );
+      } else if (remote.unitType === 'KF21') {
+        updateKf21RigAnimation(
+          remote.rig as Kf21Rig,
+          remote.throttle,
+          remote.afterburner,
+          remote.pitchInput,
+          remote.rollInput,
+          remote.yawInput,
+          totalMsl,
+          this.elapsed,
+          false,
+          remote.gearAmount,
         );
       } else {
         updateFalconRigAnimation(
@@ -2418,7 +2780,7 @@ export class AerialCombatEngine {
           totalMsl,
           this.elapsed,
           false,
-          gearWeight,
+          remote.gearAmount,
         );
       }
     }
@@ -2468,7 +2830,7 @@ export class AerialCombatEngine {
     let bestGroundId: string | null = null;
     let bestGroundScore = -Infinity;
 
-    const maxRadarRange = this.unitType === 'MIG31' ? 6200 : this.unitType === 'AA_VEHICLE' ? 2400 : 4400;
+    const maxRadarRange = getAircraftFlightSpecs(this.unitType).radarRange;
 
     for (const p of this.serverPlayers) {
       if (!p.alive || p.id === this.playerId || p.team === this.team) continue;
@@ -2494,6 +2856,32 @@ export class AerialCombatEngine {
         if (score > bestRadarScore) {
           bestRadarScore = score;
           bestRadarId = p.id;
+        }
+      }
+    }
+
+    // Surface-to-Air Missile (SAM) Lock-On (IR & Radar interception)
+    for (const m of this.serverMissiles) {
+      if (m.kind !== 'SAM' || m.team === this.team) continue;
+      _v1.set(m.pos.x, m.pos.y, m.pos.z).sub(this.playerPos);
+      const dist = _v1.length();
+      if (dist < 35 || dist > maxRadarRange) continue;
+      _v1.divideScalar(dist);
+      const dot = _fwd.dot(_v1);
+      const prefBonus = m.id === this.preferredTargetId ? 115 : 0;
+
+      if (this.unitType !== 'AA_VEHICLE' && dist <= 2600 && dot > 0.88) {
+        const score = dot * 1000 - dist * 0.1 + prefBonus;
+        if (score > bestIrScore) {
+          bestIrScore = score;
+          bestIrId = m.id;
+        }
+      }
+      if (dot > 0.85) {
+        const score = dot * 1000 - dist * 0.07 + prefBonus;
+        if (score > bestRadarScore) {
+          bestRadarScore = score;
+          bestRadarId = m.id;
         }
       }
     }
@@ -2545,25 +2933,70 @@ export class AerialCombatEngine {
     }
   }
 
+  private getCockpitEyeLocal(unitType: UnitType): { x: number; y: number; z: number } {
+    switch (unitType) {
+      case 'B52':
+        return { x: 0, y: 1.25, z: -8.9 };
+      case 'MIG31':
+        return { x: 0, y: 1.16, z: -4.25 };
+      case 'SU27':
+        return { x: 0, y: 1.16, z: -3.55 };
+      case 'A10':
+        return { x: 0, y: 1.3, z: -3.15 };
+      case 'FA18':
+        return { x: 0, y: 1.04, z: -3.52 };
+      case 'F15C':
+        return { x: 0, y: 1.24, z: -4.62 };
+      case 'RAFALE':
+        return { x: 0, y: 1.0, z: -3.32 };
+      case 'TYPHOON':
+        return { x: 0, y: 1.02, z: -3.62 };
+      case 'KF21':
+        return { x: 0, y: 1.04, z: -3.72 };
+      case 'F16':
+      default:
+        return { x: 0, y: 1.16, z: -3.15 };
+    }
+  }
+
   private updateGameplayCamera(dt: number): void {
     _fwd.set(0, 0, -1).applyQuaternion(this.playerQuat).normalize();
     _up.set(0, 1, 0).applyQuaternion(this.playerQuat).normalize();
 
     if (this.cameraMode === 'COCKPIT') {
-      const eyeZ = this.unitType === 'MIG31' ? -4.25 : this.unitType === 'SU27' ? -3.55 : -3.15;
-      const eyeY = this.unitType === 'A10' ? 1.3 : 1.16;
-      _v1.set(0, eyeY, eyeZ).applyQuaternion(this.playerQuat).add(this.playerPos);
+      const eye = this.getCockpitEyeLocal(this.unitType);
+      const headDrop = THREE.MathUtils.clamp((this.gLoad - 1) * 0.008, -0.02, 0.045);
+      const headLateral = THREE.MathUtils.clamp(this.smoothRoll * 0.018, -0.025, 0.025);
+      _v1
+        .set(eye.x + headLateral, eye.y - headDrop, eye.z)
+        .applyQuaternion(this.playerQuat)
+        .add(this.playerPos);
       this.camera.position.copy(_v1);
-      _camLookAt.copy(this.playerPos).addScaledVector(_fwd, 120);
+      _camLookAt.copy(this.playerPos).addScaledVector(_fwd, 140);
       this.camera.up.copy(_up);
       this.camera.lookAt(_camLookAt);
+      this.camera.near = 0.14;
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, this.afterburner ? 70 : 62, 1 - Math.exp(-5 * dt));
       this.camera.updateProjectionMatrix();
       return;
     }
 
-    const backDist = this.cameraMode === 'TACTICAL' ? 35 : this.unitType === 'MIG31' ? 24 : 21;
-    const upDist = this.cameraMode === 'TACTICAL' ? 9.5 : 4.8;
+    if (this.camera.near !== 0.4) {
+      this.camera.near = 0.4;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const backDist =
+      this.cameraMode === 'TACTICAL'
+        ? this.unitType === 'B52'
+          ? 46
+          : 35
+        : this.unitType === 'B52'
+          ? 32
+          : this.unitType === 'MIG31' || this.unitType === 'F15C'
+            ? 24
+            : 21;
+    const upDist = this.cameraMode === 'TACTICAL' ? (this.unitType === 'B52' ? 12 : 9.5) : this.unitType === 'B52' ? 7.2 : 4.8;
 
     _camTargetPos
       .copy(this.playerPos)
@@ -2637,7 +3070,7 @@ export class AerialCombatEngine {
     let bCount = 0;
     for (let i = 0; i < this.serverBombs.length && bCount < 32; i++) {
       const b = this.serverBombs[i];
-      if (b.kind !== 'AGM-65') {
+      if (b.kind !== 'AGM-65' && b.kind !== 'AGM-86') {
         b.vel.y -= BOMB_GRAVITY * dt * 0.5;
       }
       b.pos.x += b.vel.x * dt * 0.5;
@@ -2737,7 +3170,7 @@ export class AerialCombatEngine {
     const radarBlips: RadarBlip[] = [];
     const cosH = Math.cos(refYawRad);
     const sinH = Math.sin(refYawRad);
-    const radarRange = this.unitType === 'MIG31' ? 5800 : 4200;
+    const radarRange = getAircraftFlightSpecs(this.unitType).radarRange;
     let lockedCallsign: string | null = null;
 
     // Add all 4 Runways onto tactical radar scope
@@ -2762,7 +3195,7 @@ export class AerialCombatEngine {
       id: string,
       callsign: string,
       team: TeamId,
-      kind: 'JET' | 'AA',
+      kind: 'JET' | 'AA' | 'SAM',
       unitType: UnitType,
       pos: { x: number; y: number; z: number },
       vel: { x: number; y: number; z: number },
@@ -2809,7 +3242,7 @@ export class AerialCombatEngine {
       let leadY = sy;
       let leadVisible = false;
       const projSpeed = this.unitType === 'AA_VEHICLE' ? 710 : this.unitType === 'A10' ? 840 : 780;
-      if (dist < 1750 && kind === 'JET') {
+      if (dist < (kind === 'SAM' ? 2200 : 1750) && (kind === 'JET' || kind === 'SAM')) {
         const tof = dist / projSpeed;
         _v2.set(pos.x + vel.x * tof, pos.y + vel.y * tof, pos.z + vel.z * tof);
         _v2.project(this.camera);
@@ -2867,6 +3300,21 @@ export class AerialCombatEngine {
         { x: v.pos.x, y: v.pos.y + 1.8, z: v.pos.z },
         { x: 0, y: 0, z: 0 },
         v.hp,
+        false,
+      );
+    }
+
+    for (const m of this.serverMissiles) {
+      if (m.kind !== 'SAM' || m.team === this.team) continue;
+      pushTarget(
+        m.id,
+        '지대공 미사일 (SAM)',
+        m.team,
+        'SAM',
+        'AA_VEHICLE',
+        m.pos,
+        m.vel,
+        100,
         false,
       );
     }
@@ -2946,60 +3394,142 @@ export class AerialCombatEngine {
       }
     }
 
-    // Ballistic Bomb / Strike Impact Point (CCIP) with aerodynamic drag & arming check
+    // Bomb / Standoff Impact Point Preview (3D Terrain Beacon + 2D HUD CCIP & Bomb Fall Line)
+    const activePreset = getLoadoutPreset(this.unitType, this.loadoutId);
     let ccip: CcipMarker | null = null;
     let bombFallLine: BombFallLine | null = null;
+    this.bombImpactGroup.visible = false;
+
     if (this.phase === 'PLAYING' && this.maxBombs > 0 && this.alive && !this.onGround && this.bombs > 0) {
       let cx = this.playerPos.x;
-      let cy = this.playerPos.y - 1.5;
+      let cy = this.playerPos.y - 1.6;
       let cz = this.playerPos.z;
-      let vx = this.playerVel.x;
-      let vy = this.playerVel.y - 6;
-      let vz = this.playerVel.z;
       let hitPointFound = false;
       let tof = 0;
-      const step = 0.08;
-      for (let s = 0; s < 150; s++) {
-        tof += step;
-        const dragFactor = Math.max(0.85, 1 - BOMB_DRAG * step);
-        vx *= dragFactor;
-        vz *= dragFactor;
-        vy = vy * dragFactor - BOMB_GRAVITY * step;
-        cx += vx * step;
-        cy += vy * step;
-        cz += vz * step;
-        const gY = Math.max(WATER_LEVEL, terrainHeightAt(cx, cz));
-        if (cy <= gY + 1) {
-          cy = gY + 1;
+      const isGuided =
+        activePreset.bombKind === 'AGM-65' ||
+        activePreset.bombKind === 'AGM-86' ||
+        activePreset.bombKind === 'TAURUS';
+
+      if (isGuided) {
+        const lockedVeh = this.groundTargetId
+          ? this.serverVehicles.find((v) => v.id === this.groundTargetId && v.alive && v.team !== this.team)
+          : undefined;
+        if (lockedVeh) {
+          cx = lockedVeh.pos.x;
+          cy = lockedVeh.pos.y + 1.5;
+          cz = lockedVeh.pos.z;
+          const distToVeh = Math.hypot(cx - this.playerPos.x, cy - this.playerPos.y, cz - this.playerPos.z);
+          tof = distToVeh / 330;
           hitPointFound = true;
-          break;
+        } else {
+          _fwd.set(0, 0, -1).applyQuaternion(this.playerQuat).normalize();
+          const cruiseSpd =
+            activePreset.bombKind === 'AGM-86' || activePreset.bombKind === 'TAURUS' ? 360 : 330;
+          const step = 0.12;
+          for (let s = 0; s < 160; s++) {
+            tof += step;
+            cx += _fwd.x * cruiseSpd * step;
+            cy += _fwd.y * cruiseSpd * step;
+            cz += _fwd.z * cruiseSpd * step;
+            const gY = Math.max(WATER_LEVEL, terrainHeightAt(cx, cz));
+            const distBase = Math.hypot(cx - (enemyBasePos.x + 15), cz - enemyBasePos.z);
+            if (cy <= gY + 1.6 || (distBase < 96 && cy <= enemyBasePos.y + 20)) {
+              cy = Math.max(gY + 1, cy);
+              hitPointFound = true;
+              break;
+            }
+          }
+          if (!hitPointFound) {
+            // Level flight preview out toward enemy base range
+            const gY = Math.max(WATER_LEVEL, terrainHeightAt(cx, cz));
+            cy = gY + 1;
+            hitPointFound = true;
+          }
+        }
+      } else {
+        let vx = this.playerVel.x;
+        let vy = this.playerVel.y - 6;
+        let vz = this.playerVel.z;
+        const step = 0.08;
+        for (let s = 0; s < 320; s++) {
+          tof += step;
+          const spd = Math.hypot(vx, vy, vz);
+          const dragFactor = Math.max(0.75, 1 - BOMB_DRAG * (spd / 140) * step);
+          vx *= dragFactor;
+          vz *= dragFactor;
+          vy = vy * dragFactor - BOMB_GRAVITY * step;
+          cx += vx * step;
+          cy += vy * step;
+          cz += vz * step;
+          const gY = Math.max(WATER_LEVEL, terrainHeightAt(cx, cz));
+          const distBase = Math.hypot(cx - (enemyBasePos.x + 15), cz - enemyBasePos.z);
+          if (cy <= gY + 1.6 || (distBase < 96 && cy <= enemyBasePos.y + 20)) {
+            cy = Math.max(gY + 1, cy);
+            hitPointFound = true;
+            break;
+          }
         }
       }
+
       if (hitPointFound) {
+        const safe = isGuided || tof >= 0.42;
+        const distEnemyBase = Math.hypot(cx - (enemyBasePos.x + 15), cz - enemyBasePos.z);
+        const hitsEnemyRw = RUNWAYS.some(
+          (rw) =>
+            rw.team !== this.team &&
+            Math.abs(cx - rw.x) <= rw.halfWidth + 80 &&
+            Math.abs(cz - rw.z) <= rw.halfLen + 80,
+        );
+        const hitsEnemyVeh = this.serverVehicles.some(
+          (v) => v.alive && v.team !== this.team && Math.hypot(v.pos.x - cx, v.pos.y - cy, v.pos.z - cz) <= 85,
+        );
+        const onTarget = distEnemyBase <= 160 || hitsEnemyRw || hitsEnemyVeh;
+        const impactGroundY = Math.max(WATER_LEVEL, terrainHeightAt(cx, cz));
+        const impactDist = Math.round(Math.hypot(cx - this.playerPos.x, cy - this.playerPos.y, cz - this.playerPos.z));
+
+        // Update 3D terrain-projected impact ring & beacon
+        const colorHex = onTarget ? 0x39ff88 : safe ? 0xfbbf24 : 0xf43f5e;
+        this.bombImpactGroup.visible = true;
+        this.bombImpactGroup.position.set(cx, impactGroundY + 0.85, cz);
+        this.bombImpactOuterRing.rotation.z = this.elapsed * 0.9;
+        const pulse = 1 + Math.sin(this.elapsed * 6) * 0.08;
+        this.bombImpactInnerRing.scale.setScalar(pulse);
+        (this.bombImpactOuterRing.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
+        (this.bombImpactInnerRing.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
+        (this.bombImpactCrossA.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
+        (this.bombImpactBeacon.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
+
         _proj.set(cx, cy, cz).project(this.camera);
-        if (_proj.z < 1) {
-          const px = THREE.MathUtils.clamp((_proj.x * 0.5 + 0.5) * w, 24, w - 24);
-          const py = THREE.MathUtils.clamp((-_proj.y * 0.5 + 0.5) * h, 24, h - 24);
-          const safe = tof >= 0.42;
-          ccip = {
-            x: px,
-            y: py,
-            visible: px >= 0 && px <= w && py >= 0 && py <= h,
-            safe,
-          };
-          bombFallLine = {
-            x1: flightPath?.x ?? w * 0.5,
-            y1: flightPath?.y ?? h * 0.5,
-            x2: px,
-            y2: py,
-            safe,
-          };
-        }
+        const inFront = _proj.z < 1;
+        const rawPx = (_proj.x * 0.5 + 0.5) * w;
+        const rawPy = (-_proj.y * 0.5 + 0.5) * h;
+        const clamped = !inFront || rawPx < 24 || rawPx > w - 24 || rawPy < 24 || rawPy > h - 24;
+        const px = THREE.MathUtils.clamp(inFront ? rawPx : w - rawPx, 34, w - 34);
+        const py = THREE.MathUtils.clamp(inFront ? rawPy : h - rawPy, 34, h - 34);
+
+        ccip = {
+          x: px,
+          y: py,
+          visible: true,
+          safe,
+          onTarget,
+          etaSec: Number(tof.toFixed(1)),
+          distance: impactDist,
+          clamped,
+        };
+        bombFallLine = {
+          x1: flightPath?.x ?? w * 0.5,
+          y1: flightPath?.y ?? h * 0.5,
+          x2: px,
+          y2: py,
+          safe,
+          onTarget,
+        };
       }
     }
 
     // Dynamic Launch Zone (DLZ) for active or preferred enemy jet target
-    const activePreset = getLoadoutPreset(this.unitType, this.loadoutId);
     const specs = getAircraftFlightSpecs(this.unitType);
     const dlzTargetId = this.radarLockedTargetId || this.lockedTargetId || this.preferredTargetId;
     let dlz: DlzInfo | null = null;
@@ -3028,10 +3558,10 @@ export class AerialCombatEngine {
 
         const usingRadar = Boolean(this.radarLockedTargetId === tPlayer.id && activePreset.radarMissileKind);
         const baseRMax =
-          usingRadar && activePreset.radarMissileKind === 'R-33'
+          usingRadar && (activePreset.radarMissileKind === 'R-33' || activePreset.radarMissileKind === 'METEOR')
             ? 5600
             : usingRadar
-              ? 4300
+              ? 4400
               : 2550;
         const aspectMult = aspect === 'HOT' ? 1.15 : aspect === 'COLD' ? 0.72 : 0.94;
         const rMax = Math.round(baseRMax * aspectMult);
@@ -3093,6 +3623,7 @@ export class AerialCombatEngine {
           : this.bombs > 0 &&
               this.maxBombs > 0 &&
               (this.unitType === 'A10' ||
+                this.unitType === 'B52' ||
                 (pitchDeg < -4 && !this.lockedTargetId && !this.radarLockedTargetId))
             ? 'AG'
             : 'AA';
@@ -3101,6 +3632,7 @@ export class AerialCombatEngine {
       phase: this.phase,
       cameraMode: this.cameraMode,
       gameMode: this.gameMode,
+      botAssignmentMode: this.botAssignmentMode,
       scoreLimit: this.scoreLimit,
       masterMode,
       unitType: this.unitType,
@@ -3110,6 +3642,8 @@ export class AerialCombatEngine {
       bombKind: activePreset.bombKind,
       onGround: this.onGround,
       gearDown: this.manualGearDown || this.gearAmount > 0.25,
+      takeoffBlocked: this.takeoffBlocked,
+      mapOpen: this.mapOpen,
       stealthLowAlt,
       invertPitch: this.invertPitch,
       aaZoom: this.aaZoom,
@@ -3141,17 +3675,12 @@ export class AerialCombatEngine {
       peakG: Number(this.peakG.toFixed(1)),
       maxPosG: specs.maxPosG,
       maxNegG: specs.maxNegG,
-      gEffect: Number(this.gEffect.toFixed(2)),
-      gLockActive: this.gLockTimer > 0,
-      gLockTimer: Number(this.gLockTimer.toFixed(1)),
       fuelPct,
       fuelKg: Math.round(this.fuel),
       maxFuelKg: Math.round(this.maxFuel),
       bingoFuel: this.unitType !== 'AA_VEHICLE' && fuelPct <= 25,
       engineFlameout: this.unitType !== 'AA_VEHICLE' && this.fuel <= 0,
       refueling: this.refueling,
-      evasiveActive: this.evasiveTimer > 0,
-      evasiveLabel: this.evasiveLabel,
       throttle: this.throttle,
       afterburner: this.afterburner,
       cannonHeat: this.cannonHeat,
@@ -3206,7 +3735,10 @@ export class AerialCombatEngine {
       targets,
       radarBlips,
       rwrThreats,
+      playerPos: { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
       players: this.serverPlayers,
+      vehicles: this.serverVehicles,
+      missilesList: this.serverMissiles,
       killFeed: this.killFeed,
       shootdownLog: this.shootdownLog,
       muted: this.audio.isMuted(),
@@ -3237,9 +3769,26 @@ export class AerialCombatEngine {
     if (this.localA10Rig) this.localA10Rig.dispose();
     if (this.localSu27Rig) this.localSu27Rig.dispose();
     if (this.localMig31Rig) this.localMig31Rig.dispose();
+    if (this.localB52Rig) this.localB52Rig.dispose();
+    if (this.localFa18Rig) this.localFa18Rig.dispose();
+    if (this.localF15cRig) this.localF15cRig.dispose();
+    if (this.localRafaleRig) this.localRafaleRig.dispose();
+    if (this.localTyphoonRig) this.localTyphoonRig.dispose();
+    if (this.localKf21Rig) this.localKf21Rig.dispose();
+    if (this.cockpitInterior) this.cockpitInterior.dispose();
     if (this.localAaRig) this.localAaRig.dispose();
     if (this.showcaseRig) this.showcaseRig.dispose();
     if (this.world) this.world.dispose();
+
+    this.bombImpactOuterRing.geometry.dispose();
+    (this.bombImpactOuterRing.material as THREE.Material).dispose();
+    this.bombImpactInnerRing.geometry.dispose();
+    (this.bombImpactInnerRing.material as THREE.Material).dispose();
+    this.bombImpactCrossA.geometry.dispose();
+    this.bombImpactCrossB.geometry.dispose();
+    (this.bombImpactCrossA.material as THREE.Material).dispose();
+    this.bombImpactBeacon.geometry.dispose();
+    (this.bombImpactBeacon.material as THREE.Material).dispose();
 
     this.tracerPool.geometry.dispose();
     (this.tracerPool.material as THREE.Material).dispose();

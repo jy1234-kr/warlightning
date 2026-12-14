@@ -1,0 +1,455 @@
+import * as THREE from 'three';
+import type { TeamId } from '../shared/protocol';
+
+export interface Fa18Rig {
+  root: THREE.Group;
+  leftFlaperon: THREE.Mesh;
+  rightFlaperon: THREE.Mesh;
+  leftStab: THREE.Mesh;
+  rightStab: THREE.Mesh;
+  leftRudder: THREE.Mesh;
+  rightRudder: THREE.Mesh;
+  afterburnerCones: THREE.Mesh[];
+  afterburnerCores: THREE.Mesh[];
+  canopyMesh: THREE.Mesh;
+  pilotGroup: THREE.Group;
+  gearGroup: THREE.Group;
+  noseGearPivot: THREE.Group;
+  leftMainGearPivot: THREE.Group;
+  rightMainGearPivot: THREE.Group;
+  missileMeshes: THREE.Group[];
+  leftWingtipLocal: THREE.Vector3;
+  rightWingtipLocal: THREE.Vector3;
+  muzzleLocal: THREE.Vector3;
+  exhaustLocal: THREE.Vector3;
+  cockpitEyeLocal: THREE.Vector3;
+  dispose: () => void;
+}
+
+function createHornetTexture(team: TeamId, maxAnisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = team === 'BLUE' ? '#95a0ac' : '#858d96';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Darker upper dorsal ghost gray patches
+  ctx.fillStyle = team === 'BLUE' ? '#707d8b' : '#68717a';
+  ctx.fillRect(0, 0, 512, 175);
+  ctx.fillRect(140, 220, 230, 140);
+
+  // Panel lines & rivets
+  ctx.strokeStyle = 'rgba(24, 32, 42, 0.28)';
+  ctx.lineWidth = 1.2;
+  for (let p = 0; p < 512; p += 32) {
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, 512);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(512, p);
+    ctx.stroke();
+  }
+
+  // Navy squadron accent bar
+  ctx.fillStyle = team === 'BLUE' ? '#1d4ed8' : '#b91c1c';
+  ctx.fillRect(0, 480, 512, 16);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = Math.min(8, maxAnisotropy || 4);
+  return tex;
+}
+
+function createNavyMissileMesh(teamAccent: number): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.078, 0.078, 2.35, 10).rotateX(Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: 0xe6ecf2, roughness: 0.34, metalness: 0.25 }),
+  );
+  const nose = new THREE.Mesh(
+    new THREE.ConeGeometry(0.078, 0.3, 10).rotateX(-Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.2, metalness: 0.8 }),
+  );
+  nose.position.z = -1.32;
+  const finGeo = new THREE.BoxGeometry(0.4, 0.02, 0.24);
+  const finMat = new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.45 });
+  const f1 = new THREE.Mesh(finGeo, finMat);
+  f1.position.z = 0.86;
+  const f2 = f1.clone();
+  f2.rotation.z = Math.PI / 2;
+  g.add(body, nose, f1, f2);
+  return g;
+}
+
+export function createFa18Model(
+  team: TeamId,
+  isSoftwareGl: boolean,
+  maxAnisotropy = 4,
+): Fa18Rig {
+  const root = new THREE.Group();
+  const disposables: Array<{ dispose: () => void }> = [];
+  const track = <T extends { dispose: () => void }>(d: T): T => {
+    disposables.push(d);
+    return d;
+  };
+
+  const teamAccent = team === 'BLUE' ? 0x22a6f2 : 0xe5484d;
+  const hullTex = track(createHornetTexture(team, maxAnisotropy));
+
+  const hullMat = track(
+    new THREE.MeshStandardMaterial({ map: hullTex, roughness: 0.44, metalness: 0.36 }),
+  );
+  const radomeMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x3f4954, roughness: 0.42, metalness: 0.28 }),
+  );
+  const darkMetalMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x1e2630, roughness: 0.26, metalness: 0.85 }),
+  );
+  const accentMat = track(
+    new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.42, metalness: 0.32 }),
+  );
+  const canopyMat = track(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xb7dcf0,
+      roughness: 0.08,
+      metalness: 0.14,
+      transparent: true,
+      opacity: 0.48,
+      transmission: isSoftwareGl ? 0 : 0.35,
+    }),
+  );
+
+  // Center fuselage
+  const centerBody = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.68, 0.84, 7.6, 14).rotateX(Math.PI / 2)),
+    hullMat,
+  );
+  centerBody.scale.set(1.32, 0.84, 1);
+  centerBody.position.set(0, 0.08, 0.45);
+  centerBody.castShadow = !isSoftwareGl;
+  root.add(centerBody);
+
+  // Forward cockpit fuselage & nose cone
+  const fwdNose = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.24, 0.68, 3.6, 14).rotateX(Math.PI / 2)),
+    hullMat,
+  );
+  fwdNose.scale.set(1.06, 0.86, 1);
+  fwdNose.position.set(0, 0.04, -5.05);
+  root.add(fwdNose);
+
+  const radome = new THREE.Mesh(
+    track(new THREE.ConeGeometry(0.25, 1.85, 14).rotateX(-Math.PI / 2)),
+    radomeMat,
+  );
+  radome.position.set(0, 0.02, -7.75);
+  root.add(radome);
+
+  // Signature F/A-18C LERX (sweeping leading-edge root extensions along cockpit)
+  const lerxShape = new THREE.Shape();
+  lerxShape.moveTo(0.45, 4.9);
+  lerxShape.quadraticCurveTo(0.75, 2.9, 1.5, 1.2);
+  lerxShape.lineTo(1.72, -1.2);
+  lerxShape.lineTo(0.55, -1.2);
+  lerxShape.closePath();
+  const lerxGeo = track(new THREE.ExtrudeGeometry(lerxShape, { depth: 0.14, bevelEnabled: false }));
+  lerxGeo.rotateX(Math.PI / 2);
+
+  const leftLerx = new THREE.Mesh(lerxGeo, hullMat);
+  leftLerx.scale.x = -1;
+  leftLerx.position.set(0, 0.14, -0.3);
+  const rightLerx = new THREE.Mesh(lerxGeo, hullMat);
+  rightLerx.position.set(0, 0.14, -0.3);
+  root.add(leftLerx, rightLerx);
+
+  // Side kidney engine intakes beneath LERX
+  const intakeGeo = track(new THREE.BoxGeometry(0.68, 0.62, 3.8));
+  for (const s of [-1, 1]) {
+    const intake = new THREE.Mesh(intakeGeo, hullMat);
+    intake.position.set(s * 0.96, -0.14, -0.35);
+    const lip = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.56, 0.12)), darkMetalMat);
+    lip.position.set(s * 0.96, -0.14, -2.28);
+    root.add(intake, lip);
+  }
+
+  // Twin closely-coupled aft engine nacelles + exhausts
+  const afterburnerCones: THREE.Mesh[] = [];
+  const afterburnerCores: THREE.Mesh[] = [];
+  const abMat = track(
+    new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.86, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  const coreMat = track(
+    new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.94, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  const coneGeo = track(new THREE.ConeGeometry(0.38, 3.2, 12).rotateX(Math.PI / 2).translate(0, 0, 1.6));
+  const coreGeo = track(new THREE.ConeGeometry(0.22, 1.8, 10).rotateX(Math.PI / 2).translate(0, 0, 0.9));
+
+  for (const s of [-1, 1]) {
+    const nac = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.46, 0.44, 3.8, 12).rotateX(Math.PI / 2)),
+      hullMat,
+    );
+    nac.position.set(s * 0.44, 0.04, 3.3);
+    const noz = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.39, 0.34, 0.85, 14).rotateX(Math.PI / 2)),
+      darkMetalMat,
+    );
+    noz.position.set(s * 0.44, 0.04, 5.45);
+    const ab = new THREE.Mesh(coneGeo, abMat);
+    ab.position.set(s * 0.44, 0.04, 5.85);
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    core.position.set(s * 0.44, 0.04, 5.85);
+    root.add(nac, noz, ab, core);
+    afterburnerCones.push(ab);
+    afterburnerCores.push(core);
+  }
+
+  // Canopy & Pilot
+  const pilotGroup = new THREE.Group();
+  const seat = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.46, 0.72, 0.46)),
+    track(new THREE.MeshStandardMaterial({ color: 0x1e252e, roughness: 0.7 })),
+  );
+  seat.position.set(0, 0.56, -3.35);
+  const helmet = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.18, 12, 10)),
+    track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25 })),
+  );
+  helmet.position.set(0, 0.95, -3.45);
+  const visor = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.24, 0.12, 0.14)),
+    darkMetalMat,
+  );
+  visor.position.set(0, 0.95, -3.58);
+  pilotGroup.add(seat, helmet, visor);
+  root.add(pilotGroup);
+
+  const canopyMesh = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.56, 16, 12)),
+    canopyMat,
+  );
+  canopyMesh.scale.set(0.86, 0.85, 2.75);
+  canopyMesh.position.set(0, 0.74, -3.45);
+  root.add(canopyMesh);
+
+  // Trapezoidal main wings + wingtip launcher rails
+  const wingShape = new THREE.Shape();
+  wingShape.moveTo(0, 1.25);
+  wingShape.lineTo(4.75, -0.35);
+  wingShape.lineTo(4.75, -1.65);
+  wingShape.lineTo(0, -1.45);
+  wingShape.closePath();
+  const wingGeo = track(new THREE.ExtrudeGeometry(wingShape, { depth: 0.11, bevelEnabled: false }));
+  wingGeo.rotateX(Math.PI / 2);
+
+  const leftWing = new THREE.Mesh(wingGeo, hullMat);
+  leftWing.scale.x = -1;
+  leftWing.position.set(-1.1, 0.06, 0.9);
+  const rightWing = new THREE.Mesh(wingGeo, hullMat);
+  rightWing.position.set(1.1, 0.06, 0.9);
+  root.add(leftWing, rightWing);
+
+  // Wingtip launch rails
+  const railGeo = track(new THREE.BoxGeometry(0.14, 0.1, 2.05));
+  const leftRail = new THREE.Mesh(railGeo, darkMetalMat);
+  leftRail.position.set(-5.88, 0.04, 1.72);
+  const rightRail = new THREE.Mesh(railGeo, darkMetalMat);
+  rightRail.position.set(5.88, 0.04, 1.72);
+  root.add(leftRail, rightRail);
+
+  // Flaperons
+  const flapGeo = track(new THREE.BoxGeometry(2.3, 0.07, 0.56));
+  const leftFlaperon = new THREE.Mesh(flapGeo, hullMat);
+  leftFlaperon.position.set(-3.1, 0.05, 2.25);
+  const rightFlaperon = new THREE.Mesh(flapGeo, hullMat);
+  rightFlaperon.position.set(3.1, 0.05, 2.25);
+  root.add(leftFlaperon, rightFlaperon);
+
+  // All-moving horizontal stabilators
+  const stabShape = new THREE.Shape();
+  stabShape.moveTo(0, 0.85);
+  stabShape.lineTo(2.05, -0.25);
+  stabShape.lineTo(2.05, -1.1);
+  stabShape.lineTo(0, -0.9);
+  stabShape.closePath();
+  const stabGeo = track(new THREE.ExtrudeGeometry(stabShape, { depth: 0.08, bevelEnabled: false }));
+  stabGeo.rotateX(Math.PI / 2);
+
+  const leftStab = new THREE.Mesh(stabGeo, hullMat);
+  leftStab.scale.x = -1;
+  leftStab.position.set(-0.78, 0.02, 4.7);
+  const rightStab = new THREE.Mesh(stabGeo, hullMat);
+  rightStab.position.set(0.78, 0.02, 4.7);
+  root.add(leftStab, rightStab);
+
+  // Signature twin outward-canted vertical tails (canted 20 deg)
+  const vtailShape = new THREE.Shape();
+  vtailShape.moveTo(0, 0);
+  vtailShape.lineTo(1.75, 0);
+  vtailShape.lineTo(2.45, 2.05);
+  vtailShape.lineTo(1.45, 2.05);
+  vtailShape.closePath();
+  const vtailGeo = track(new THREE.ExtrudeGeometry(vtailShape, { depth: 0.09, bevelEnabled: false }));
+  vtailGeo.rotateY(Math.PI / 2);
+
+  const rudderGeo = track(new THREE.BoxGeometry(0.08, 1.35, 0.45));
+  const leftFinGroup = new THREE.Group();
+  leftFinGroup.position.set(-0.82, 0.36, 3.0);
+  leftFinGroup.rotation.z = 0.35;
+  const leftVtail = new THREE.Mesh(vtailGeo, hullMat);
+  const leftTip = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, 0.24, 1.0)), accentMat);
+  leftTip.position.set(-0.04, 1.98, 1.95);
+  const leftRudder = new THREE.Mesh(rudderGeo, hullMat);
+  leftRudder.position.set(-0.04, 0.85, 2.02);
+  leftFinGroup.add(leftVtail, leftTip, leftRudder);
+
+  const rightFinGroup = new THREE.Group();
+  rightFinGroup.position.set(0.82, 0.36, 3.0);
+  rightFinGroup.rotation.z = -0.35;
+  const rightVtail = new THREE.Mesh(vtailGeo, hullMat);
+  const rightTip = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, 0.24, 1.0)), accentMat);
+  rightTip.position.set(0.04, 1.98, 1.95);
+  const rightRudder = new THREE.Mesh(rudderGeo, hullMat);
+  rightRudder.position.set(0.04, 0.85, 2.02);
+  rightFinGroup.add(rightVtail, rightTip, rightRudder);
+  root.add(leftFinGroup, rightFinGroup);
+
+  // Underwing + Wingtip Missiles
+  const missileMeshes: THREE.Group[] = [];
+  const mounts: Array<[number, number, number]> = [
+    [-5.95, 0.04, 1.55],
+    [5.95, 0.04, 1.55],
+    [-2.7, -0.25, 1.15],
+    [2.7, -0.25, 1.15],
+    [-3.95, -0.25, 1.55],
+    [3.95, -0.25, 1.55],
+  ];
+  for (const [mx, my, mz] of mounts) {
+    const m = createNavyMissileMesh(teamAccent);
+    m.position.set(mx, my, mz);
+    root.add(m);
+    missileMeshes.push(m);
+  }
+
+  // Retractable Tricycle Landing Gear
+  const gearGroup = new THREE.Group();
+  const strutMat = track(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.72 }));
+  const tireMat = track(new THREE.MeshStandardMaterial({ color: 0x161a1f, roughness: 0.86 }));
+
+  const noseGearPivot = new THREE.Group();
+  noseGearPivot.position.set(0, -0.34, -4.4);
+  const noseStrut = new THREE.Mesh(track(new THREE.CylinderGeometry(0.06, 0.05, 0.96, 8)), strutMat);
+  noseStrut.position.y = -0.48;
+  const noseWheel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.24, 0.24, 0.18, 12).rotateZ(Math.PI / 2)), tireMat);
+  noseWheel.position.y = -0.98;
+  noseGearPivot.add(noseStrut, noseWheel);
+
+  const leftMainGearPivot = new THREE.Group();
+  leftMainGearPivot.position.set(-1.35, -0.28, 1.05);
+  const lmStrut = new THREE.Mesh(track(new THREE.CylinderGeometry(0.08, 0.07, 1.02, 8)), strutMat);
+  lmStrut.position.y = -0.5;
+  const lmWheel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.33, 0.33, 0.24, 14).rotateZ(Math.PI / 2)), tireMat);
+  lmWheel.position.set(-0.08, -1.04, 0);
+  leftMainGearPivot.add(lmStrut, lmWheel);
+
+  const rightMainGearPivot = new THREE.Group();
+  rightMainGearPivot.position.set(1.35, -0.28, 1.05);
+  const rmStrut = lmStrut.clone();
+  const rmWheel = lmWheel.clone();
+  rmWheel.position.x = 0.08;
+  rightMainGearPivot.add(rmStrut, rmWheel);
+
+  gearGroup.add(noseGearPivot, leftMainGearPivot, rightMainGearPivot);
+  root.add(gearGroup);
+
+  return {
+    root,
+    leftFlaperon,
+    rightFlaperon,
+    leftStab,
+    rightStab,
+    leftRudder,
+    rightRudder,
+    afterburnerCones,
+    afterburnerCores,
+    canopyMesh,
+    pilotGroup,
+    gearGroup,
+    noseGearPivot,
+    leftMainGearPivot,
+    rightMainGearPivot,
+    missileMeshes,
+    leftWingtipLocal: new THREE.Vector3(-5.95, 0.04, 2.2),
+    rightWingtipLocal: new THREE.Vector3(5.95, 0.04, 2.2),
+    muzzleLocal: new THREE.Vector3(0, 0.34, -7.2),
+    exhaustLocal: new THREE.Vector3(0, 0.04, 5.95),
+    cockpitEyeLocal: new THREE.Vector3(0, 1.04, -3.52),
+    dispose: () => {
+      for (const d of disposables) d.dispose();
+    },
+  };
+}
+
+export function updateFa18RigAnimation(
+  rig: Fa18Rig,
+  throttle: number,
+  afterburner: boolean,
+  pitchInput: number,
+  rollInput: number,
+  yawInput: number,
+  missilesRemaining: number,
+  time: number,
+  isCockpitView: boolean,
+  gearAmount: number,
+): void {
+  const aileron = rollInput * 0.44;
+  const elev = pitchInput * 0.42;
+  rig.leftFlaperon.rotation.x = elev - aileron;
+  rig.rightFlaperon.rotation.x = elev + aileron;
+  rig.leftStab.rotation.x = -elev * 0.85 - aileron * 0.25;
+  rig.rightStab.rotation.x = -elev * 0.85 + aileron * 0.25;
+  rig.leftRudder.rotation.y = -yawInput * 0.4;
+  rig.rightRudder.rotation.y = -yawInput * 0.4;
+
+  const g = THREE.MathUtils.clamp(gearAmount, 0, 1);
+  const retract = 1 - g;
+  rig.gearGroup.visible = g > 0.03;
+  if (rig.gearGroup.visible) {
+    const tuckScale = THREE.MathUtils.clamp(g * 1.45, 0.22, 1);
+    rig.noseGearPivot.rotation.x = -retract * 1.48;
+    rig.noseGearPivot.position.y = -0.34 + retract * 0.26;
+    rig.noseGearPivot.scale.setScalar(tuckScale);
+
+    rig.leftMainGearPivot.rotation.z = retract * 1.4;
+    rig.leftMainGearPivot.position.y = -0.28 + retract * 0.24;
+    rig.leftMainGearPivot.scale.setScalar(tuckScale);
+
+    rig.rightMainGearPivot.rotation.z = -retract * 1.4;
+    rig.rightMainGearPivot.position.y = -0.28 + retract * 0.24;
+    rig.rightMainGearPivot.scale.setScalar(tuckScale);
+  }
+
+  for (let i = 0; i < rig.missileMeshes.length; i++) {
+    rig.missileMeshes[i].visible = i < missilesRemaining;
+  }
+
+  const flicker = 0.92 + Math.sin(time * 49) * 0.08 + Math.cos(time * 73) * 0.05;
+  const thrustScale = afterburner ? 1.45 * flicker : Math.max(0.2, throttle * 0.58 * flicker);
+  for (const cone of rig.afterburnerCones) {
+    cone.visible = throttle > 0.14 || afterburner;
+    cone.scale.set(afterburner ? 1.02 : 0.68, afterburner ? 1.02 : 0.68, thrustScale);
+  }
+  for (const core of rig.afterburnerCores) {
+    core.visible = afterburner || throttle > 0.52;
+    core.scale.set(afterburner ? 0.98 : 0.64, afterburner ? 0.98 : 0.64, thrustScale * 0.95);
+  }
+
+  rig.pilotGroup.visible = !isCockpitView;
+  rig.canopyMesh.visible = !isCockpitView;
+}
