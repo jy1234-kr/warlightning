@@ -1,0 +1,6 @@
+{
+  "name": "Falcon Strike",
+  "description": "3D multiplayer F-16C aerial combat game with real-time WebSocket dogfighting, missile lock-on, and tactical HUD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
