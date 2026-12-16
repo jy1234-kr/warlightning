@@ -1,5 +1,16 @@
 import * as THREE from 'three';
 import type { TeamId } from '../shared/protocol';
+import {
+  addDetailedCockpitAssembly,
+  addWingtipNavLights,
+  createCompressorFanTexture,
+  createDetailedBombMesh,
+  createDetailedLiveryTexture,
+  createDetailedMissileMesh,
+  createExtrudedAirfoil,
+  createExtrudedVerticalFin,
+  createFeatheredNozzleGroup,
+} from './aircraftPartHelpers';
 
 export interface F15cRig {
   root: THREE.Group;
@@ -18,75 +29,13 @@ export interface F15cRig {
   leftMainGearPivot: THREE.Group;
   rightMainGearPivot: THREE.Group;
   missileMeshes: THREE.Group[];
+  bombMeshes: THREE.Group[];
   leftWingtipLocal: THREE.Vector3;
   rightWingtipLocal: THREE.Vector3;
   muzzleLocal: THREE.Vector3;
   exhaustLocal: THREE.Vector3;
   cockpitEyeLocal: THREE.Vector3;
   dispose: () => void;
-}
-
-function createEagleTexture(team: TeamId, maxAnisotropy: number): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-
-  // Mod Eagle two-tone air-superiority gray
-  ctx.fillStyle = team === 'BLUE' ? '#8b97a4' : '#7b848f';
-  ctx.fillRect(0, 0, 512, 512);
-
-  ctx.fillStyle = team === 'BLUE' ? '#637181' : '#58616c';
-  for (let i = 0; i < 16; i++) {
-    ctx.beginPath();
-    const x = (i * 113) % 512;
-    const y = (i * 149) % 512;
-    ctx.ellipse(x, y, 74, 48, (i % 4) * 0.4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.strokeStyle = 'rgba(20, 26, 34, 0.25)';
-  ctx.lineWidth = 1.2;
-  for (let p = 0; p < 512; p += 32) {
-    ctx.beginPath();
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, 512);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, p);
-    ctx.lineTo(512, p);
-    ctx.stroke();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = Math.min(8, maxAnisotropy || 4);
-  return tex;
-}
-
-function createEagleMissileMesh(isAmraam: boolean, teamAccent: number): THREE.Group {
-  const g = new THREE.Group();
-  const len = isAmraam ? 3.05 : 2.3;
-  const rad = isAmraam ? 0.092 : 0.075;
-  const body = new THREE.Mesh(
-    new THREE.CylinderGeometry(rad, rad, len, 10).rotateX(Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: 0xe6ecf2, roughness: 0.34, metalness: 0.26 }),
-  );
-  const nose = new THREE.Mesh(
-    new THREE.ConeGeometry(rad, 0.32, 10).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.2, metalness: 0.8 }),
-  );
-  nose.position.z = -len * 0.5 - 0.15;
-  const finGeo = new THREE.BoxGeometry(isAmraam ? 0.44 : 0.38, 0.02, 0.24);
-  const finMat = new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.45 });
-  const f1 = new THREE.Mesh(finGeo, finMat);
-  f1.position.z = len * 0.36;
-  const f2 = f1.clone();
-  f2.rotation.z = Math.PI / 2;
-  g.add(body, nose, f1, f2);
-  return g;
 }
 
 export function createF15cModel(
@@ -102,86 +51,133 @@ export function createF15cModel(
   };
 
   const teamAccent = team === 'BLUE' ? 0x22a6f2 : 0xe5484d;
-  const hullTex = track(createEagleTexture(team, maxAnisotropy));
+  const hullTex = createDetailedLiveryTexture(
+    {
+      baseHex: team === 'BLUE' ? '#8b97a4' : '#7b848f',
+      camoHex: team === 'BLUE' ? '#637181' : '#58616c',
+      stripeHex: team === 'BLUE' ? '#2563eb' : '#e11d48',
+      style: 'CAMO',
+      maxAnisotropy,
+    },
+    track,
+  );
+  const fanTex = createCompressorFanTexture(track);
 
   const hullMat = track(
-    new THREE.MeshStandardMaterial({ map: hullTex, roughness: 0.45, metalness: 0.38 }),
+    new THREE.MeshStandardMaterial({ map: hullTex, roughness: 0.44, metalness: 0.38 }),
   );
   const radomeMat = track(
-    new THREE.MeshStandardMaterial({ color: 0x454f5b, roughness: 0.4, metalness: 0.3 }),
+    new THREE.MeshStandardMaterial({ color: 0x3b4552, roughness: 0.56, metalness: 0.2 }),
   );
   const darkMetalMat = track(
-    new THREE.MeshStandardMaterial({ color: 0x1e2630, roughness: 0.24, metalness: 0.86 }),
+    new THREE.MeshStandardMaterial({ color: 0x1b222c, roughness: 0.22, metalness: 0.88 }),
+  );
+  const titaniumMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.28, metalness: 0.86 }),
   );
   const accentMat = track(
     new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.42, metalness: 0.3 }),
   );
-  const canopyMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: 0xc2e2f4,
-      roughness: 0.08,
-      metalness: 0.12,
-      transparent: true,
-      opacity: 0.46,
-      transmission: isSoftwareGl ? 0 : 0.35,
-    }),
+  const fanMat = track(new THREE.MeshBasicMaterial({ map: fanTex }));
+
+  // 1. Sculpted Eagle Spine & Broad Twin-Nacelle Fuselage
+  const spineProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.22, 0.8),
+    new THREE.Vector2(0.48, 2.2),
+    new THREE.Vector2(0.76, 4.4),
+    new THREE.Vector2(0.95, 7.6),
+    new THREE.Vector2(0.92, 12.6),
+    new THREE.Vector2(0.54, 15.6),
+  ];
+  const spineGeo = track(new THREE.LatheGeometry(spineProfile, 22));
+  spineGeo.rotateX(Math.PI / 2);
+  spineGeo.translate(0, 0.14, -9.2);
+  spineGeo.scale(1.38, 0.72, 1.0);
+  spineGeo.computeVertexNormals();
+  const spineMesh = new THREE.Mesh(spineGeo, hullMat);
+  spineMesh.castShadow = !isSoftwareGl;
+  spineMesh.receiveShadow = true;
+  root.add(spineMesh);
+
+  // Broad flat twin-engine deck fairing + center keel
+  const deckGeo = createExtrudedAirfoil(
+    [
+      [0.3, 4.6],
+      [1.38, 2.2],
+      [1.38, -4.4],
+      [0.3, -4.6],
+    ],
+    0.42,
+    track,
+    0.04,
   );
+  const rDeck = new THREE.Mesh(deckGeo, hullMat);
+  rDeck.position.set(0, -0.05, 0.8);
+  const lDeck = rDeck.clone();
+  lDeck.scale.x = -1;
+  root.add(rDeck, lDeck);
 
-  // Broad flat twin-engine Eagle fuselage deck
-  const centerBody = new THREE.Mesh(track(new THREE.BoxGeometry(2.55, 0.96, 8.6)), hullMat);
-  centerBody.position.set(0, 0.08, 0.85);
-  centerBody.castShadow = !isSoftwareGl;
-  root.add(centerBody);
-
-  // Forward fuselage & pointed radar nose
-  const fwdFuselage = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(0.4, 0.88, 4.3, 14).rotateX(Math.PI / 2)),
-    hullMat,
-  );
-  fwdFuselage.scale.set(1.12, 0.88, 1);
-  fwdFuselage.position.set(0, 0.12, -5.25);
-  root.add(fwdFuselage);
-
+  // Dielectric nose radome & pitot
   const radome = new THREE.Mesh(
-    track(new THREE.ConeGeometry(0.41, 2.2, 14).rotateX(-Math.PI / 2)),
+    track(new THREE.ConeGeometry(0.42, 2.35, 16).rotateX(-Math.PI / 2)),
     radomeMat,
   );
-  radome.position.set(0, 0.08, -8.45);
-  root.add(radome);
+  radome.position.set(0, 0.12, -8.3);
+  const pitot = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.018, 0.03, 0.8, 8).rotateX(Math.PI / 2)),
+    titaniumMat,
+  );
+  pitot.position.set(0, 0.12, -9.55);
+  root.add(radome, pitot);
 
-  // Signature F-15C angled rectangular shoulder intakes
+  // 2. Signature Angled F-15C Cheek Air Intakes with Recessed Cavity & Fan Blades
   for (const s of [-1, 1]) {
-    const intake = new THREE.Mesh(track(new THREE.BoxGeometry(0.95, 0.98, 4.2)), hullMat);
-    intake.position.set(s * 1.18, 0.12, -1.65);
-    const lip = new THREE.Mesh(track(new THREE.BoxGeometry(0.86, 0.84, 0.14)), darkMetalMat);
-    lip.position.set(s * 1.18, 0.14, -3.76);
-    lip.rotation.x = 0.2;
-    root.add(intake, lip);
+    const intake = new THREE.Mesh(track(new THREE.BoxGeometry(0.92, 0.94, 4.6)), hullMat);
+    intake.position.set(s * 1.18, 0.14, -1.6);
+    intake.castShadow = !isSoftwareGl;
+    const lip = new THREE.Mesh(track(new THREE.BoxGeometry(0.88, 0.84, 0.18)), darkMetalMat);
+    lip.position.set(s * 1.18, 0.16, -3.92);
+    lip.rotation.x = 0.24;
+    const cavity = new THREE.Mesh(track(new THREE.BoxGeometry(0.74, 0.72, 0.25)), darkMetalMat);
+    cavity.position.set(s * 1.18, 0.16, -3.76);
+    const fan = new THREE.Mesh(track(new THREE.CircleGeometry(0.32, 16)), fanMat);
+    fan.position.set(s * 1.18, 0.16, -3.62);
+    root.add(intake, lip, cavity, fan);
   }
 
-  // Twin rear engine booms + exposed titanium collars + F100 exhausts
+  // 3. Twin Rear Engine Booms + Feathered F100 Titanium Nozzles + Plumes
   const afterburnerCones: THREE.Mesh[] = [];
   const afterburnerCores: THREE.Mesh[] = [];
   const abMat = track(
-    new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false }),
+    new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
   );
   const coreMat = track(
-    new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }),
+    new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
   );
-  const coneGeo = track(new THREE.ConeGeometry(0.46, 3.6, 12).rotateX(Math.PI / 2).translate(0, 0, 1.8));
-  const coreGeo = track(new THREE.ConeGeometry(0.26, 2.0, 10).rotateX(Math.PI / 2).translate(0, 0, 1.0));
+  const coneGeo = track(new THREE.ConeGeometry(0.44, 3.6, 14).rotateX(Math.PI / 2).translate(0, 0, 1.8));
+  const coreGeo = track(new THREE.ConeGeometry(0.24, 2.0, 10).rotateX(Math.PI / 2).translate(0, 0, 1.0));
 
   for (const s of [-1, 1]) {
     const boom = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(0.54, 0.56, 3.2, 12).rotateX(Math.PI / 2)),
+      track(new THREE.CylinderGeometry(0.56, 0.56, 3.6, 16).rotateX(Math.PI / 2)),
       hullMat,
     );
-    boom.position.set(s * 0.72, 0.08, 4.4);
-    const noz = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(0.46, 0.4, 1.0, 14).rotateX(Math.PI / 2)),
-      darkMetalMat,
-    );
-    noz.position.set(s * 0.72, 0.08, 6.25);
+    boom.position.set(s * 0.72, 0.08, 4.3);
+    const noz = createFeatheredNozzleGroup(0.47, 1.15, track, darkMetalMat, titaniumMat);
+    noz.position.set(s * 0.72, 0.08, 6.2);
     const ab = new THREE.Mesh(coneGeo, abMat);
     ab.position.set(s * 0.72, 0.08, 6.72);
     const core = new THREE.Mesh(coreGeo, coreMat);
@@ -191,46 +187,41 @@ export function createF15cModel(
     afterburnerCores.push(core);
   }
 
-  // High-mounted bubble canopy & pilot
-  const pilotGroup = new THREE.Group();
-  const seat = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.48, 0.78, 0.48)),
-    track(new THREE.MeshStandardMaterial({ color: 0x1e252e, roughness: 0.7 })),
+  // 4. High-Mounted Framed Eagle Bubble Canopy, HUD Combiner, Pilot & Seat
+  const { canopyMesh, pilotGroup } = addDetailedCockpitAssembly(
+    {
+      root,
+      center: [0, 0.86, -4.55],
+      length: 3.15,
+      width: 0.92,
+      height: 0.78,
+      isSoftwareGl,
+    },
+    track,
   );
-  seat.position.set(0, 0.74, -4.45);
-  const helmet = new THREE.Mesh(
-    track(new THREE.SphereGeometry(0.19, 12, 10)),
-    track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25 })),
+
+  // 5. Broad High-Mounted Cropped-Delta Main Wings + Nav Lights
+  const wingGeo = createExtrudedAirfoil(
+    [
+      [0, 1.85],
+      [5.2, -0.6],
+      [5.2, -2.25],
+      [0, -1.95],
+    ],
+    0.13,
+    track,
+    0.03,
   );
-  helmet.position.set(0, 1.15, -4.55);
-  const visor = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 0.12, 0.14)), darkMetalMat);
-  visor.position.set(0, 1.15, -4.7);
-  pilotGroup.add(seat, helmet, visor);
-  root.add(pilotGroup);
-
-  const canopyMesh = new THREE.Mesh(track(new THREE.SphereGeometry(0.62, 16, 12)), canopyMat);
-  canopyMesh.scale.set(0.84, 0.86, 2.95);
-  canopyMesh.position.set(0, 0.94, -4.45);
-  root.add(canopyMesh);
-
-  // Broad high-mounted cropped-delta Eagle main wings
-  const wingShape = new THREE.Shape();
-  wingShape.moveTo(0, 1.85);
-  wingShape.lineTo(5.1, -0.55);
-  wingShape.lineTo(5.1, -2.15);
-  wingShape.lineTo(0, -1.95);
-  wingShape.closePath();
-  const wingGeo = track(new THREE.ExtrudeGeometry(wingShape, { depth: 0.12, bevelEnabled: false }));
-  wingGeo.rotateX(Math.PI / 2);
-
-  const leftWing = new THREE.Mesh(wingGeo, hullMat);
-  leftWing.scale.x = -1;
-  leftWing.position.set(-1.32, 0.34, 1.25);
   const rightWing = new THREE.Mesh(wingGeo, hullMat);
-  rightWing.position.set(1.32, 0.34, 1.25);
+  rightWing.position.set(1.32, 0.36, 1.25);
+  rightWing.castShadow = !isSoftwareGl;
+  const leftWing = rightWing.clone();
+  leftWing.scale.x = -1;
+  leftWing.position.x = -1.32;
   root.add(leftWing, rightWing);
 
-  // Flaperons
+  addWingtipNavLights(root, [-6.5, 0.36, 2.65], [6.5, 0.36, 2.65], track, 0.08);
+
   const flapGeo = track(new THREE.BoxGeometry(2.6, 0.08, 0.62));
   const leftFlaperon = new THREE.Mesh(flapGeo, hullMat);
   leftFlaperon.position.set(-3.3, 0.32, 3.1);
@@ -238,16 +229,18 @@ export function createF15cModel(
   rightFlaperon.position.set(3.3, 0.32, 3.1);
   root.add(leftFlaperon, rightFlaperon);
 
-  // Horizontal stabilators
-  const stabShape = new THREE.Shape();
-  stabShape.moveTo(0, 0.95);
-  stabShape.lineTo(2.45, -0.35);
-  stabShape.lineTo(2.45, -1.25);
-  stabShape.lineTo(0, -1.05);
-  stabShape.closePath();
-  const stabGeo = track(new THREE.ExtrudeGeometry(stabShape, { depth: 0.09, bevelEnabled: false }));
-  stabGeo.rotateX(Math.PI / 2);
-
+  // 6. Beveled Swept Horizontal Stabilators
+  const stabGeo = createExtrudedAirfoil(
+    [
+      [0, 0.95],
+      [2.55, -0.35],
+      [2.55, -1.25],
+      [0, -1.05],
+    ],
+    0.09,
+    track,
+    0.02,
+  );
   const leftStab = new THREE.Mesh(stabGeo, hullMat);
   leftStab.scale.x = -1;
   leftStab.position.set(-1.25, 0.12, 5.2);
@@ -255,33 +248,36 @@ export function createF15cModel(
   rightStab.position.set(1.25, 0.12, 5.2);
   root.add(leftStab, rightStab);
 
-  // Upright twin vertical tails with signature anti-flutter tip booms
-  const vtailShape = new THREE.Shape();
-  vtailShape.moveTo(0, 0);
-  vtailShape.lineTo(2.15, 0);
-  vtailShape.lineTo(2.35, 2.35);
-  vtailShape.lineTo(1.25, 2.35);
-  vtailShape.closePath();
-  const vtailGeo = track(new THREE.ExtrudeGeometry(vtailShape, { depth: 0.09, bevelEnabled: false }));
-  vtailGeo.rotateY(Math.PI / 2);
-
+  // 7. Twin Vertical Tails with Bevel & Anti-Flutter Mass Balance Tip Pods
+  const vtailGeo = createExtrudedVerticalFin(
+    [
+      [0, 0],
+      [2.15, 0],
+      [2.45, 2.4],
+      [1.35, 2.4],
+    ],
+    0.1,
+    track,
+    0.025,
+  );
   const rudderGeo = track(new THREE.BoxGeometry(0.08, 1.55, 0.5));
+
   const leftVtail = new THREE.Mesh(vtailGeo, hullMat);
   leftVtail.position.set(-1.32, 0.44, 3.85);
-  const leftPod = new THREE.Mesh(track(new THREE.CylinderGeometry(0.09, 0.09, 1.45, 8).rotateX(Math.PI / 2)), accentMat);
-  leftPod.position.set(-1.32, 2.8, 5.75);
+  const leftPod = new THREE.Mesh(track(new THREE.CylinderGeometry(0.09, 0.09, 1.45, 10).rotateX(Math.PI / 2)), accentMat);
+  leftPod.position.set(-1.32, 2.84, 5.82);
   const leftRudder = new THREE.Mesh(rudderGeo, hullMat);
-  leftRudder.position.set(-1.32, 1.32, 5.98);
+  leftRudder.position.set(-1.32, 1.32, 6.02);
 
   const rightVtail = new THREE.Mesh(vtailGeo, hullMat);
   rightVtail.position.set(1.32, 0.44, 3.85);
   const rightPod = leftPod.clone();
   rightPod.position.x = 1.32;
   const rightRudder = new THREE.Mesh(rudderGeo, hullMat);
-  rightRudder.position.set(1.32, 1.32, 5.98);
+  rightRudder.position.set(1.32, 1.32, 6.02);
   root.add(leftVtail, leftPod, leftRudder, rightVtail, rightPod, rightRudder);
 
-  // Underwing + Conformal AIM-120 / AIM-9X Missiles
+  // 8. Underwing + Conformal Missiles + Strike Bombs
   const missileMeshes: THREE.Group[] = [];
   const mounts: Array<{ pos: [number, number, number]; amraam: boolean }> = [
     { pos: [-2.85, 0.02, 0.7], amraam: false },
@@ -294,16 +290,30 @@ export function createF15cModel(
     { pos: [4.1, 0.04, 1.85], amraam: false },
   ];
   for (const cfg of mounts) {
-    const m = createEagleMissileMesh(cfg.amraam, teamAccent);
+    const m = createDetailedMissileMesh(cfg.amraam, team, track);
     m.position.set(...cfg.pos);
     root.add(m);
     missileMeshes.push(m);
   }
 
-  // Retractable Tricycle Gear
+  const bombMeshes: THREE.Group[] = [];
+  const bombMounts: Array<[number, number, number]> = [
+    [-2.55, -0.18, 1.05],
+    [2.55, -0.18, 1.05],
+    [-3.55, -0.18, 1.65],
+    [3.55, -0.18, 1.65],
+  ];
+  for (const [bx, by, bz] of bombMounts) {
+    const b = createDetailedBombMesh('GBU', team, track);
+    b.position.set(bx, by, bz);
+    root.add(b);
+    bombMeshes.push(b);
+  }
+
+  // 9. Retractable Tricycle Gear
   const gearGroup = new THREE.Group();
   const strutMat = track(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.72 }));
-  const tireMat = track(new THREE.MeshStandardMaterial({ color: 0x161a1f, roughness: 0.86 }));
+  const tireMat = track(new THREE.MeshStandardMaterial({ color: 0x161a1f, roughness: 0.88 }));
 
   const noseGearPivot = new THREE.Group();
   noseGearPivot.position.set(0, -0.32, -5.0);
@@ -348,8 +358,9 @@ export function createF15cModel(
     leftMainGearPivot,
     rightMainGearPivot,
     missileMeshes,
-    leftWingtipLocal: new THREE.Vector3(-6.4, 0.34, 2.75),
-    rightWingtipLocal: new THREE.Vector3(6.4, 0.34, 2.75),
+    bombMeshes,
+    leftWingtipLocal: new THREE.Vector3(-6.5, 0.36, 2.65),
+    rightWingtipLocal: new THREE.Vector3(6.5, 0.36, 2.65),
     muzzleLocal: new THREE.Vector3(1.15, 0.42, -3.6),
     exhaustLocal: new THREE.Vector3(0, 0.08, 6.8),
     cockpitEyeLocal: new THREE.Vector3(0, 1.24, -4.62),
@@ -367,6 +378,7 @@ export function updateF15cRigAnimation(
   rollInput: number,
   yawInput: number,
   missilesRemaining: number,
+  bombsRemaining: number,
   time: number,
   isCockpitView: boolean,
   gearAmount: number,
@@ -400,6 +412,9 @@ export function updateF15cRigAnimation(
 
   for (let i = 0; i < rig.missileMeshes.length; i++) {
     rig.missileMeshes[i].visible = i < missilesRemaining;
+  }
+  for (let i = 0; i < rig.bombMeshes.length; i++) {
+    rig.bombMeshes[i].visible = i < bombsRemaining;
   }
 
   const flicker = 0.92 + Math.sin(time * 47) * 0.08 + Math.cos(time * 71) * 0.05;

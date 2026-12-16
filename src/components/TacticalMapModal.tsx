@@ -3,13 +3,14 @@ import { Map as MapIcon, X } from 'lucide-react';
 import type { HudTelemetry } from '../game/engine';
 import {
   ARENA_RADIUS,
-  BLUE_BASE_POS,
-  RED_BASE_POS,
-  RUNWAYS,
   WATER_LEVEL,
   getAircraftFlightSpecs,
+  getGameModeMeta,
+  getMapRunways,
+  getMapSpec,
   getUnitNameKo,
   terrainHeightAt,
+  type MapId,
 } from '../shared/protocol';
 
 interface TacticalMapModalProps {
@@ -26,7 +27,7 @@ function worldToCanvas(wx: number, wz: number, size: number): { x: number; y: nu
   return { x: nx * size, y: nz * size };
 }
 
-function createTerrainBackdrop(): HTMLCanvasElement {
+function createTerrainBackdrop(mapId: MapId): HTMLCanvasElement {
   const offscreen = document.createElement('canvas');
   offscreen.width = TERRAIN_SAMPLE_RES;
   offscreen.height = TERRAIN_SAMPLE_RES;
@@ -35,22 +36,35 @@ function createTerrainBackdrop(): HTMLCanvasElement {
 
   const img = ctx.createImageData(TERRAIN_SAMPLE_RES, TERRAIN_SAMPLE_RES);
   const data = img.data;
+  const spec = getMapSpec(mapId);
 
   for (let py = 0; py < TERRAIN_SAMPLE_RES; py++) {
     const wz = ((py + 0.5) / TERRAIN_SAMPLE_RES) * ARENA_RADIUS * 2 - ARENA_RADIUS;
     for (let px = 0; px < TERRAIN_SAMPLE_RES; px++) {
       const wx = ((px + 0.5) / TERRAIN_SAMPLE_RES) * ARENA_RADIUS * 2 - ARENA_RADIUS;
-      const h = terrainHeightAt(wx, wz);
+      const h = terrainHeightAt(wx, wz, mapId);
       const idx = (py * TERRAIN_SAMPLE_RES + px) * 4;
 
-      if (h <= WATER_LEVEL) {
+      if (spec.hasWater && h <= WATER_LEVEL) {
         const depth = Math.min(1, Math.abs(h - WATER_LEVEL) / 48);
-        data[idx] = Math.round(14 - depth * 6);
+        data[idx] = Math.round(12 - depth * 5);
         data[idx + 1] = Math.round(44 - depth * 18);
-        data[idx + 2] = Math.round(78 - depth * 22);
+        data[idx + 2] = Math.round(82 - depth * 24);
+        data[idx + 3] = 255;
+      } else if (mapId === 'DESERT') {
+        const t = Math.min(1, Math.max(0, (h + 20) / 360));
+        data[idx] = Math.round(92 + t * 58);
+        data[idx + 1] = Math.round(74 + t * 44);
+        data[idx + 2] = Math.round(46 + t * 24);
+        data[idx + 3] = 255;
+      } else if (mapId === 'URBAN') {
+        const t = Math.min(1, Math.max(0, h / 220));
+        data[idx] = Math.round(36 + t * 38);
+        data[idx + 1] = Math.round(42 + t * 40);
+        data[idx + 2] = Math.round(48 + t * 42);
         data[idx + 3] = 255;
       } else if (h < 130) {
-        const t = h / 130;
+        const t = Math.max(0, h / 130);
         data[idx] = Math.round(24 + t * 20);
         data[idx + 1] = Math.round(56 + t * 22);
         data[idx + 2] = Math.round(40 + t * 14);
@@ -62,10 +76,10 @@ function createTerrainBackdrop(): HTMLCanvasElement {
         data[idx + 2] = Math.round(54 + t * 14);
         data[idx + 3] = 255;
       } else {
-        const t = Math.min(1, (h - 340) / 420);
-        data[idx] = Math.round(78 + t * 66);
-        data[idx + 1] = Math.round(72 + t * 72);
-        data[idx + 2] = Math.round(68 + t * 82);
+        const t = Math.min(1, (h - 340) / 520);
+        data[idx] = Math.round(78 + t * 84);
+        data[idx + 1] = Math.round(72 + t * 88);
+        data[idx + 2] = Math.round(68 + t * 96);
         data[idx + 3] = 255;
       }
     }
@@ -75,7 +89,6 @@ function createTerrainBackdrop(): HTMLCanvasElement {
 }
 
 function getForwardXzFromQuat(qx: number, qy: number, qz: number, qw: number): { fx: number; fz: number } {
-  // Local forward vector (0, 0, -1) rotated by quaternion
   const x = qx;
   const y = qy;
   const z = qz;
@@ -88,8 +101,11 @@ function getForwardXzFromQuat(qx: number, qy: number, qz: number, qw: number): {
 
 export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const terrainCanvas = useMemo(() => createTerrainBackdrop(), []);
+  const terrainCanvas = useMemo(() => createTerrainBackdrop(hud.mapId), [hud.mapId]);
   const [cursorCoords, setCursorCoords] = useState<{ x: number; z: number; elev: number } | null>(null);
+
+  const mapSpec = getMapSpec(hud.mapId);
+  const mapRunways = useMemo(() => getMapRunways(hud.mapId), [hud.mapId]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -104,8 +120,7 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(terrainCanvas, 0, 0, size, size);
 
-    // Subtle dark tactical vignette
-    ctx.fillStyle = 'rgba(7, 13, 21, 0.28)';
+    ctx.fillStyle = 'rgba(7, 13, 21, 0.25)';
     ctx.fillRect(0, 0, size, size);
 
     // 2. 5 km Tactical Grid
@@ -141,11 +156,39 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 3. Player radar coverage ring
+    // 3. Airspace Capture Sectors
+    for (const sec of hud.sectors) {
+      const sp = worldToCanvas(sec.x, sec.z, size);
+      const rPx = (sec.radius / (ARENA_RADIUS * 2)) * size;
+      const stroke =
+        sec.owner === 'BLUE' ? '#38bdf8' : sec.owner === 'RED' ? '#f43f5e' : '#94a3b8';
+      const fill =
+        sec.owner === 'BLUE'
+          ? 'rgba(56, 189, 248, 0.14)'
+          : sec.owner === 'RED'
+            ? 'rgba(244, 63, 94, 0.14)'
+            : 'rgba(148, 163, 184, 0.08)';
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = 'bold 11px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${sec.labelKo} (${sec.owner ?? '중립'})`, sp.x, sp.y + 4);
+      ctx.textAlign = 'left';
+    }
+
+    // 4. Player radar coverage ring
     const playerMapPos = worldToCanvas(hud.playerPos.x, hud.playerPos.z, size);
-    const radarRange = getAircraftFlightSpecs(hud.unitType).radarRange;
+    const radarRange =
+      getAircraftFlightSpecs(hud.unitType).radarRange * (hud.awacsLinked ? 1.25 : 1.0);
     const radarRadiusPx = (radarRange / (ARENA_RADIUS * 2)) * size;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.36)';
     ctx.fillStyle = 'rgba(56, 189, 248, 0.05)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
@@ -153,14 +196,14 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
     ctx.fill();
     ctx.stroke();
 
-    // 4. Runways (with destroyed state indicator)
-    for (const rw of RUNWAYS) {
+    // 5. Runways & Carriers
+    for (const rw of mapRunways) {
       const status = hud.runways.find((r) => r.id === rw.id);
       const destroyed = status ? status.hp <= 0 || status.destructionPct >= 100 : false;
       const pct = status?.destructionPct ?? 0;
       const rp = worldToCanvas(rw.x, rw.z, size);
-      const rwW = 8;
-      const rwH = rw.isMain ? 24 : 20;
+      const rwW = rw.isCarrier ? 10 : 8;
+      const rwH = rw.isCarrier ? 16 : rw.isMain ? 24 : 20;
       const teamColor = rw.team === 'BLUE' ? '#38bdf8' : '#fb7185';
 
       ctx.save();
@@ -183,46 +226,64 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
       }
       ctx.restore();
 
-      ctx.font = 'bold 10px "JetBrains Mono", monospace';
+      ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
       ctx.fillStyle = destroyed ? '#fda4af' : teamColor;
       ctx.fillText(
-        `${rw.team === 'BLUE' ? 'B' : 'R'}-${rw.isMain ? '본활주로' : '전진활주로'}${destroyed ? ' [파괴]' : pct > 0 ? ` (${100 - pct}%)` : ''}`,
+        `${rw.labelKo}${destroyed ? ' [파괴]' : pct > 0 ? ` (${100 - pct}%)` : ''}`,
         rp.x + 9,
         rp.y + 3,
       );
     }
 
-    // 5. Main Base Bunker Complexes (victory objective)
-    if (hud.gameMode !== 'AIR_COMBAT') {
-      const bases = [
-        { team: 'BLUE' as const, pos: BLUE_BASE_POS, hp: hud.blueBaseHp, color: '#38bdf8' },
-        { team: 'RED' as const, pos: RED_BASE_POS, hp: hud.redBaseHp, color: '#fbbf24' },
-      ];
-      for (const base of bases) {
-        const bp = worldToCanvas(base.pos.x, base.pos.z, size);
-        const hpPct = Math.max(0, Math.round((base.hp / Math.max(1, hud.maxBaseHp)) * 100));
-        ctx.save();
-        ctx.translate(bp.x, bp.y);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
-        ctx.strokeStyle = base.color;
-        ctx.lineWidth = 1.6;
+    // 6. Strategic Facilities (Command, Radar, Fuel, Hangar, Tower, AA Site, Fleet)
+    for (const fac of hud.facilities) {
+      if (fac.kind === 'RUNWAY') continue;
+      const fp = worldToCanvas(fac.x, fac.z, size);
+      const destroyed = fac.destroyed;
+      const teamColor = fac.team === 'BLUE' ? '#38bdf8' : '#fbbf24';
+
+      ctx.save();
+      ctx.translate(fp.x, fp.y);
+      ctx.fillStyle = destroyed ? 'rgba(69,10,10,0.85)' : 'rgba(15,23,42,0.92)';
+      ctx.strokeStyle = destroyed ? '#ef4444' : teamColor;
+      ctx.lineWidth = 1.4;
+
+      if (fac.kind === 'COMMAND' || fac.kind === 'AIRBASE') {
         ctx.beginPath();
-        ctx.moveTo(0, -8);
-        ctx.lineTo(8, 0);
-        ctx.lineTo(0, 8);
-        ctx.lineTo(-8, 0);
+        ctx.moveTo(0, -7);
+        ctx.lineTo(7, 0);
+        ctx.lineTo(0, 7);
+        ctx.lineTo(-7, 0);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        ctx.restore();
+      } else if (fac.kind === 'CARRIER' || fac.kind === 'FLEET') {
+        ctx.beginPath();
+        ctx.moveTo(0, -6);
+        ctx.lineTo(4, 5);
+        ctx.lineTo(-4, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillRect(-4, -4, 8, 8);
+        ctx.strokeRect(-4, -4, 8, 8);
+      }
+      ctx.restore();
 
-        ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
-        ctx.fillStyle = base.color;
-        ctx.fillText(`${base.team === 'BLUE' ? '블루 사령부' : '적 본기지'} ${hpPct}%`, bp.x + 11, bp.y + 14);
+      if (fac.kind === 'COMMAND' || fac.kind === 'CARRIER' || fac.kind === 'FLEET' || fac.kind === 'RADAR') {
+        const hpPct = Math.max(0, Math.round((fac.hp / Math.max(1, fac.maxHp)) * 100));
+        ctx.font = '9px "JetBrains Mono", monospace';
+        ctx.fillStyle = destroyed ? '#fda4af' : teamColor;
+        ctx.fillText(
+          `${fac.labelKo} ${destroyed ? '파괴' : `${hpPct}%`}`,
+          fp.x + 8,
+          fp.y + 11,
+        );
       }
     }
 
-    // 6. AA Vehicles
+    // 7. AA Vehicles
     for (const v of hud.vehicles) {
       if (!v.alive) continue;
       const vp = worldToCanvas(v.pos.x, v.pos.z, size);
@@ -233,7 +294,7 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
       ctx.strokeRect(vp.x - 3.5, vp.y - 3.5, 7, 7);
     }
 
-    // 7. Active Missiles
+    // 8. Active Missiles
     for (const m of hud.missilesList) {
       const mp = worldToCanvas(m.pos.x, m.pos.z, size);
       ctx.fillStyle = m.team === hud.team ? '#7dd3fc' : '#fbbf24';
@@ -242,28 +303,49 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
       ctx.fill();
     }
 
-    // 8. Aircraft & Ground Players (respecting low-alt stealth for enemies)
+    // 9. Aircraft & Support Bubbles (AWACS 15km & KC-135 Tanker aura)
     const friendlies = hud.players.filter((p) => p.alive && p.team === hud.team);
     for (const p of hud.players) {
       if (!p.alive || p.id === hud.playerId) continue;
       const isEnemy = p.team !== hud.team;
 
-      if (isEnemy && p.stealthLowAlt) {
+      if (isEnemy && p.stealthLowAlt && !hud.awacsLinked) {
         const spottedClose =
           Math.hypot(p.pos.x - hud.playerPos.x, p.pos.z - hud.playerPos.z) < 950 ||
           friendlies.some((f) => Math.hypot(p.pos.x - f.pos.x, p.pos.z - f.pos.z) < 950);
         if (!spottedClose) continue;
       }
 
-      if (isEnemy) {
-        const inPlayerRadar = Math.hypot(p.pos.x - hud.playerPos.x, p.pos.z - hud.playerPos.z) <= radarRange * 1.15;
+      if (isEnemy && !hud.awacsLinked) {
+        const inPlayerRadar =
+          Math.hypot(p.pos.x - hud.playerPos.x, p.pos.z - hud.playerPos.z) <= radarRange * 1.15;
         const inFriendlyRadar = friendlies.some(
-          (f) => Math.hypot(p.pos.x - f.pos.x, p.pos.z - f.pos.z) <= getAircraftFlightSpecs(f.unitType).radarRange * 0.9,
+          (f) =>
+            Math.hypot(p.pos.x - f.pos.x, p.pos.z - f.pos.z) <=
+            getAircraftFlightSpecs(f.unitType).radarRange * 0.9,
         );
-        if (!inPlayerRadar && !inFriendlyRadar && p.unitType !== 'B52') continue;
+        if (!inPlayerRadar && !inFriendlyRadar && p.unitType !== 'B52' && p.unitType !== 'E3') continue;
       }
 
       const pp = worldToCanvas(p.pos.x, p.pos.z, size);
+
+      if (!isEnemy && !p.onGround && p.unitType === 'E3') {
+        const awacsPx = (15000 / (ARENA_RADIUS * 2)) * size;
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(pp.x, pp.y, awacsPx, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (!isEnemy && !p.onGround && p.unitType === 'KC135') {
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.7)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(pp.x, pp.y, 12, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
       const fwd =
         p.unitType === 'AA_VEHICLE'
           ? { fx: Math.sin(p.heading), fz: Math.cos(p.heading) }
@@ -292,7 +374,7 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
       ctx.fillText(`${p.callsign} ${Math.round(p.pos.y)}m`, pp.x + 7, pp.y - 4);
     }
 
-    // 9. Local Player Marker (always on top)
+    // 10. Local Player Marker
     if (hud.alive) {
       const hdgRad = (hud.headingDeg * Math.PI) / 180;
       ctx.save();
@@ -310,7 +392,6 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
       ctx.fill();
       ctx.stroke();
 
-      // Heading vector line
       ctx.strokeStyle = 'rgba(57, 255, 136, 0.72)';
       ctx.lineWidth = 1.3;
       ctx.beginPath();
@@ -324,7 +405,7 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
       ctx.fillText(`${hud.callsign} (${hud.altitudeMeters}m)`, playerMapPos.x + 10, playerMapPos.y + 4);
     }
 
-    // 10. Scale bar (5 km)
+    // 11. Scale bar (5 km)
     const scalePx = (5000 / (ARENA_RADIUS * 2)) * size;
     ctx.strokeStyle = '#e2e8f0';
     ctx.lineWidth = 2;
@@ -339,7 +420,7 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
     ctx.font = 'bold 10px "JetBrains Mono", monospace';
     ctx.fillStyle = '#e2e8f0';
     ctx.fillText('5 KM', 16 + scalePx + 6, size - 14);
-  }, [hud, terrainCanvas]);
+  }, [hud, terrainCanvas, mapRunways]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -347,19 +428,22 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
     const nz = (e.clientY - rect.top) / rect.height;
     const wx = Math.round(nx * ARENA_RADIUS * 2 - ARENA_RADIUS);
     const wz = Math.round(nz * ARENA_RADIUS * 2 - ARENA_RADIUS);
-    const elev = Math.round(terrainHeightAt(wx, wz));
+    const elev = Math.round(terrainHeightAt(wx, wz, hud.mapId));
     setCursorCoords({ x: wx, z: wz, elev });
   };
 
+  const keyFacilities = hud.facilities.filter(
+    (f) => f.kind === 'COMMAND' || f.kind === 'CARRIER' || f.kind === 'RADAR' || f.kind === 'FUEL_DEPOT' || f.kind === 'TOWER',
+  );
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#09111a]/86 p-4 pointer-events-auto">
-      <div className="w-full max-w-4xl bg-[#0d1722] border border-slate-700 rounded p-4 font-mono-hud text-slate-200 flex flex-col gap-3">
-        {/* Header */}
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#09111a]/88 p-4 pointer-events-auto">
+      <div className="w-full max-w-5xl bg-[#0d1722] border border-slate-700 rounded p-4 font-mono-hud text-slate-200 flex flex-col gap-3 max-h-[94vh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-slate-700/80 pb-2.5">
           <div className="flex items-center gap-2">
             <MapIcon className="w-4 h-4 text-[#39ff88]" />
             <span className="font-bold text-sm tracking-wider text-slate-100">
-              전구 전술 지도 · 33km × 33km ({hud.roomId})
+              전구 전술 지도 · {mapSpec.nameKo} · {getGameModeMeta(hud.gameMode).shortKo} ({hud.roomId})
             </span>
           </div>
           <div className="flex items-center gap-3 text-xs">
@@ -369,7 +453,7 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
             <button
               type="button"
               onClick={onClose}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 cursor-pointer"
+              className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 cursor-pointer whitespace-nowrap"
             >
               <X className="w-3.5 h-3.5" />
               <span>닫기 [M]</span>
@@ -377,7 +461,6 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
           </div>
         </div>
 
-        {/* Body: Map Canvas + Sidebar Status */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
           <div className="md:col-span-8 flex flex-col gap-1.5">
             <canvas
@@ -398,18 +481,50 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
             </div>
           </div>
 
-          <div className="md:col-span-4 flex flex-col gap-3 text-xs tabular-nums">
-            <div className="bg-slate-900/80 border border-slate-800 rounded p-3 flex flex-col gap-2">
+          <div className="md:col-span-4 flex flex-col gap-2.5 text-xs tabular-nums">
+            <div className="bg-slate-900/80 border border-slate-800 rounded p-2.5 flex flex-col gap-1.5">
               <div className="text-[11px] font-bold text-slate-300 border-b border-slate-800 pb-1">
-                활주로 가동 상태 (파괴 시 이륙 차단)
+                전쟁 진행도 ({hud.warStatus.blueWarPoints} vs {hud.warStatus.redWarPoints})
               </div>
-              {RUNWAYS.map((rw) => {
+              <div className="h-2 bg-rose-900/60 rounded overflow-hidden">
+                <div
+                  className="h-full bg-sky-400"
+                  style={{
+                    width: `${Math.round(((hud.warStatus.warProgress + 100) / 200) * 100)}%`,
+                  }}
+                />
+              </div>
+              {hud.sectors.length > 0 && (
+                <div className="grid grid-cols-3 gap-1 pt-1">
+                  {hud.sectors.map((s) => (
+                    <div
+                      key={s.id}
+                      className={`text-center py-1 rounded border text-[10px] ${
+                        s.owner === 'BLUE'
+                          ? 'bg-sky-950/70 border-sky-500 text-sky-200'
+                          : s.owner === 'RED'
+                            ? 'bg-rose-950/70 border-rose-500 text-rose-200'
+                            : 'bg-slate-950 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {s.label} ({s.owner ?? '중립'})
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-slate-900/80 border border-slate-800 rounded p-2.5 flex flex-col gap-1.5">
+              <div className="text-[11px] font-bold text-slate-300 border-b border-slate-800 pb-1">
+                활주로 · 항공모함 가동 상태
+              </div>
+              {mapRunways.map((rw) => {
                 const st = hud.runways.find((r) => r.id === rw.id);
                 const pct = st?.destructionPct ?? 0;
                 const destroyed = st ? st.hp <= 0 || pct >= 100 : false;
                 return (
-                  <div key={rw.id} className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between text-[11px]">
+                  <div key={rw.id} className="flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between text-[10.5px]">
                       <span className={rw.team === 'BLUE' ? 'text-sky-300' : 'text-rose-300'}>
                         {rw.labelKo}
                       </span>
@@ -428,42 +543,44 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
               })}
             </div>
 
-            {hud.gameMode !== 'AIR_COMBAT' && (
-              <div className="bg-slate-900/80 border border-slate-800 rounded p-3 flex flex-col gap-1.5">
+            {keyFacilities.length > 0 && (
+              <div className="bg-slate-900/80 border border-slate-800 rounded p-2.5 flex flex-col gap-1 max-h-40 overflow-y-auto">
                 <div className="text-[11px] font-bold text-amber-300 border-b border-slate-800 pb-1">
-                  지휘 본기지 벙커 (승리 목표)
+                  전략 시설 현황
                 </div>
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-sky-300">BLUE 사령부</span>
-                  <span>{Math.max(0, Math.round((hud.blueBaseHp / Math.max(1, hud.maxBaseHp)) * 100))}%</span>
-                </div>
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-rose-300">RED 적 본기지</span>
-                  <span>{Math.max(0, Math.round((hud.redBaseHp / Math.max(1, hud.maxBaseHp)) * 100))}%</span>
-                </div>
+                {keyFacilities.map((f) => {
+                  const pct = Math.max(0, Math.round((f.hp / Math.max(1, f.maxHp)) * 100));
+                  return (
+                    <div key={f.id} className="flex justify-between text-[10.5px]">
+                      <span className={f.team === 'BLUE' ? 'text-sky-300' : 'text-rose-300'}>
+                        {f.labelKo}
+                      </span>
+                      <span className={f.destroyed ? 'text-rose-400 font-bold' : 'text-slate-300'}>
+                        {f.destroyed ? '파괴됨' : `${pct}%`}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
-            <div className="bg-slate-900/80 border border-slate-800 rounded p-3 flex flex-col gap-1.5 text-[11px]">
-              <div className="font-bold text-slate-300 border-b border-slate-800 pb-1">범례 및 탐지 정보</div>
+            <div className="bg-slate-900/80 border border-slate-800 rounded p-2.5 flex flex-col gap-1 text-[10.5px]">
+              <div className="font-bold text-slate-300 border-b border-slate-800 pb-1">전술 범례</div>
               <div className="flex items-center gap-2">
                 <span className="inline-block w-2.5 h-2.5 bg-[#39ff88] rotate-45" />
-                <span>아군 내 기체 · 레이더 {(getAircraftFlightSpecs(hud.unitType).radarRange / 1000).toFixed(1)}km</span>
+                <span>내 기체 · 레이더 {(getAircraftFlightSpecs(hud.unitType).radarRange / 1000).toFixed(1)}km</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="inline-block w-2.5 h-2.5 bg-sky-400 rotate-45" />
-                <span>아군 편대기 · 대공포</span>
+                <span>아군 편대 · E-3 조기경보 · KC-135 급유기</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="inline-block w-2.5 h-2.5 bg-rose-500 rotate-45" />
-                <span>적기 (65m 이하 초저고도 은폐)</span>
+                <span>적기 (65m 이하 저고도 은폐)</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="inline-block w-2.5 h-2.5 bg-amber-400 rotate-45" />
-                <span>본기지 사령부 · 비행 중 미사일</span>
-              </div>
-              <div className="text-[10px] text-slate-400 pt-1 border-t border-slate-800">
-                AI 편대 배정: {hud.botAssignmentMode === 'MANUAL' ? '수동 지정 편대' : '랜덤 기종 편대'}
+                <span>적 지휘소 · 항모 · 구축함 · 레이더</span>
               </div>
             </div>
           </div>

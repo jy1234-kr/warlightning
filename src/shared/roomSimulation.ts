@@ -1,300 +1,134 @@
 import {
+  ALL_GAME_MODES,
+  ALL_MAP_IDS,
   ARENA_RADIUS,
-  BLUE_BASE_POS,
   BOMB_DRAG,
   BOMB_GRAVITY,
   FLYABLE_AIRCRAFT,
-  LOW_ALT_STEALTH_AGL,
   MAX_ALTITUDE,
   MAX_BASE_HP,
-  RED_BASE_POS,
-  RUNWAYS,
   WATER_LEVEL,
+  createInitialFacilities,
+  createInitialSectors,
   getAircraftFlightSpecs,
+  getGameModeMeta,
   getLoadoutPreset,
+  getMapRunways,
   isOverRunway,
   terrainHeightAt,
   type BombKind,
-  type BombSnapshot,
   type BotAssignmentMode,
-  type ChaffSnapshot,
   type ClientMessage,
-  type FlareSnapshot,
+  type FacilitySnapshot,
   type GameMode,
   type KillFeedItem,
   type LoadoutId,
+  type MapId,
   type MissileKind,
   type MissileSeekerKind,
-  type MissileSnapshot,
   type PlayerSnapshot,
   type ProjectileKind,
-  type ProjectileSnapshot,
-  type Quat,
   type RoomStatePayload,
   type RoomSummary,
-  type RunwaySpec,
   type RunwayStatusSnapshot,
-  type ServerMessage,
   type TeamId,
   type UnitType,
   type Vec3,
   type VehicleSnapshot,
+  type WarStatusSnapshot,
   type WeaponName,
 } from './protocol';
+import {
+  clamp,
+  quatFromForwardAndUp,
+  rotateVecByQuat,
+  uid,
+  vecCross,
+  vecDot,
+  vecLen,
+  vecNorm,
+} from './simMath';
+import {
+  getAaSpawnPose,
+  getAirSpawnPose,
+  getCannonKindForUnit,
+  getCannonWeaponName,
+  getMissileBallistics,
+  getOperationalRunwaySet,
+  getRunwaySpawnPose,
+  getTeamRespawnTime,
+  getUnitLoadoutSummary,
+  hasActiveTeamAwacsOrRadar,
+  isStandoffBomb,
+  pickIntactRunway,
+  updateStealthLowAlt,
+  type RoomState,
+  type RoomTransport,
+  type ServerFacility,
+  type ServerPlayer,
+  type ServerVehicle,
+} from './simTypes';
+import { updateAiPilot } from './aiController';
 
-export type AiCombatState =
-  | 'CAP_PATROL'
-  | 'BVR_INTERCEPT'
-  | 'BVR_CRANK'
-  | 'BFM_ENGAGE'
-  | 'GROUND_STRIKE'
-  | 'DEFENSIVE_NOTCH'
-  | 'DEFENSIVE_BREAK'
-  | 'RTB_REFUEL';
-
-export interface RoomTransport {
-  sendToPlayer: (playerId: string, msg: ServerMessage) => void;
-  broadcast: (msg: ServerMessage) => void;
-}
-
-export interface ServerPlayer extends PlayerSnapshot {
-  runwayIndex: number;
-  lastUpdateAt: number;
-  serviceTimer: number;
-  aiFireCooldown: number;
-  aiMissileCooldown: number;
-  aiBombCooldown: number;
-  aiFlareCooldown: number;
-  aiChaffCooldown: number;
-  aiManeuverPhase: number;
-  aiState: AiCombatState;
-  aiStateTimer: number;
-  aiOrbitDir: number;
-  aiCrankDir: number;
-  botSlotIndex: number;
-}
-
-export interface ServerVehicle extends VehicleSnapshot {
-  homeX: number;
-  homeZ: number;
-  patrolPhase: number;
-  aiFireCooldown: number;
-  aiMissileCooldown: number;
-  missileReloadTimer: number;
-}
-
-export interface ServerProjectile extends ProjectileSnapshot {
-  ttl: number;
-}
-
-export interface ServerMissile extends MissileSnapshot {
-  ttl: number;
-  maxTtl: number;
-  boostTime: number;
-  speed: number;
-  maxSpeed: number;
-  maxTurnRate: number;
-  damage: number;
-}
-
-export interface ServerBomb extends BombSnapshot {
-  ttl: number;
-  elapsed: number;
-  speed: number;
-  targetId: string | null;
-}
-
-export interface ServerFlare extends FlareSnapshot {
-  ttl: number;
-}
-
-export interface ServerChaff extends ChaffSnapshot {
-  ttl: number;
-}
-
-export interface RoomState {
-  roomId: string;
-  mode: GameMode;
-  scoreLimit: number;
-  fillBots: boolean;
-  botAssignmentMode: BotAssignmentMode;
-  botUnitsBlue: UnitType[];
-  botUnitsRed: UnitType[];
-  blueScore: number;
-  redScore: number;
-  blueBaseHp: number;
-  redBaseHp: number;
-  maxBaseHp: number;
-  runwayHp: Record<string, number>;
-  matchWinner: TeamId | null;
-  players: Map<string, ServerPlayer>;
-  vehicles: Map<string, ServerVehicle>;
-  projectiles: ServerProjectile[];
-  missiles: ServerMissile[];
-  bombs: ServerBomb[];
-  flares: ServerFlare[];
-  chaff: ServerChaff[];
-  killFeed: KillFeedItem[];
-  shootdownLog: KillFeedItem[];
-  lastEmptyAt: number;
-}
+export type { RoomState, RoomTransport, ServerPlayer, ServerVehicle, ServerFacility } from './simTypes';
+export { getRunwaySpawnPose, getAirSpawnPose, getAaSpawnPose, pickIntactRunway } from './simTypes';
 
 export interface PersistedRoomMeta {
   roomId: string;
   mode: GameMode;
+  mapId: MapId;
   fillBots: boolean;
   botAssignmentMode: BotAssignmentMode;
   botUnitsBlue: UnitType[];
   botUnitsRed: UnitType[];
   blueScore: number;
   redScore: number;
+  blueWarPoints: number;
+  redWarPoints: number;
   blueBaseHp: number;
   redBaseHp: number;
   runwayHp: Record<string, number>;
+  facilities?: FacilitySnapshot[];
   matchWinner: TeamId | null;
   shootdownLog: KillFeedItem[];
 }
 
-const BOT_CALLSIGNS_RED = ['CRIMSON-1', 'BERKUT-2', 'FLANKER-3', 'FOXHOUND-4'];
-const BOT_CALLSIGNS_BLUE = ['FALCON-2', 'EAGLE-3', 'VIPER-4', 'BORAMAE-5'];
+const BOT_CALLSIGNS_RED = [
+  'CRIMSON-1',
+  'BERKUT-2',
+  'FLANKER-3',
+  'FOXHOUND-4',
+  'FULCRUM-5',
+  'BEAR-6',
+];
+const BOT_CALLSIGNS_BLUE = [
+  'FALCON-2',
+  'EAGLE-3',
+  'VIPER-4',
+  'BORAMAE-5',
+  'TOMCAT-6',
+  'SENTINEL-7',
+];
 
-export const DEFAULT_BLUE_BOTS: UnitType[] = ['F16', 'FA18', 'A10', 'KF21'];
-export const DEFAULT_RED_BOTS: UnitType[] = ['SU27', 'MIG31', 'RAFALE', 'TYPHOON'];
+export const DEFAULT_BLUE_BOTS: UnitType[] = ['F16', 'FA18E', 'F15C', 'A10'];
+export const DEFAULT_RED_BOTS: UnitType[] = ['SU27', 'MIG29', 'SU35S', 'MIG31'];
 
-let nextEntitySeq = 1;
-function uid(prefix: string): string {
-  return `${prefix}-${(nextEntitySeq++).toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+export function normalizeGameMode(m?: string): GameMode {
+  if (ALL_GAME_MODES.includes(m as GameMode)) return m as GameMode;
+  if (m === 'AIR_COMBAT') return 'AIR_SUPERIORITY';
+  if (m === 'GROUND_BATTLE') return 'STRATEGIC_BOMBING';
+  if (m === 'FULL_WARFARE') return 'TOTAL_WAR';
+  return 'TOTAL_WAR';
 }
 
-function clamp(v: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, v));
-}
-
-function vecLen(v: Vec3): number {
-  return Math.hypot(v.x, v.y, v.z);
-}
-
-function vecNorm(v: Vec3): Vec3 {
-  const l = Math.hypot(v.x, v.y, v.z);
-  if (l < 1e-6) return { x: 0, y: 0, z: -1 };
-  return { x: v.x / l, y: v.y / l, z: v.z / l };
-}
-
-function vecDot(a: Vec3, b: Vec3): number {
-  return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-function vecCross(a: Vec3, b: Vec3): Vec3 {
-  return {
-    x: a.y * b.z - a.z * b.y,
-    y: a.z * b.x - a.x * b.z,
-    z: a.x * b.y - a.y * b.x,
-  };
-}
-
-function rotateVecByQuat(v: Vec3, q: Quat): Vec3 {
-  const ix = q.w * v.x + q.y * v.z - q.z * v.y;
-  const iy = q.w * v.y + q.z * v.x - q.x * v.z;
-  const iz = q.w * v.z + q.x * v.y - q.y * v.x;
-  const iw = -q.x * v.x - q.y * v.y - q.z * v.z;
-  return {
-    x: ix * q.w + iw * -q.x + iy * -q.z - iz * -q.y,
-    y: iy * q.w + iw * -q.y + iz * -q.x - ix * -q.z,
-    z: iz * q.w + iw * -q.z + ix * -q.y - iy * -q.x,
-  };
-}
-
-function quatFromForwardAndUp(forward: Vec3, upHint: Vec3 = { x: 0, y: 1, z: 0 }): Quat {
-  const zAxis = vecNorm({ x: -forward.x, y: -forward.y, z: -forward.z });
-  let xAxis = vecCross(upHint, zAxis);
-  if (vecLen(xAxis) < 1e-4) {
-    xAxis = vecCross({ x: 1, y: 0, z: 0 }, zAxis);
-  }
-  xAxis = vecNorm(xAxis);
-  const yAxis = vecCross(zAxis, xAxis);
-
-  const m00 = xAxis.x, m01 = yAxis.x, m02 = zAxis.x;
-  const m10 = xAxis.y, m11 = yAxis.y, m12 = zAxis.y;
-  const m20 = xAxis.z, m21 = yAxis.z, m22 = zAxis.z;
-  const trace = m00 + m11 + m22;
-  let qw = 1, qx = 0, qy = 0, qz = 0;
-
-  if (trace > 0) {
-    const s = 0.5 / Math.sqrt(trace + 1.0);
-    qw = 0.25 / s;
-    qx = (m21 - m12) * s;
-    qy = (m02 - m20) * s;
-    qz = (m10 - m01) * s;
-  } else if (m00 > m11 && m00 > m22) {
-    const s = 2.0 * Math.sqrt(1.0 + m00 - m11 - m22);
-    qw = (m21 - m12) / s;
-    qx = 0.25 * s;
-    qy = (m01 + m10) / s;
-    qz = (m02 + m20) / s;
-  } else if (m11 > m22) {
-    const s = 2.0 * Math.sqrt(1.0 + m11 - m00 - m22);
-    qw = (m02 - m20) / s;
-    qx = (m01 + m10) / s;
-    qy = 0.25 * s;
-    qz = (m12 + m21) / s;
-  } else {
-    const s = 2.0 * Math.sqrt(1.0 + m22 - m00 - m11);
-    qw = (m10 - m01) / s;
-    qx = (m02 + m20) / s;
-    qy = (m12 + m21) / s;
-    qz = 0.25 * s;
-  }
-  return { x: qx, y: qy, z: qz, w: qw };
-}
-
-function slerpQuat(a: Quat, b: Quat, t: number): Quat {
-  let dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
-  const b2 = { ...b };
-  if (dot < 0) {
-    dot = -dot;
-    b2.x = -b2.x;
-    b2.y = -b2.y;
-    b2.z = -b2.z;
-    b2.w = -b2.w;
-  }
-  if (dot > 0.9995) {
-    const x = a.x + t * (b2.x - a.x);
-    const y = a.y + t * (b2.y - a.y);
-    const z = a.z + t * (b2.z - a.z);
-    const w = a.w + t * (b2.w - a.w);
-    const l = Math.hypot(x, y, z, w) || 1;
-    return { x: x / l, y: y / l, z: z / l, w: w / l };
-  }
-  const theta0 = Math.acos(clamp(dot, -1, 1));
-  const theta = theta0 * t;
-  const sinTheta = Math.sin(theta);
-  const sinTheta0 = Math.sin(theta0);
-  const s0 = Math.cos(theta) - (dot * sinTheta) / sinTheta0;
-  const s1 = sinTheta / sinTheta0;
-  return {
-    x: s0 * a.x + s1 * b2.x,
-    y: s0 * a.y + s1 * b2.y,
-    z: s0 * a.z + s1 * b2.z,
-    w: s0 * a.w + s1 * b2.w,
-  };
+export function normalizeMapId(id?: string, fallbackMode: GameMode = 'TOTAL_WAR'): MapId {
+  if (ALL_MAP_IDS.includes(id as MapId)) return id as MapId;
+  return getGameModeMeta(fallbackMode).defaultMapId;
 }
 
 export function normalizeUnitType(u?: string): UnitType {
-  if (
-    u === 'AA_VEHICLE' ||
-    u === 'A10' ||
-    u === 'SU27' ||
-    u === 'MIG31' ||
-    u === 'B52' ||
-    u === 'FA18' ||
-    u === 'F15C' ||
-    u === 'RAFALE' ||
-    u === 'TYPHOON' ||
-    u === 'KF21' ||
-    u === 'F16'
-  ) {
-    return u;
-  }
+  if (u === 'AA_VEHICLE') return 'AA_VEHICLE';
+  if (FLYABLE_AIRCRAFT.includes(u as UnitType)) return u as UnitType;
   return 'F16';
 }
 
@@ -303,147 +137,90 @@ function normalizeFlyableUnitType(u?: string): UnitType {
   return n === 'AA_VEHICLE' ? 'F16' : n;
 }
 
-function getUnitSpec(unitType: UnitType, loadoutId?: string): {
-  maxHp: number;
-  maxFuel: number;
-  loadoutId: LoadoutId;
-  maxMissiles: number;
-  maxRadarMissiles: number;
-  maxBombs: number;
-  maxFlares: number;
-  maxChaff: number;
-  cruiseSpeed: number;
-} {
-  const preset = getLoadoutPreset(unitType, loadoutId);
-  const flightSpec = getAircraftFlightSpecs(unitType);
-  return {
-    maxHp: flightSpec.maxHp,
-    maxFuel: flightSpec.maxFuelKg,
-    loadoutId: preset.id,
-    maxMissiles: preset.maxIrMissiles,
-    maxRadarMissiles: preset.maxRadarMissiles,
-    maxBombs: preset.maxBombs,
-    maxFlares: preset.maxFlares,
-    maxChaff: preset.maxChaff,
-    cruiseSpeed: flightSpec.cruiseSpeed,
-  };
-}
-
-export function pickIntactRunway(
-  team: TeamId,
-  preferredIndex = 0,
-  runwayHp?: Record<string, number>,
-): { runway: RunwaySpec; allDestroyed: boolean; fallbackUsed: boolean } {
-  const teamRunways = RUNWAYS.filter((r) => r.team === team);
-  const requested = teamRunways[Math.abs(preferredIndex) % teamRunways.length] || teamRunways[0] || RUNWAYS[0];
-  if (!runwayHp) {
-    return { runway: requested, allDestroyed: false, fallbackUsed: false };
-  }
-  if ((runwayHp[requested.id] ?? requested.maxHp) > 0) {
-    return { runway: requested, allDestroyed: false, fallbackUsed: false };
-  }
-  const intact = teamRunways.find((rw) => (runwayHp[rw.id] ?? rw.maxHp) > 0);
-  if (intact) {
-    return { runway: intact, allDestroyed: false, fallbackUsed: true };
-  }
-  return { runway: requested, allDestroyed: true, fallbackUsed: false };
-}
-
-export function getRunwaySpawnPose(
-  team: TeamId,
-  runwayIndex = 0,
-  laneOffset = 0,
-  runwayHp?: Record<string, number>,
-): { pos: Vec3; quat: Quat; vel: Vec3; allDestroyed: boolean } {
-  const { runway: rw, allDestroyed } = pickIntactRunway(team, runwayIndex, runwayHp);
-  const laneX = rw.x + ((laneOffset % 3) - 1) * 14;
-  if (team === 'BLUE') {
-    const pos = { x: laneX, y: rw.y + 1.56, z: rw.z + rw.halfLen * 0.72 };
-    const forward = { x: 0, y: 0, z: -1 };
-    return { pos, quat: quatFromForwardAndUp(forward), vel: { x: 0, y: 0, z: 0 }, allDestroyed };
-  }
-  const pos = { x: laneX, y: rw.y + 1.56, z: rw.z - rw.halfLen * 0.72 };
-  const forward = { x: 0, y: 0, z: 1 };
-  return { pos, quat: quatFromForwardAndUp(forward), vel: { x: 0, y: 0, z: 0 }, allDestroyed };
-}
-
-export function getAirSpawnPose(
-  team: TeamId,
-  unitType: UnitType,
-  indexOffset = 0,
-  runwayHp?: Record<string, number>,
-): { pos: Vec3; quat: Quat; vel: Vec3 } {
-  const { runway } = pickIntactRunway(team, indexOffset, runwayHp);
-  const spread = ((indexOffset % 5) - 2) * 580;
-  const cruise = getUnitSpec(unitType).cruiseSpeed || 175;
-  const alt =
-    unitType === 'MIG31'
-      ? 1450 + (indexOffset % 3) * 180
-      : unitType === 'B52'
-        ? 1050 + (indexOffset % 3) * 95
-        : 640 + (indexOffset % 3) * 90;
-  if (team === 'BLUE') {
-    const pos = { x: clamp(runway.x + spread, -ARENA_RADIUS * 0.7, ARENA_RADIUS * 0.7), y: alt, z: runway.z - 800 };
-    const forward = vecNorm({ x: -spread * 0.1, y: 0, z: -1 });
-    return {
-      pos,
-      quat: quatFromForwardAndUp(forward),
-      vel: { x: forward.x * cruise, y: forward.y * cruise, z: forward.z * cruise },
-    };
-  }
-  const pos = { x: clamp(runway.x + spread, -ARENA_RADIUS * 0.7, ARENA_RADIUS * 0.7), y: alt, z: runway.z + 800 };
-  const forward = vecNorm({ x: -spread * 0.1, y: 0, z: 1 });
-  return {
-    pos,
-    quat: quatFromForwardAndUp(forward),
-    vel: { x: forward.x * cruise, y: forward.y * cruise, z: forward.z * cruise },
-  };
-}
-
-export function getAaSpawnPose(team: TeamId, indexOffset = 0): { pos: Vec3; heading: number } {
-  const side = indexOffset % 2 === 0 ? -1 : 1;
-  const teamRunways = RUNWAYS.filter((r) => r.team === team);
-  const rw = teamRunways[indexOffset % teamRunways.length] || RUNWAYS[0];
-  if (team === 'BLUE') {
-    const x = rw.x + side * 145;
-    const z = rw.z - 280 - Math.floor(indexOffset / 2) * 220;
-    return { pos: { x, y: Math.max(WATER_LEVEL + 1, terrainHeightAt(x, z)), z }, heading: 0 };
-  }
-  const x = rw.x + side * 145;
-  const z = rw.z + 280 + Math.floor(indexOffset / 2) * 220;
-  return { pos: { x, y: Math.max(WATER_LEVEL + 1, terrainHeightAt(x, z)), z }, heading: Math.PI };
-}
-
-export function createInitialRunwayHp(): Record<string, number> {
+export function createInitialRunwayHp(mapId: MapId): Record<string, number> {
   const map: Record<string, number> = {};
-  for (const rw of RUNWAYS) {
+  for (const rw of getMapRunways(mapId)) {
     map[rw.id] = rw.maxHp;
   }
   return map;
 }
 
+function seedFacilitiesAndSectors(room: RoomState): void {
+  room.facilities.clear();
+  const facSpecs = createInitialFacilities(room.mapId);
+  for (const spec of facSpecs) {
+    if (room.mode === 'TEAM_DEATHMATCH' && spec.kind !== 'RUNWAY' && spec.kind !== 'CARRIER') {
+      // Keep only runways/carriers intact in TDM so air combat stays pure
+      continue;
+    }
+    const fac: ServerFacility = {
+      ...spec,
+      hp: spec.maxHp,
+      destroyed: false,
+      aiFireCooldown: 1 + Math.random() * 1.5,
+      aiMissileCooldown: 7 + Math.random() * 5,
+      patrolPhase: Math.random() * Math.PI * 2,
+    };
+    room.facilities.set(fac.id, fac);
+  }
+
+  // Ensure CARRIER_WARFARE always has carrier task groups even on non-NAVAL maps
+  if (room.mode === 'CARRIER_WARFARE') {
+    const hasCarrier = Array.from(room.facilities.values()).some((f) => f.kind === 'CARRIER');
+    if (!hasCarrier) {
+      const fallbackNavy = createInitialFacilities('NAVAL').filter(
+        (f) => f.kind === 'CARRIER' || f.kind === 'FLEET',
+      );
+      for (const spec of fallbackNavy) {
+        room.facilities.set(spec.id, {
+          ...spec,
+          hp: spec.maxHp,
+          destroyed: false,
+          aiFireCooldown: 1.5,
+          aiMissileCooldown: 8,
+          patrolPhase: Math.random() * Math.PI * 2,
+        });
+      }
+    }
+  }
+
+  room.sectors =
+    room.mode === 'AIR_SUPERIORITY' || room.mode === 'TOTAL_WAR'
+      ? createInitialSectors(room.mapId).map((s) => ({
+          ...s,
+          owner: null,
+          progress: 0,
+          blueCount: 0,
+          redCount: 0,
+        }))
+      : [];
+}
+
 export function seedRoomVehicles(room: RoomState): void {
   room.vehicles.clear();
-  if (room.mode === 'AIR_COMBAT') return;
+  if (room.mode === 'TEAM_DEATHMATCH' || room.mode === 'CARRIER_WARFARE') return;
 
-  const baseSpecs: Array<{ team: TeamId; x: number; z: number; callsign: string }> = [
-    { team: 'BLUE', x: -165, z: 6250, callsign: 'GIRAFFE-B1' },
-    { team: 'BLUE', x: 185, z: 5900, callsign: 'AEGIS-B2' },
-    { team: 'RED', x: -165, z: -7050, callsign: 'SHILKA-R1' },
-    { team: 'RED', x: 185, z: -6700, callsign: 'TUNGUSKA-R2' },
-  ];
-
-  const extraGroundSpecs: Array<{ team: TeamId; x: number; z: number; callsign: string }> = [
-    { team: 'BLUE', x: -3420, z: 1860, callsign: 'ROLAND-B3' },
-    { team: 'BLUE', x: -1100, z: 1100, callsign: 'CHUNMA-B4' },
-    { team: 'RED', x: 3420, z: -2260, callsign: 'PANTSIR-R3' },
-    { team: 'RED', x: 1100, z: -1350, callsign: 'TOR-R4' },
-  ];
-
-  const specs = room.mode === 'GROUND_BATTLE' ? [...baseSpecs, ...extraGroundSpecs] : baseSpecs;
+  const runways = getMapRunways(room.mapId).filter((r) => !r.isCarrier);
+  const specs: Array<{ team: TeamId; x: number; z: number; callsign: string }> = [];
+  for (const rw of runways) {
+    const side = rw.team === 'BLUE' ? -1 : 1;
+    specs.push({
+      team: rw.team,
+      x: rw.x + 170 * side,
+      z: rw.z + (rw.team === 'BLUE' ? -360 : 360),
+      callsign: rw.team === 'BLUE' ? (rw.isMain ? 'BIHO-B1' : 'CHUNMA-B2') : rw.isMain ? 'SHILKA-R1' : 'PANTSIR-R2',
+    });
+  }
+  if (room.mode === 'TOTAL_WAR' || room.mode === 'STRATEGIC_BOMBING') {
+    specs.push(
+      { team: 'BLUE', x: -1200, z: 1250, callsign: 'AEGIS-B3' },
+      { team: 'RED', x: 1200, z: -1250, callsign: 'TUNGUSKA-R3' },
+    );
+  }
 
   for (const s of specs) {
-    const y = Math.max(WATER_LEVEL + 1, terrainHeightAt(s.x, s.z));
+    const h = terrainHeightAt(s.x, s.z, room.mapId);
+    if (h < WATER_LEVEL + 0.5) continue;
     const v: ServerVehicle = {
       id: uid('spaag'),
       team: s.team,
@@ -451,9 +228,9 @@ export function seedRoomVehicles(room: RoomState): void {
       callsign: s.callsign,
       alive: true,
       respawnTimer: 0,
-      hp: 150,
-      maxHp: 150,
-      pos: { x: s.x, y, z: s.z },
+      hp: 165,
+      maxHp: 165,
+      pos: { x: s.x, y: h, z: s.z },
       heading: s.team === 'BLUE' ? 0 : Math.PI,
       turretYaw: 0,
       turretPitch: 0.25,
@@ -473,35 +250,56 @@ export function seedRoomVehicles(room: RoomState): void {
 export function createRoomState(
   roomId: string,
   fillBots = true,
-  requestedMode?: GameMode,
+  requestedMode?: GameMode | string,
+  requestedMapId?: MapId | string,
   botAssignmentMode: BotAssignmentMode = 'RANDOM',
   botUnitsBlue?: UnitType[],
   botUnitsRed?: UnitType[],
 ): RoomState {
   const normalized = roomId.trim().toUpperCase().slice(0, 16) || 'ALPHA-1';
-  const mode: GameMode =
-    requestedMode === 'GROUND_BATTLE' || requestedMode === 'AIR_COMBAT' || requestedMode === 'FULL_WARFARE'
-      ? requestedMode
-      : 'FULL_WARFARE';
-  const scoreLimit = mode === 'AIR_COMBAT' ? 20 : mode === 'GROUND_BATTLE' ? 25 : 30;
+  const mode = normalizeGameMode(requestedMode);
+  const mapId = normalizeMapId(requestedMapId, mode);
+  const scoreLimit =
+    mode === 'TEAM_DEATHMATCH'
+      ? 60
+      : mode === 'INTERCEPTION'
+        ? 65
+        : mode === 'CARRIER_WARFARE'
+          ? 70
+          : 75;
+  const warTargetPoints =
+    mode === 'TOTAL_WAR'
+      ? 1200
+      : mode === 'STRATEGIC_BOMBING' || mode === 'CARRIER_WARFARE'
+        ? 950
+        : mode === 'AIR_SUPERIORITY'
+          ? 900
+          : 850;
+
   const room: RoomState = {
     roomId: normalized,
     mode,
+    mapId,
     scoreLimit,
+    warTargetPoints,
     fillBots,
     botAssignmentMode,
     botUnitsBlue: (botUnitsBlue && botUnitsBlue.length > 0 ? botUnitsBlue : DEFAULT_BLUE_BOTS)
-      .slice(0, 4)
+      .slice(0, 6)
       .map((u) => normalizeFlyableUnitType(u)),
     botUnitsRed: (botUnitsRed && botUnitsRed.length > 0 ? botUnitsRed : DEFAULT_RED_BOTS)
-      .slice(0, 4)
+      .slice(0, 6)
       .map((u) => normalizeFlyableUnitType(u)),
     blueScore: 0,
     redScore: 0,
+    blueWarPoints: 0,
+    redWarPoints: 0,
     blueBaseHp: MAX_BASE_HP,
     redBaseHp: MAX_BASE_HP,
     maxBaseHp: MAX_BASE_HP,
-    runwayHp: createInitialRunwayHp(),
+    runwayHp: createInitialRunwayHp(mapId),
+    facilities: new Map(),
+    sectors: [],
     matchWinner: null,
     players: new Map(),
     vehicles: new Map(),
@@ -513,7 +311,9 @@ export function createRoomState(
     killFeed: [],
     shootdownLog: [],
     lastEmptyAt: Date.now(),
+    sectorTickAccum: 0,
   };
+  seedFacilitiesAndSectors(room);
   seedRoomVehicles(room);
   return room;
 }
@@ -522,15 +322,21 @@ export function serializePersistedRoomMeta(room: RoomState): PersistedRoomMeta {
   return {
     roomId: room.roomId,
     mode: room.mode,
+    mapId: room.mapId,
     fillBots: room.fillBots,
     botAssignmentMode: room.botAssignmentMode,
     botUnitsBlue: room.botUnitsBlue,
     botUnitsRed: room.botUnitsRed,
     blueScore: room.blueScore,
     redScore: room.redScore,
+    blueWarPoints: room.blueWarPoints,
+    redWarPoints: room.redWarPoints,
     blueBaseHp: room.blueBaseHp,
     redBaseHp: room.redBaseHp,
     runwayHp: room.runwayHp,
+    facilities: Array.from(room.facilities.values()).map(
+      ({ aiFireCooldown: _f, aiMissileCooldown: _m, patrolPhase: _p, ...snap }) => snap,
+    ),
     matchWinner: room.matchWinner,
     shootdownLog: room.shootdownLog.slice(0, 40),
   };
@@ -541,16 +347,28 @@ export function restoreRoomFromMeta(meta: PersistedRoomMeta): RoomState {
     meta.roomId,
     meta.fillBots,
     meta.mode,
+    meta.mapId,
     meta.botAssignmentMode,
     meta.botUnitsBlue,
     meta.botUnitsRed,
   );
   room.blueScore = meta.blueScore ?? 0;
   room.redScore = meta.redScore ?? 0;
+  room.blueWarPoints = meta.blueWarPoints ?? 0;
+  room.redWarPoints = meta.redWarPoints ?? 0;
   room.blueBaseHp = meta.blueBaseHp ?? MAX_BASE_HP;
   room.redBaseHp = meta.redBaseHp ?? MAX_BASE_HP;
   if (meta.runwayHp) {
-    room.runwayHp = { ...createInitialRunwayHp(), ...meta.runwayHp };
+    room.runwayHp = { ...createInitialRunwayHp(room.mapId), ...meta.runwayHp };
+  }
+  if (Array.isArray(meta.facilities)) {
+    for (const snap of meta.facilities) {
+      const existing = room.facilities.get(snap.id);
+      if (existing) {
+        existing.hp = snap.hp;
+        existing.destroyed = snap.destroyed;
+      }
+    }
   }
   room.matchWinner = meta.matchWinner ?? null;
   room.shootdownLog = Array.isArray(meta.shootdownLog) ? meta.shootdownLog : [];
@@ -558,28 +376,19 @@ export function restoreRoomFromMeta(meta: PersistedRoomMeta): RoomState {
 }
 
 function getDefaultBotLoadout(unitType: UnitType, mode: GameMode): LoadoutId | undefined {
-  switch (unitType) {
-    case 'A10':
-      return 'A10_CAS';
-    case 'B52':
-      return mode === 'GROUND_BATTLE' ? 'B52_PRECISION' : 'B52_CARPET';
-    case 'MIG31':
-      return 'MIG31_INTERCEPT';
-    case 'F16':
-      return mode === 'GROUND_BATTLE' ? 'F16_STRIKE' : 'F16_CAP';
-    case 'FA18':
-      return mode === 'GROUND_BATTLE' ? 'FA18_STRIKE' : 'FA18_BVR';
-    case 'F15C':
-      return 'F15C_BVR';
-    case 'RAFALE':
-      return mode === 'GROUND_BATTLE' ? 'RAFALE_OMNI' : 'RAFALE_BVR';
-    case 'TYPHOON':
-      return mode === 'GROUND_BATTLE' ? 'TYPHOON_SWING' : 'TYPHOON_BVR';
-    case 'KF21':
-      return mode === 'GROUND_BATTLE' ? 'KF21_STRIKE' : 'KF21_CAP';
-    default:
-      return undefined;
+  const presets = [getLoadoutPreset(unitType)];
+  if (
+    (mode === 'STRATEGIC_BOMBING' || mode === 'TOTAL_WAR') &&
+    unitType !== 'F15C' &&
+    unitType !== 'MIG31' &&
+    unitType !== 'E3' &&
+    unitType !== 'KC135'
+  ) {
+    // Prefer strike loadout id if present by matching suffix
+    const strike = getLoadoutPreset(unitType, `${unitType}_STRIKE`);
+    if (strike.unitType === unitType) return strike.id;
   }
+  return presets[0]?.id;
 }
 
 export function pickBotUnit(room: RoomState, team: TeamId, slotIdx: number): UnitType {
@@ -590,15 +399,41 @@ export function pickBotUnit(room: RoomState, team: TeamId, slotIdx: number): Uni
     }
   }
 
-  let pool: UnitType[];
-  if (room.mode === 'AIR_COMBAT') {
-    pool = ['F16', 'FA18', 'F15C', 'RAFALE', 'TYPHOON', 'KF21', 'SU27', 'MIG31'];
-  } else if (room.mode === 'GROUND_BATTLE') {
-    pool = ['A10', 'B52', 'F16', 'FA18', 'RAFALE', 'TYPHOON', 'KF21', 'SU27'];
-  } else {
-    pool = FLYABLE_AIRCRAFT;
+  // Smart role-balanced team composition per game mode
+  if (room.mode === 'BOMBER_ESCORT') {
+    const roster: UnitType[] =
+      team === 'BLUE' ? ['B52', 'F15C', 'FA18E', 'F16'] : ['SU34', 'SU35S', 'MIG29', 'SU27'];
+    return roster[slotIdx % roster.length];
   }
-  return pool[Math.floor(Math.random() * pool.length)] || 'F16';
+  if (room.mode === 'INTERCEPTION') {
+    const roster: UnitType[] =
+      team === 'BLUE' ? ['F14', 'F15C', 'B52', 'E3'] : ['MIG31', 'SU35S', 'SU34', 'B52'];
+    return roster[slotIdx % roster.length];
+  }
+  if (room.mode === 'CARRIER_WARFARE') {
+    const roster: UnitType[] =
+      team === 'BLUE' ? ['FA18E', 'F14', 'AV8B', 'FA18'] : ['RAFALE', 'SU30SM', 'FA18', 'AV8B'];
+    return roster[slotIdx % roster.length];
+  }
+  if (room.mode === 'STRATEGIC_BOMBING') {
+    const roster: UnitType[] =
+      team === 'BLUE' ? ['B52', 'A10', 'TORNADO', 'F16'] : ['SU34', 'TORNADO', 'SU30SM', 'MIG29'];
+    return roster[slotIdx % roster.length];
+  }
+  if (room.mode === 'TEAM_DEATHMATCH') {
+    const pool: UnitType[] = ['F16', 'F15C', 'RAFALE', 'TYPHOON', 'GRIPEN', 'M2000', 'KF21', 'MIG29', 'SU27', 'SU35S'];
+    return pool[Math.floor(Math.random() * pool.length)] || 'F16';
+  }
+  if (room.mode === 'AIR_SUPERIORITY') {
+    const roster: UnitType[] =
+      team === 'BLUE' ? ['F15C', 'TYPHOON', 'KF21', 'E3'] : ['SU35S', 'MIG29', 'RAFALE', 'SU30SM'];
+    return roster[slotIdx % roster.length];
+  }
+  // TOTAL_WAR: full spectrum including AWACS / Tanker / Bomber / Fighter
+  const blueTotal: UnitType[] = ['F16', 'F15C', 'A10', 'E3', 'KC135'];
+  const redTotal: UnitType[] = ['SU27', 'SU35S', 'SU34', 'MIG31', 'KC135'];
+  const list = team === 'BLUE' ? blueTotal : redTotal;
+  return list[slotIdx % list.length];
 }
 
 export function reconcileRoomBots(room: RoomState): void {
@@ -612,7 +447,7 @@ export function reconcileRoomBots(room: RoomState): void {
   const humans = Array.from(room.players.values()).filter((p) => !p.isBot);
   if (humans.length === 0) return;
 
-  const targetTotalPerTeam = room.mode === 'AIR_COMBAT' ? 4 : 3;
+  const targetTotalPerTeam = room.mode === 'TOTAL_WAR' ? 5 : 4;
   const bluePlayers = Array.from(room.players.values()).filter((p) => p.team === 'BLUE');
   const redPlayers = Array.from(room.players.values()).filter((p) => p.team === 'RED');
 
@@ -638,46 +473,52 @@ export function reconcileRoomBots(room: RoomState): void {
     const callsign = names.find((n) => !used.has(n)) || `${team}-AI-${slotIdx + 1}`;
     const unitType = pickBotUnit(room, team, slotIdx);
     const botLoadout = getDefaultBotLoadout(unitType, room.mode);
-    const spec = getUnitSpec(unitType, botLoadout);
-    const rwCheck = pickIntactRunway(team, slotIdx, room.runwayHp);
-    const pose = getAirSpawnPose(team, unitType, slotIdx + 1, room.runwayHp);
-    const canLaunch = !rwCheck.allDestroyed;
+    const summary = getUnitLoadoutSummary(unitType, botLoadout);
+    const flightSpec = getAircraftFlightSpecs(unitType);
+    const rwCheck = pickIntactRunway(team, slotIdx, room.runwayHp, room.mapId, unitType);
+    const pose = getAirSpawnPose(team, unitType, slotIdx + 1, room.runwayHp, room.mapId);
+    const canLaunch = !rwCheck.allDestroyed || flightSpec.vtolCapable;
 
     const bot: ServerPlayer = {
       id: uid('bot'),
       callsign,
       team,
       unitType,
-      loadoutId: spec.loadoutId,
+      loadoutId: summary.loadoutId,
+      aiRole: summary.aiRole,
       isBot: true,
       alive: canLaunch,
       onGround: false,
       gearDown: false,
+      vtolHover: false,
+      wingSweep: 0.25,
       stealthLowAlt: false,
       refueling: false,
+      awacsLinked: false,
+      carrierArrested: false,
       groundedByRunway: !canLaunch,
       respawnTimer: canLaunch ? 0 : 2.5,
-      hp: spec.maxHp,
-      maxHp: spec.maxHp,
-      fuel: spec.maxFuel,
-      maxFuel: spec.maxFuel,
+      hp: summary.maxHp,
+      maxHp: summary.maxHp,
+      fuel: summary.maxFuel,
+      maxFuel: summary.maxFuel,
       gLoad: 1.0,
       pos: pose.pos,
       quat: pose.quat,
       vel: pose.vel,
-      speed: spec.cruiseSpeed,
+      speed: summary.cruiseSpeed,
       throttle: 0.78,
       afterburner: false,
-      missiles: spec.maxMissiles,
-      maxMissiles: spec.maxMissiles,
-      radarMissiles: spec.maxRadarMissiles,
-      maxRadarMissiles: spec.maxRadarMissiles,
-      bombs: spec.maxBombs,
-      maxBombs: spec.maxBombs,
-      flares: spec.maxFlares,
-      maxFlares: spec.maxFlares,
-      chaff: spec.maxChaff,
-      maxChaff: spec.maxChaff,
+      missiles: summary.maxMissiles,
+      maxMissiles: summary.maxMissiles,
+      radarMissiles: summary.maxRadarMissiles,
+      maxRadarMissiles: summary.maxRadarMissiles,
+      bombs: summary.maxBombs,
+      maxBombs: summary.maxBombs,
+      flares: summary.maxFlares,
+      maxFlares: summary.maxFlares,
+      chaff: summary.maxChaff,
+      maxChaff: summary.maxChaff,
       kills: 0,
       deaths: 0,
       score: 0,
@@ -724,12 +565,17 @@ function serializePlayer(p: ServerPlayer): PlayerSnapshot {
     team: p.team,
     unitType: p.unitType,
     loadoutId: p.loadoutId,
+    aiRole: p.aiRole,
     isBot: p.isBot,
     alive: p.alive,
     onGround: p.onGround,
     gearDown: p.gearDown,
+    vtolHover: p.vtolHover,
+    wingSweep: p.wingSweep,
     stealthLowAlt: p.stealthLowAlt,
     refueling: p.refueling,
+    awacsLinked: p.awacsLinked,
+    carrierArrested: p.carrierArrested,
     groundedByRunway: p.groundedByRunway,
     respawnTimer: p.respawnTimer,
     hp: p.hp,
@@ -785,13 +631,14 @@ function serializeVehicle(v: ServerVehicle): VehicleSnapshot {
 }
 
 function serializeRunways(room: RoomState): RunwayStatusSnapshot[] {
-  return RUNWAYS.map((rw) => {
+  return getMapRunways(room.mapId).map((rw) => {
     const hp = clamp(room.runwayHp[rw.id] ?? rw.maxHp, 0, rw.maxHp);
     return {
       id: rw.id,
       team: rw.team,
       labelKo: rw.labelKo,
       isMain: rw.isMain,
+      isCarrier: rw.isCarrier,
       hp,
       maxHp: rw.maxHp,
       destructionPct: Math.round(((rw.maxHp - hp) / rw.maxHp) * 100),
@@ -799,10 +646,61 @@ function serializeRunways(room: RoomState): RunwayStatusSnapshot[] {
   });
 }
 
+function buildWarStatus(room: RoomState): WarStatusSnapshot {
+  const facs = Array.from(room.facilities.values());
+  const hasAlive = (team: TeamId, kind: ServerFacility['kind']) =>
+    facs.some((f) => f.team === team && f.kind === kind && !f.destroyed);
+  const blueAwacs = hasActiveTeamAwacsOrRadar(room, 'BLUE');
+  const redAwacs = hasActiveTeamAwacsOrRadar(room, 'RED');
+  const runways = getMapRunways(room.mapId);
+  const blueRunwayOperational = runways.some(
+    (r) => r.team === 'BLUE' && !r.isCarrier && (room.runwayHp[r.id] ?? 0) > 0,
+  );
+  const redRunwayOperational = runways.some(
+    (r) => r.team === 'RED' && !r.isCarrier && (room.runwayHp[r.id] ?? 0) > 0,
+  );
+  const blueCarrierOperational = facs.some(
+    (f) => f.team === 'BLUE' && f.kind === 'CARRIER' && !f.destroyed,
+  );
+  const redCarrierOperational = facs.some(
+    (f) => f.team === 'RED' && f.kind === 'CARRIER' && !f.destroyed,
+  );
+
+  const warProgress = clamp(
+    Math.round(((room.blueWarPoints - room.redWarPoints) / Math.max(1, room.warTargetPoints)) * 100),
+    -100,
+    100,
+  );
+
+  return {
+    blueWarPoints: Math.round(room.blueWarPoints),
+    redWarPoints: Math.round(room.redWarPoints),
+    warTargetPoints: room.warTargetPoints,
+    warProgress,
+    blueRunwayOperational,
+    redRunwayOperational,
+    blueCarrierOperational,
+    redCarrierOperational,
+    blueRadarActive: blueAwacs.radar,
+    redRadarActive: redAwacs.radar,
+    blueAwacsActive: blueAwacs.awacs,
+    redAwacsActive: redAwacs.awacs,
+    blueFuelDepotActive: hasAlive('BLUE', 'FUEL_DEPOT'),
+    redFuelDepotActive: hasAlive('RED', 'FUEL_DEPOT'),
+    blueHangarActive: hasAlive('BLUE', 'HANGAR'),
+    redHangarActive: hasAlive('RED', 'HANGAR'),
+    blueTowerActive: hasAlive('BLUE', 'TOWER'),
+    redTowerActive: hasAlive('RED', 'TOWER'),
+    blueCommandAlive: hasAlive('BLUE', 'COMMAND'),
+    redCommandAlive: hasAlive('RED', 'COMMAND'),
+  };
+}
+
 export function buildStatePayload(room: RoomState): RoomStatePayload {
   return {
     roomId: room.roomId,
     mode: room.mode,
+    mapId: room.mapId,
     botAssignmentMode: room.botAssignmentMode,
     scoreLimit: room.scoreLimit,
     serverTime: Date.now(),
@@ -812,6 +710,11 @@ export function buildStatePayload(room: RoomState): RoomStatePayload {
     redBaseHp: room.redBaseHp,
     maxBaseHp: room.maxBaseHp,
     runways: serializeRunways(room),
+    facilities: Array.from(room.facilities.values()).map(
+      ({ aiFireCooldown: _f, aiMissileCooldown: _m, patrolPhase: _p, ...snap }) => snap,
+    ),
+    sectors: room.sectors,
+    warStatus: buildWarStatus(room),
     matchWinner: room.matchWinner,
     players: Array.from(room.players.values()).map(serializePlayer),
     vehicles: Array.from(room.vehicles.values()).map(serializeVehicle),
@@ -843,18 +746,8 @@ export function buildStatePayload(room: RoomState): RoomStatePayload {
       vel,
       quat,
     })),
-    flares: room.flares.map(({ id, ownerId, pos, vel }) => ({
-      id,
-      ownerId,
-      pos,
-      vel,
-    })),
-    chaff: room.chaff.map(({ id, ownerId, pos, vel }) => ({
-      id,
-      ownerId,
-      pos,
-      vel,
-    })),
+    flares: room.flares.map(({ id, ownerId, pos, vel }) => ({ id, ownerId, pos, vel })),
+    chaff: room.chaff.map(({ id, ownerId, pos, vel }) => ({ id, ownerId, pos, vel })),
   };
 }
 
@@ -862,15 +755,53 @@ export function getRoomSummary(room: RoomState): RoomSummary {
   const players = Array.from(room.players.values());
   const humans = players.filter((p) => !p.isBot).length;
   const bots = players.filter((p) => p.isBot).length;
+  const warProgress = clamp(
+    Math.round(((room.blueWarPoints - room.redWarPoints) / Math.max(1, room.warTargetPoints)) * 100),
+    -100,
+    100,
+  );
   return {
     roomId: room.roomId,
     mode: room.mode,
+    mapId: room.mapId,
     humans,
     bots,
     blueScore: room.blueScore,
     redScore: room.redScore,
+    warProgress,
     botAssignmentMode: room.botAssignmentMode,
   };
+}
+
+function awardWarPoints(
+  room: RoomState,
+  transport: RoomTransport,
+  team: TeamId,
+  points: number,
+  killerCallsign: string,
+  reason: 'AIR_SUPERIORITY' | 'WAR_VICTORY' | 'CARRIER_SUNK' | 'BASE_DESTROYED' = 'WAR_VICTORY',
+): void {
+  if (room.matchWinner || points <= 0) return;
+  if (team === 'BLUE') room.blueWarPoints += points;
+  else room.redWarPoints += points;
+
+  if (room.blueWarPoints >= room.warTargetPoints) {
+    room.matchWinner = 'BLUE';
+    transport.broadcast({
+      type: 'match_over',
+      winner: 'BLUE',
+      killerCallsign,
+      reason,
+    });
+  } else if (room.redWarPoints >= room.warTargetPoints) {
+    room.matchWinner = 'RED';
+    transport.broadcast({
+      type: 'match_over',
+      winner: 'RED',
+      killerCallsign,
+      reason,
+    });
+  }
 }
 
 function checkScoreVictory(room: RoomState, transport: RoomTransport, killerCallsign: string): void {
@@ -921,24 +852,33 @@ function applyPlayerDamage(
 
   if (victim.hp <= 0) {
     victim.alive = false;
-    victim.respawnTimer = 3.5;
+    victim.respawnTimer = getTeamRespawnTime(room, victim.team);
     victim.deaths += 1;
 
     const attackerPlayer = attackerId ? room.players.get(attackerId) : null;
-    if (attackerPlayer && attackerPlayer.id !== victim.id) {
+    const victimSpec = getAircraftFlightSpecs(victim.unitType);
+    const killWarValue =
+      victimSpec.role === 'BOMBER'
+        ? 18
+        : victimSpec.role === 'AWACS' || victimSpec.role === 'TANKER'
+          ? 14
+          : 8;
+
+    if (attackerPlayer && attackerPlayer.id !== victim.id && attackerPlayer.team !== victim.team) {
       attackerPlayer.kills += 1;
-      attackerPlayer.score +=
-        weapon === 'CANNON' || weapon === 'GAU-8' || weapon === 'FLAK_35MM' || weapon === 'BK-27' || weapon === 'GIAT-30'
-          ? 120
-          : 150;
+      attackerPlayer.score += victimSpec.role === 'BOMBER' ? 240 : 150;
       if (attackerPlayer.team === 'BLUE') room.blueScore += 1;
       else room.redScore += 1;
+      awardWarPoints(room, transport, attackerPlayer.team, killWarValue, attackerPlayer.callsign, 'AIR_SUPERIORITY');
     } else if (attackerId && attackerTeam !== victim.team) {
       if (attackerTeam === 'BLUE') room.blueScore += 1;
       else room.redScore += 1;
+      awardWarPoints(room, transport, attackerTeam, killWarValue, attackerCallsign, 'AIR_SUPERIORITY');
     } else {
-      if (victim.team === 'BLUE') room.redScore += 1;
-      else room.blueScore += 1;
+      const creditTeam: TeamId = victim.team === 'BLUE' ? 'RED' : 'BLUE';
+      if (creditTeam === 'BLUE') room.blueScore += 1;
+      else room.redScore += 1;
+      awardWarPoints(room, transport, creditTeam, 5, victim.callsign, 'AIR_SUPERIORITY');
     }
 
     const killEvent: KillFeedItem = {
@@ -963,10 +903,7 @@ function applyPlayerDamage(
       scale: victim.unitType === 'AA_VEHICLE' ? 2.1 : 2.8,
       victimId: victim.id,
     });
-    transport.broadcast({
-      type: 'kill',
-      event: killEvent,
-    });
+    transport.broadcast({ type: 'kill', event: killEvent });
     checkScoreVictory(room, transport, killEvent.killerCallsign);
   }
 }
@@ -1003,6 +940,7 @@ function applyVehicleDamage(
       attacker.score += 180;
       if (attacker.team === 'BLUE') room.blueScore += 1;
       else room.redScore += 1;
+      awardWarPoints(room, transport, attacker.team, 6, attacker.callsign, 'WAR_VICTORY');
     }
 
     const killEvent: KillFeedItem = {
@@ -1021,102 +959,77 @@ function applyVehicleDamage(
     room.killFeed = [killEvent, ...room.killFeed].slice(0, 8);
     room.shootdownLog = [killEvent, ...room.shootdownLog].slice(0, 40);
 
-    transport.broadcast({
-      type: 'explosion',
-      pos: vehicle.pos,
-      scale: 2.2,
-    });
-    transport.broadcast({
-      type: 'kill',
-      event: killEvent,
-    });
+    transport.broadcast({ type: 'explosion', pos: vehicle.pos, scale: 2.2 });
+    transport.broadcast({ type: 'kill', event: killEvent });
     checkScoreVictory(room, transport, killEvent.killerCallsign);
   }
 }
 
-function applyRunwayAndBaseDamage(
+function applyFacilityDamage(
   room: RoomState,
   transport: RoomTransport,
-  targetTeam: TeamId,
+  fac: ServerFacility,
   attacker: ServerPlayer | null,
   damage: number,
   weapon: Exclude<WeaponName, 'TERRAIN'>,
   hitPos: Vec3,
-  runwayId?: string,
-  hitMainBunker = false,
 ): void {
-  if (room.matchWinner) return;
+  if (fac.destroyed || room.matchWinner) return;
+  const effectiveDmg = Math.max(1, Math.round(damage));
+  fac.hp = Math.max(0, fac.hp - effectiveDmg);
 
-  if (runwayId && room.runwayHp[runwayId] !== undefined) {
-    const prevRwHp = room.runwayHp[runwayId];
-    room.runwayHp[runwayId] = Math.max(0, prevRwHp - Math.round(damage * 1.25));
-    const rw = RUNWAYS.find((r) => r.id === runwayId);
-
-    if (prevRwHp > 0 && room.runwayHp[runwayId] <= 0 && rw) {
-      if (attacker) attacker.score += 240;
-      const rwKill: KillFeedItem = {
-        id: uid('rwy'),
-        killerId: attacker ? attacker.id : targetTeam === 'RED' ? 'BLUE' : 'RED',
-        killerCallsign: attacker?.callsign || (targetTeam === 'RED' ? 'BLUE STRIKE' : 'RED STRIKE'),
-        killerTeam: targetTeam === 'RED' ? 'BLUE' : 'RED',
-        killerUnitType: attacker?.unitType,
-        victimId: rw.id,
-        victimCallsign: `${rw.labelKo} (이륙 차단)`,
-        victimTeam: targetTeam,
-        weapon,
-        timestamp: Date.now(),
-      };
-      room.killFeed = [rwKill, ...room.killFeed].slice(0, 8);
-      transport.broadcast({ type: 'kill', event: rwKill });
-      transport.broadcast({
-        type: 'explosion',
-        pos: { x: rw.x, y: rw.y + 8, z: rw.z },
-        scale: 5.0,
-      });
-    }
+  if (fac.runwayId && room.runwayHp[fac.runwayId] !== undefined) {
+    room.runwayHp[fac.runwayId] = fac.hp;
   }
 
-  // Damage main command bunker & hangar complex when struck directly
-  if (hitMainBunker) {
-    if (targetTeam === 'BLUE') {
-      room.blueBaseHp = Math.max(0, room.blueBaseHp - damage);
-    } else {
-      room.redBaseHp = Math.max(0, room.redBaseHp - damage);
-    }
+  // Keep blueBaseHp / redBaseHp synced with COMMAND + AIRBASE health for HUD summary
+  if (fac.kind === 'COMMAND' || fac.kind === 'AIRBASE') {
+    if (fac.team === 'BLUE') room.blueBaseHp = Math.max(0, room.blueBaseHp - Math.round(effectiveDmg * 0.6));
+    else room.redBaseHp = Math.max(0, room.redBaseHp - Math.round(effectiveDmg * 0.6));
   }
 
   if (attacker) {
-    attacker.score += Math.round(damage * 0.6);
+    attacker.score += Math.round(effectiveDmg * 0.55);
     transport.broadcast({
       type: 'hit',
       attackerId: attacker.id,
-      victimId: hitMainBunker ? (targetTeam === 'RED' ? 'RED_BASE' : 'BLUE_BASE') : runwayId || 'RUNWAY',
-      damage,
+      victimId: fac.id,
+      damage: effectiveDmg,
       weapon,
       pos: hitPos,
     });
   }
 
-  const remaining = targetTeam === 'BLUE' ? room.blueBaseHp : room.redBaseHp;
-  if (remaining <= 0) {
-    const winner: TeamId = targetTeam === 'RED' ? 'BLUE' : 'RED';
-    room.matchWinner = winner;
-    if (winner === 'BLUE') room.blueScore += 5;
-    else room.redScore += 5;
+  if (fac.hp <= 0) {
+    fac.destroyed = true;
+    if (fac.runwayId && room.runwayHp[fac.runwayId] !== undefined) {
+      room.runwayHp[fac.runwayId] = 0;
+    }
 
-    const basePos = targetTeam === 'RED' ? RED_BASE_POS : BLUE_BASE_POS;
-    const killerCallsign = attacker?.callsign || `${winner} STRIKE`;
-    if (attacker) attacker.score += 500;
+    const attackerTeam: TeamId = fac.team === 'RED' ? 'BLUE' : 'RED';
+    const killerCallsign = attacker?.callsign || `${attackerTeam} STRIKE`;
+    const warVal =
+      fac.kind === 'CARRIER'
+        ? 180
+        : fac.kind === 'COMMAND'
+          ? 150
+          : fac.kind === 'AIRBASE' || fac.kind === 'RUNWAY'
+            ? 90
+            : fac.kind === 'FLEET'
+              ? 75
+              : 55;
+
+    if (attacker) attacker.score += warVal * 4;
 
     const killEvent: KillFeedItem = {
-      id: uid('kill'),
-      killerId: attacker ? attacker.id : winner,
+      id: uid('fac'),
+      killerId: attacker?.id || attackerTeam,
       killerCallsign,
-      killerTeam: winner,
+      killerTeam: attackerTeam,
       killerUnitType: attacker?.unitType,
-      victimId: targetTeam === 'RED' ? 'RED_BASE' : 'BLUE_BASE',
-      victimCallsign: targetTeam === 'RED' ? '레드 본기지 사령부' : '블루 본기지 사령부',
-      victimTeam: targetTeam,
+      victimId: fac.id,
+      victimCallsign: `${fac.labelKo} 파괴`,
+      victimTeam: fac.team,
       weapon,
       timestamp: Date.now(),
     };
@@ -1125,718 +1038,136 @@ function applyRunwayAndBaseDamage(
 
     transport.broadcast({
       type: 'explosion',
-      pos: { x: basePos.x + 25, y: basePos.y + 12, z: basePos.z },
-      scale: 6.5,
+      pos: { x: fac.x, y: fac.y + 10, z: fac.z },
+      scale: fac.kind === 'CARRIER' || fac.kind === 'COMMAND' ? 6.5 : 4.8,
     });
     transport.broadcast({ type: 'kill', event: killEvent });
-    transport.broadcast({
-      type: 'match_over',
-      winner,
+
+    awardWarPoints(
+      room,
+      transport,
+      attackerTeam,
+      warVal,
       killerCallsign,
-      reason: 'BASE_DESTROYED',
-    });
+      fac.kind === 'CARRIER' ? 'CARRIER_SUNK' : 'WAR_VICTORY',
+    );
+
+    if (!room.matchWinner && room.mode === 'CARRIER_WARFARE') {
+      const enemyCarriersLeft = Array.from(room.facilities.values()).some(
+        (f) => f.team === fac.team && f.kind === 'CARRIER' && !f.destroyed,
+      );
+      if (!enemyCarriersLeft && fac.kind === 'CARRIER') {
+        room.matchWinner = attackerTeam;
+        transport.broadcast({
+          type: 'match_over',
+          winner: attackerTeam,
+          killerCallsign,
+          reason: 'CARRIER_SUNK',
+        });
+      }
+    }
+
+    if (!room.matchWinner && (fac.kind === 'COMMAND' || fac.kind === 'AIRBASE')) {
+      const cmdAlive = Array.from(room.facilities.values()).some(
+        (f) => f.team === fac.team && (f.kind === 'COMMAND' || f.kind === 'AIRBASE') && !f.destroyed,
+      );
+      if (!cmdAlive) {
+        if (fac.team === 'BLUE') room.blueBaseHp = 0;
+        else room.redBaseHp = 0;
+        room.matchWinner = attackerTeam;
+        transport.broadcast({
+          type: 'match_over',
+          winner: attackerTeam,
+          killerCallsign,
+          reason: 'BASE_DESTROYED',
+        });
+      }
+    }
   }
 }
 
-function getCannonKindForUnit(unitType: UnitType): Exclude<ProjectileKind, 'FLAK'> {
-  switch (unitType) {
-    case 'A10':
-      return 'GAU8';
-    case 'SU27':
-      return 'GSH30';
-    case 'MIG31':
-      return 'GSH23';
-    case 'TYPHOON':
-      return 'BK27';
-    case 'RAFALE':
-      return 'GIAT30';
-    default:
-      return 'CANNON';
-  }
-}
+function updateFacilityDefenses(
+  room: RoomState,
+  transport: RoomTransport,
+  fac: ServerFacility,
+  dt: number,
+): void {
+  if (fac.destroyed || room.mode === 'TEAM_DEATHMATCH') return;
+  if (fac.kind !== 'AA_SITE' && fac.kind !== 'FLEET' && fac.kind !== 'CARRIER') return;
 
-function getCannonWeaponName(kind: ProjectileKind): Exclude<WeaponName, 'TERRAIN'> {
-  switch (kind) {
-    case 'FLAK':
-      return 'FLAK_35MM';
-    case 'GAU8':
-      return 'GAU-8';
-    case 'GSH30':
-      return 'GSH-30-1';
-    case 'GSH23':
-      return 'GSH-6-23';
-    case 'BK27':
-      return 'BK-27';
-    case 'GIAT30':
-      return 'GIAT-30';
-    case 'CANNON':
-    default:
-      return 'CANNON';
-  }
-}
+  fac.aiFireCooldown -= dt;
+  fac.aiMissileCooldown -= dt;
 
-function updateAiPilot(room: RoomState, transport: RoomTransport, bot: ServerPlayer, dt: number): void {
-  bot.aiManeuverPhase += dt;
-  bot.aiFireCooldown -= dt;
-  bot.aiMissileCooldown -= dt;
-  bot.aiBombCooldown -= dt;
-  bot.aiFlareCooldown -= dt;
-  bot.aiChaffCooldown -= dt;
-  bot.aiStateTimer = Math.max(0, bot.aiStateTimer - dt);
+  const engageRange = fac.kind === 'CARRIER' ? 3200 : fac.kind === 'FLEET' ? 2800 : 2400;
+  let target: ServerPlayer | null = null;
+  let bestDist = engageRange;
 
-  const flightSpec = getAircraftFlightSpecs(bot.unitType);
-  const preset = getLoadoutPreset(bot.unitType, bot.loadoutId);
-  const groundH = Math.max(WATER_LEVEL, terrainHeightAt(bot.pos.x, bot.pos.z));
-  const agl = bot.pos.y - groundH;
-  bot.stealthLowAlt = !bot.onGround && agl <= LOW_ALT_STEALTH_AGL;
-
-  const burnRate = bot.afterburner
-    ? flightSpec.abFuelBurnPerSec
-    : flightSpec.milFuelBurnPerSec * Math.max(0.25, bot.throttle);
-  if (!bot.onGround) {
-    bot.fuel = Math.max(0, bot.fuel - burnRate * dt);
-  }
-
-  const rwChoice = pickIntactRunway(bot.team, bot.runwayIndex, room.runwayHp);
-  const friendlyRw = rwChoice.runway;
-  if (bot.onGround) {
-    // Grounded bots can only refuel & take off if an intact runway exists!
-    const rwAlive = !rwChoice.allDestroyed && (room.runwayHp[friendlyRw.id] ?? 0) > 0;
-    bot.refueling = rwAlive;
-    bot.groundedByRunway = rwChoice.allDestroyed;
-    bot.speed = 0;
-    bot.throttle = 0;
-    bot.afterburner = false;
-    bot.gearDown = true;
-    if (rwAlive) {
-      bot.fuel = Math.min(bot.maxFuel, bot.fuel + bot.maxFuel * 0.28 * dt);
-      bot.hp = Math.min(bot.maxHp, bot.hp + 24 * dt);
-      bot.missiles = bot.maxMissiles;
-      bot.radarMissiles = bot.maxRadarMissiles;
-      bot.bombs = bot.maxBombs;
-      bot.flares = bot.maxFlares;
-      bot.chaff = bot.maxChaff;
-      if (bot.fuel >= bot.maxFuel * 0.96 && bot.hp >= bot.maxHp * 0.95) {
-        bot.onGround = false;
-        bot.refueling = false;
-        bot.gearDown = false;
-        bot.pos.y = friendlyRw.y + 85;
-        bot.speed = flightSpec.cruiseSpeed;
-        bot.aiState = 'CAP_PATROL';
-      }
-    }
-    return;
-  }
-  bot.refueling = false;
-  bot.groundedByRunway = false;
-
-  let incoming: ServerMissile | null = null;
-  let incomingDist = 2600;
-  for (const m of room.missiles) {
-    if (m.targetId !== bot.id || m.team === bot.team) continue;
-    const d = Math.hypot(m.pos.x - bot.pos.x, m.pos.y - bot.pos.y, m.pos.z - bot.pos.z);
-    if (d < incomingDist) {
-      incomingDist = d;
-      incoming = m;
+  for (const p of room.players.values()) {
+    if (!p.alive || p.team === fac.team || p.unitType === 'AA_VEHICLE' || p.onGround) continue;
+    const d = Math.hypot(p.pos.x - fac.x, p.pos.y - fac.y, p.pos.z - fac.z);
+    if (p.stealthLowAlt && d > 520) continue;
+    if (d < bestDist) {
+      bestDist = d;
+      target = p;
     }
   }
+  if (!target) return;
 
-  let airTarget: ServerPlayer | null = null;
-  let airDist = Infinity;
-  for (const other of room.players.values()) {
-    if (!other.alive || other.team === bot.team || other.unitType === 'AA_VEHICLE') continue;
-    const d = Math.hypot(other.pos.x - bot.pos.x, other.pos.y - bot.pos.y, other.pos.z - bot.pos.z);
-    if (other.stealthLowAlt && d > 950) continue;
-    if (d < airDist) {
-      airDist = d;
-      airTarget = other;
-    }
-  }
-
-  let groundVehicleTarget: ServerVehicle | null = null;
-  let groundVehDist = Infinity;
-  if (room.mode !== 'AIR_COMBAT') {
-    for (const veh of room.vehicles.values()) {
-      if (!veh.alive || veh.team === bot.team) continue;
-      const d = Math.hypot(veh.pos.x - bot.pos.x, veh.pos.y - bot.pos.y, veh.pos.z - bot.pos.z);
-      if (d < groundVehDist) {
-        groundVehDist = d;
-        groundVehicleTarget = veh;
-      }
-    }
-  }
-
-  const fuelRatio = bot.fuel / Math.max(1, bot.maxFuel);
-  const canStrike =
-    room.mode !== 'AIR_COMBAT' &&
-    (bot.unitType === 'A10' || bot.unitType === 'B52' || (preset.bombKind !== null && bot.bombs > 0));
-  const enemyMainPos = bot.team === 'BLUE' ? RED_BASE_POS : BLUE_BASE_POS;
-
-  if (incoming) {
-    if (incoming.seeker === 'RADAR') {
-      bot.aiState = 'DEFENSIVE_NOTCH';
-      if (incomingDist < 1500 && bot.chaff > 0 && bot.aiChaffCooldown <= 0) {
-        bot.chaff -= 1;
-        bot.aiChaffCooldown = 2.4;
-        const back = rotateVecByQuat({ x: 0, y: -0.2, z: 1 }, bot.quat);
-        room.chaff.push({
-          id: uid('chf'),
-          ownerId: bot.id,
-          pos: { ...bot.pos },
-          vel: {
-            x: bot.vel.x * 0.35 + back.x * 38,
-            y: bot.vel.y * 0.35 - 8,
-            z: bot.vel.z * 0.35 + back.z * 38,
-          },
-          ttl: 4.5,
-        });
-      }
-    } else {
-      bot.aiState = 'DEFENSIVE_BREAK';
-      if (incomingDist < 1100 && bot.flares > 0 && bot.aiFlareCooldown <= 0) {
-        bot.flares -= 1;
-        bot.aiFlareCooldown = 2.1;
-        const back = rotateVecByQuat({ x: 0, y: -0.35, z: 1 }, bot.quat);
-        room.flares.push({
-          id: uid('flr'),
-          ownerId: bot.id,
-          pos: { ...bot.pos },
-          vel: {
-            x: bot.vel.x * 0.45 + back.x * 46,
-            y: bot.vel.y * 0.45 - 24,
-            z: bot.vel.z * 0.45 + back.z * 46,
-          },
-          ttl: 3.4,
-        });
-      }
-    }
-  } else if (
-    !rwChoice.allDestroyed &&
-    (fuelRatio < 0.18 || (bot.missiles === 0 && bot.radarMissiles === 0 && bot.bombs === 0 && bot.unitType !== 'A10'))
-  ) {
-    bot.aiState = 'RTB_REFUEL';
-  } else if (canStrike && (!airTarget || airDist > 2600 || bot.unitType === 'A10' || bot.unitType === 'B52')) {
-    bot.aiState = 'GROUND_STRIKE';
-  } else if (airTarget) {
-    if (bot.aiState === 'BVR_CRANK' && bot.aiStateTimer > 0 && airDist > 1800) {
-      bot.aiState = 'BVR_CRANK';
-    } else if (airDist > 2200 && bot.radarMissiles > 0 && preset.radarMissileKind) {
-      bot.aiState = 'BVR_INTERCEPT';
-    } else {
-      bot.aiState = 'BFM_ENGAGE';
-    }
-  } else {
-    bot.aiState = 'CAP_PATROL';
-  }
-
-  const currentForward = vecNorm(rotateVecByQuat({ x: 0, y: 0, z: -1 }, bot.quat));
-  const distFromCenter = Math.hypot(bot.pos.x, bot.pos.z);
-  let desiredDir: Vec3 = currentForward;
-  let wantAfterburner = false;
-  let wantThrottle = 0.78;
-  let forceRollBias = 0;
-
-  if (agl < 150 && bot.aiState !== 'RTB_REFUEL') {
-    const horiz = vecNorm({ x: currentForward.x, y: 0, z: currentForward.z });
-    desiredDir = vecNorm({ x: horiz.x, y: 0.72, z: horiz.z });
-    wantAfterburner = true;
-    wantThrottle = 1.0;
-  } else if (distFromCenter > ARENA_RADIUS * 0.84) {
-    desiredDir = vecNorm({
-      x: -bot.pos.x,
-      y: clamp(980 - bot.pos.y, -280, 280),
-      z: -bot.pos.z,
-    });
-    wantAfterburner = false;
-    wantThrottle = 0.82;
-  } else if (bot.aiState === 'RTB_REFUEL') {
-    const toRw = {
-      x: friendlyRw.x - bot.pos.x,
-      y: friendlyRw.y + 40 - bot.pos.y,
-      z: friendlyRw.z - bot.pos.z,
-    };
-    const dRw = Math.hypot(toRw.x, toRw.z);
-    if (dRw < 320 && agl < 115 && !rwChoice.allDestroyed) {
-      bot.onGround = true;
-      bot.gearDown = true;
-      bot.pos = { x: friendlyRw.x, y: friendlyRw.y + 1.56, z: friendlyRw.z };
-      bot.speed = 0;
-      return;
-    }
-    bot.gearDown = dRw < 1150;
-    const glideAlt = clamp(friendlyRw.y + Math.min(540, dRw * 0.14), friendlyRw.y + 18, 950);
-    desiredDir = vecNorm({
-      x: toRw.x,
-      y: clamp(glideAlt - bot.pos.y, -180, 180),
-      z: toRw.z,
-    });
-    wantThrottle = dRw < 1400 ? 0.45 : 0.72;
-    wantAfterburner = false;
-  } else if (bot.aiState === 'DEFENSIVE_NOTCH' && incoming) {
-    const toMsl = vecNorm({
-      x: incoming.pos.x - bot.pos.x,
-      y: 0,
-      z: incoming.pos.z - bot.pos.z,
-    });
-    const beam = { x: -toMsl.z * bot.aiOrbitDir, y: 0, z: toMsl.x * bot.aiOrbitDir };
-    const targetAlt = Math.max(groundH + 78, Math.min(bot.pos.y, groundH + 150));
-    desiredDir = vecNorm({
-      x: beam.x,
-      y: clamp((targetAlt - bot.pos.y) * 0.008, -0.38, 0.28),
-      z: beam.z,
-    });
-    wantAfterburner = true;
-    wantThrottle = 1.0;
-    forceRollBias = bot.aiOrbitDir * 0.7;
-  } else if (bot.aiState === 'DEFENSIVE_BREAK' && incoming) {
-    const toMsl = vecNorm({
-      x: incoming.pos.x - bot.pos.x,
-      y: incoming.pos.y - bot.pos.y,
-      z: incoming.pos.z - bot.pos.z,
-    });
-    const perp = vecNorm({
-      x: -toMsl.z * bot.aiOrbitDir + Math.cos(bot.aiManeuverPhase * 4.5) * 0.35,
-      y: 0.18 + Math.sin(bot.aiManeuverPhase * 5.2) * 0.38,
-      z: toMsl.x * bot.aiOrbitDir + Math.sin(bot.aiManeuverPhase * 4.5) * 0.35,
-    });
-    desiredDir = perp;
-    wantAfterburner = false;
-    wantThrottle = 0.48;
-    forceRollBias = Math.sin(bot.aiManeuverPhase * 5.5) * 0.9;
-  } else if (bot.aiState === 'GROUND_STRIKE') {
-    const strikePt: Vec3 = groundVehicleTarget
-      ? { x: groundVehicleTarget.pos.x, y: groundVehicleTarget.pos.y + 2, z: groundVehicleTarget.pos.z }
-      : { x: enemyMainPos.x, y: enemyMainPos.y + 8, z: enemyMainPos.z };
-    const horizDist = Math.hypot(strikePt.x - bot.pos.x, strikePt.z - bot.pos.z);
-
-    if (bot.unitType === 'B52') {
-      const cruiseAlt = Math.max(groundH + 840, strikePt.y + 860);
-      if (bot.aiBombCooldown > 3.5 || horizDist < 280) {
-        const away = vecNorm({ x: bot.pos.x - strikePt.x, y: 0, z: bot.pos.z - strikePt.z });
-        desiredDir = vecNorm({
-          x: away.x + Math.cos(bot.aiManeuverPhase) * 0.35,
-          y: clamp((cruiseAlt - bot.pos.y) * 0.008, -0.22, 0.32),
-          z: away.z + Math.sin(bot.aiManeuverPhase) * 0.35,
-        });
-        wantAfterburner = false;
-        wantThrottle = 0.85;
-      } else {
-        desiredDir = vecNorm({
-          x: strikePt.x - bot.pos.x,
-          y: clamp((cruiseAlt - bot.pos.y) * 0.008, -0.2, 0.25),
-          z: strikePt.z - bot.pos.z,
-        });
-        wantAfterburner = false;
-        wantThrottle = 0.82;
-      }
-    } else if (bot.aiBombCooldown > 3.5 || horizDist < 280) {
-      const away = vecNorm({ x: bot.pos.x - strikePt.x, y: 0, z: bot.pos.z - strikePt.z });
-      desiredDir = vecNorm({
-        x: away.x + Math.cos(bot.aiManeuverPhase) * 0.35,
-        y: clamp((groundH + 420 - bot.pos.y) * 0.008, -0.2, 0.42),
-        z: away.z + Math.sin(bot.aiManeuverPhase) * 0.35,
-      });
-      wantAfterburner = bot.unitType !== 'A10';
-      wantThrottle = 0.85;
-    } else if (horizDist > 1650) {
-      const cruiseAlt = Math.max(groundH + 300, strikePt.y + 320);
-      desiredDir = vecNorm({
-        x: strikePt.x - bot.pos.x,
-        y: clamp((cruiseAlt - bot.pos.y) * 0.006, -0.25, 0.3),
-        z: strikePt.z - bot.pos.z,
-      });
-      wantThrottle = 0.84;
-    } else {
-      const runAlt = horizDist > 920 ? strikePt.y + 420 : strikePt.y + 100;
-      desiredDir = vecNorm({
-        x: strikePt.x - bot.pos.x,
-        y: clamp((runAlt - bot.pos.y) * 0.008, -0.46, 0.32),
-        z: strikePt.z - bot.pos.z,
-      });
-      wantThrottle = 0.72;
-    }
-  } else if (bot.aiState === 'BVR_INTERCEPT' && airTarget) {
-    const preferredAlt = bot.unitType === 'MIG31' ? 1850 : 1150;
-    const altBias = clamp((Math.max(preferredAlt, airTarget.pos.y + 180) - bot.pos.y) * 0.005, -0.3, 0.45);
-    const toTarget = vecNorm({
-      x: airTarget.pos.x + airTarget.vel.x * 1.1 - bot.pos.x,
-      y: airTarget.pos.y - bot.pos.y,
-      z: airTarget.pos.z + airTarget.vel.z * 1.1 - bot.pos.z,
-    });
-    desiredDir = vecNorm({ x: toTarget.x, y: clamp(toTarget.y + altBias * 0.4, -0.45, 0.5), z: toTarget.z });
-    wantAfterburner = airDist > 3400 && fuelRatio > 0.35;
-    wantThrottle = wantAfterburner ? 1.0 : 0.86;
-  } else if (bot.aiState === 'BVR_CRANK' && airTarget) {
-    const toT = vecNorm({
-      x: airTarget.pos.x - bot.pos.x,
-      y: clamp(airTarget.pos.y - bot.pos.y, -220, 220),
-      z: airTarget.pos.z - bot.pos.z,
-    });
-    const angle = 0.66 * bot.aiCrankDir;
-    const cosA = Math.cos(angle);
-    const sinA = Math.sin(angle);
-    desiredDir = vecNorm({
-      x: toT.x * cosA - toT.z * sinA,
-      y: toT.y * 0.5,
-      z: toT.x * sinA + toT.z * cosA,
-    });
-    wantAfterburner = false;
-    wantThrottle = 0.78;
-  } else if (bot.aiState === 'BFM_ENGAGE' && airTarget) {
-    const rel = {
-      x: airTarget.pos.x - bot.pos.x,
-      y: airTarget.pos.y - bot.pos.y,
-      z: airTarget.pos.z - bot.pos.z,
-    };
-    const relNorm = vecNorm(rel);
-    const myAspect = vecDot(currentForward, relNorm);
-    const enemyFwd = vecNorm(airTarget.vel);
-    const enemyOnTail = vecDot(enemyFwd, vecNorm({ x: -rel.x, y: -rel.y, z: -rel.z })) > 0.72 && airDist < 1050;
-
-    if (enemyOnTail) {
-      const perp = { x: -relNorm.z * bot.aiOrbitDir, y: 0.35, z: relNorm.x * bot.aiOrbitDir };
-      desiredDir = vecNorm(perp);
-      wantAfterburner = bot.unitType !== 'A10' && bot.unitType !== 'B52' && fuelRatio > 0.3;
-      wantThrottle = 0.92;
-    } else if (airDist < 360 && myAspect > 0.4) {
-      desiredDir = vecNorm({
-        x: relNorm.x * 0.5 + (-relNorm.z * bot.aiOrbitDir) * 0.45,
-        y: 0.68,
-        z: relNorm.z * 0.5 + (relNorm.x * bot.aiOrbitDir) * 0.45,
-      });
-      wantAfterburner = false;
-      wantThrottle = 0.65;
-    } else {
-      const leadT = clamp(airDist / 720, 0.15, 0.95);
-      const aimPt = {
-        x: airTarget.pos.x + airTarget.vel.x * leadT - bot.pos.x,
-        y: clamp(airTarget.pos.y + airTarget.vel.y * leadT, groundH + 150, MAX_ALTITUDE - 150) - bot.pos.y,
-        z: airTarget.pos.z + airTarget.vel.z * leadT - bot.pos.z,
-      };
-      desiredDir = vecNorm(aimPt);
-      wantAfterburner = bot.unitType !== 'B52' && airDist > 1250 && fuelRatio > 0.35;
-      wantThrottle = wantAfterburner ? 1.0 : 0.84;
-    }
-  } else {
-    const patrolCenterZ = bot.team === 'BLUE' ? 1400 : -1800;
-    const patrolAlt =
-      bot.unitType === 'MIG31'
-        ? 1850
-        : bot.unitType === 'B52'
-          ? 1100
-          : bot.unitType === 'A10'
-            ? 480
-            : 1050;
-    const orbitX = Math.cos(bot.aiManeuverPhase * 0.22) * 3800 * bot.aiOrbitDir;
-    const orbitZ = patrolCenterZ + Math.sin(bot.aiManeuverPhase * 0.44) * 2200;
-    desiredDir = vecNorm({
-      x: orbitX - bot.pos.x,
-      y: clamp((patrolAlt - bot.pos.y) * 0.008, -0.3, 0.3),
-      z: orbitZ - bot.pos.z,
-    });
-    wantAfterburner = false;
-    wantThrottle = 0.74;
-  }
-
-  const turnAngle = Math.acos(clamp(vecDot(currentForward, desiredDir), -1, 1));
-  const maxTurnRadPerSec = clamp((flightSpec.maxPosG * 9.81) / Math.max(85, bot.speed), 0.35, flightSpec.pitchRate);
-  const stepAngle = Math.min(turnAngle, maxTurnRadPerSec * dt);
-  let steeredForward = currentForward;
-  if (turnAngle > 1e-4) {
-    const alpha = stepAngle / turnAngle;
-    steeredForward = vecNorm({
-      x: currentForward.x + (desiredDir.x - currentForward.x) * alpha,
-      y: currentForward.y + (desiredDir.y - currentForward.y) * alpha,
-      z: currentForward.z + (desiredDir.z - currentForward.z) * alpha,
-    });
-  }
-
-  const lateralTurn = currentForward.x * desiredDir.z - currentForward.z * desiredDir.x;
-  const bankAmount = clamp(lateralTurn * 2.6 + forceRollBias, -1.25, 1.25);
-  const rightVec = vecNorm(vecCross(steeredForward, { x: 0, y: 1, z: 0 }));
-  const bankedUp = vecNorm({
-    x: rightVec.x * Math.sin(bankAmount),
-    y: Math.cos(bankAmount),
-    z: rightVec.z * Math.sin(bankAmount),
-  });
-
-  const targetQuat = quatFromForwardAndUp(steeredForward, bankedUp);
-  bot.quat = slerpQuat(bot.quat, targetQuat, clamp(dt * 4.2, 0, 1));
-  bot.rollInput = clamp(bankAmount * 0.75, -1, 1);
-  bot.pitchInput = clamp(stepAngle / Math.max(0.01, maxTurnRadPerSec * dt), 0, 1);
-
-  const forward = rotateVecByQuat({ x: 0, y: 0, z: -1 }, bot.quat);
-  const effectiveG = clamp(1.0 + (stepAngle / Math.max(0.001, dt)) * (bot.speed / 9.81) * 0.42, 1.0, flightSpec.maxPosG);
-  bot.gLoad = Number(effectiveG.toFixed(1));
-  bot.afterburner = wantAfterburner && bot.unitType !== 'A10' && bot.unitType !== 'B52' && bot.fuel > bot.maxFuel * 0.04;
-  bot.throttle = bot.afterburner ? 1.0 : wantThrottle;
-
-  const targetSpeed = bot.afterburner
-    ? flightSpec.burnerSpeed
-    : flightSpec.minSpeed + (flightSpec.cruiseSpeed - flightSpec.minSpeed) * (bot.throttle / 0.78);
-  const inducedDrag = Math.max(0, effectiveG - 1.5) * 4.2 * dt;
-  const gravityDelta = -forward.y * 24 * dt;
-  bot.speed = clamp(
-    bot.speed + (targetSpeed - bot.speed) * Math.min(1, dt * 1.65) + gravityDelta - inducedDrag,
-    flightSpec.minSpeed,
-    flightSpec.maxSpeed,
-  );
-
-  bot.vel = {
-    x: forward.x * bot.speed,
-    y: forward.y * bot.speed,
-    z: forward.z * bot.speed,
-  };
-  bot.pos = {
-    x: clamp(bot.pos.x + bot.vel.x * dt, -ARENA_RADIUS, ARENA_RADIUS),
-    y: clamp(bot.pos.y + bot.vel.y * dt, groundH + 45, MAX_ALTITUDE),
-    z: clamp(bot.pos.z + bot.vel.z * dt, -ARENA_RADIUS, ARENA_RADIUS),
+  const leadT = bestDist / 720;
+  const aim = {
+    x: target.pos.x + target.vel.x * leadT - fac.x,
+    y: target.pos.y + target.vel.y * leadT - (fac.y + 12),
+    z: target.pos.z + target.vel.z * leadT - fac.z,
   };
 
-  if (bot.aiState === 'GROUND_STRIKE' && canStrike && bot.bombs > 0 && bot.aiBombCooldown <= 0) {
-    const strikePt: Vec3 = groundVehicleTarget
-      ? { x: groundVehicleTarget.pos.x, y: groundVehicleTarget.pos.y + 1.8, z: groundVehicleTarget.pos.z }
-      : { x: enemyMainPos.x, y: enemyMainPos.y + 4, z: enemyMainPos.z };
-    const toGnd = vecNorm({
-      x: strikePt.x - bot.pos.x,
-      y: strikePt.y - bot.pos.y,
-      z: strikePt.z - bot.pos.z,
+  if (fac.aiFireCooldown <= 0 && bestDist < 1550) {
+    fac.aiFireCooldown = fac.kind === 'CARRIER' ? 0.22 : 0.34;
+    const dir = vecNorm({
+      x: aim.x + (Math.random() - 0.5) * 48,
+      y: aim.y + (Math.random() - 0.5) * 48,
+      z: aim.z + (Math.random() - 0.5) * 48,
     });
-    const distGnd = Math.hypot(strikePt.x - bot.pos.x, strikePt.z - bot.pos.z);
-    const alignGnd = vecDot(forward, toGnd);
-    const fwdHoriz = vecNorm({ x: forward.x, y: 0, z: forward.z });
-    const toGndHoriz = vecNorm({ x: strikePt.x - bot.pos.x, y: 0, z: strikePt.z - bot.pos.z });
-    const alignHoriz = vecDot(fwdHoriz, toGndHoriz);
-
-    const isStandoff = preset.bombKind === 'AGM-65' || preset.bombKind === 'AGM-86' || preset.bombKind === 'TAURUS';
-    if (isStandoff && distGnd < 4800 && distGnd > 600 && alignGnd > 0.8) {
-      bot.bombs -= 1;
-      bot.aiBombCooldown = preset.bombKind === 'AGM-65' ? 5.2 : 3.0;
-      const launchSpd = preset.bombKind === 'AGM-65' ? 265 : 295;
-      const launchPos = {
-        x: bot.pos.x + forward.x * 6,
-        y: bot.pos.y - 1.6,
-        z: bot.pos.z + forward.z * 6,
-      };
-      room.bombs.push({
-        id: uid('bmb'),
-        ownerId: bot.id,
-        team: bot.team,
-        kind: preset.bombKind!,
-        pos: launchPos,
-        vel: { x: forward.x * launchSpd, y: forward.y * launchSpd, z: forward.z * launchSpd },
-        quat: { ...bot.quat },
-        speed: launchSpd,
-        elapsed: 0,
-        ttl: preset.bombKind === 'AGM-65' ? 16 : 28,
-        targetId: groundVehicleTarget?.id ?? null,
-      });
-    } else if (
-      bot.unitType === 'B52' &&
-      preset.bombKind &&
-      !isStandoff &&
-      distGnd < 1150 &&
-      agl > 220 &&
-      alignHoriz > 0.85
-    ) {
-      bot.bombs -= 1;
-      bot.aiBombCooldown = 1.6;
-      room.bombs.push({
-        id: uid('bmb'),
-        ownerId: bot.id,
-        team: bot.team,
-        kind: preset.bombKind,
-        pos: { x: bot.pos.x, y: bot.pos.y - 2.0, z: bot.pos.z },
-        vel: { x: bot.vel.x, y: bot.vel.y - 6, z: bot.vel.z },
-        quat: { ...bot.quat },
-        speed: 0,
-        elapsed: 0,
-        ttl: 24,
-        targetId: null,
-      });
-    } else if (
-      bot.unitType !== 'B52' &&
-      preset.bombKind &&
-      !isStandoff &&
-      distGnd < 950 &&
-      agl > 95 &&
-      alignGnd > 0.82
-    ) {
-      bot.bombs -= 1;
-      bot.aiBombCooldown = 5.2;
-      room.bombs.push({
-        id: uid('bmb'),
-        ownerId: bot.id,
-        team: bot.team,
-        kind: preset.bombKind,
-        pos: { x: bot.pos.x, y: bot.pos.y - 1.6, z: bot.pos.z },
-        vel: { x: bot.vel.x, y: bot.vel.y - 6, z: bot.vel.z },
-        quat: { ...bot.quat },
-        speed: 0,
-        elapsed: 0,
-        ttl: 24,
-        targetId: null,
-      });
-    } else if (bot.unitType === 'A10' && distGnd < 1200 && alignGnd > 0.94 && bot.aiFireCooldown <= 0) {
-      bot.aiFireCooldown = 0.14;
-      room.projectiles.push({
-        id: uid('prj'),
-        ownerId: bot.id,
-        team: bot.team,
-        kind: 'GAU8',
-        pos: { x: bot.pos.x + forward.x * 9, y: bot.pos.y + forward.y * 9, z: bot.pos.z + forward.z * 9 },
-        vel: {
-          x: toGnd.x * 840 + bot.vel.x * 0.25,
-          y: toGnd.y * 840 + bot.vel.y * 0.25,
-          z: toGnd.z * 840 + bot.vel.z * 0.25,
-        },
-        ttl: 1.7,
-      });
-    }
+    room.projectiles.push({
+      id: uid('flk'),
+      ownerId: fac.id,
+      team: fac.team,
+      kind: 'FLAK',
+      pos: { x: fac.x + dir.x * 12, y: fac.y + 14 + dir.y * 12, z: fac.z + dir.z * 12 },
+      vel: { x: dir.x * 710, y: dir.y * 710, z: dir.z * 710 },
+      ttl: 2.1,
+    });
   }
 
-  if (airTarget && bot.aiState !== 'RTB_REFUEL') {
-    const leadT = clamp(airDist / 780, 0.05, 0.85);
-    const toEnemy = vecNorm({
-      x: airTarget.pos.x + airTarget.vel.x * leadT - bot.pos.x,
-      y: airTarget.pos.y + airTarget.vel.y * leadT - bot.pos.y,
-      z: airTarget.pos.z + airTarget.vel.z * leadT - bot.pos.z,
+  if (fac.aiMissileCooldown <= 0 && !target.stealthLowAlt && bestDist > 480) {
+    fac.aiMissileCooldown = fac.kind === 'CARRIER' ? 11 : 15;
+    const dir = vecNorm(aim);
+    room.missiles.push({
+      id: uid('sam'),
+      ownerId: fac.id,
+      team: fac.team,
+      kind: 'SAM',
+      seeker: 'RADAR',
+      targetId: target.id,
+      pos: { x: fac.x, y: fac.y + 16, z: fac.z },
+      quat: quatFromForwardAndUp(dir),
+      vel: { x: dir.x * 360, y: dir.y * 360, z: dir.z * 360 },
+      speed: 360,
+      maxSpeed: 540,
+      maxTurnRate: 3.2,
+      boostTime: 3.0,
+      damage: 66,
+      ttl: 9.5,
+      maxTtl: 9.5,
     });
-    const align = vecDot(forward, toEnemy);
-
-    if (align > 0.94 && airDist < 1050 && bot.aiFireCooldown <= 0) {
-      bot.aiFireCooldown = 0.14;
-      const muzzlePos = {
-        x: bot.pos.x + forward.x * 9,
-        y: bot.pos.y + forward.y * 9,
-        z: bot.pos.z + forward.z * 9,
-      };
-      const spread = 0.022;
-      const shotDir = vecNorm({
-        x: toEnemy.x + (Math.random() - 0.5) * spread,
-        y: toEnemy.y + (Math.random() - 0.5) * spread,
-        z: toEnemy.z + (Math.random() - 0.5) * spread,
-      });
-      const cannonKind = getCannonKindForUnit(bot.unitType);
-      room.projectiles.push({
-        id: uid('prj'),
-        ownerId: bot.id,
-        team: bot.team,
-        kind: cannonKind,
-        pos: muzzlePos,
-        vel: {
-          x: shotDir.x * 780 + bot.vel.x * 0.25,
-          y: shotDir.y * 780 + bot.vel.y * 0.25,
-          z: shotDir.z * 780 + bot.vel.z * 0.25,
-        },
-        ttl: 1.5,
-      });
-    }
-
-    if (
-      !airTarget.onGround &&
-      !airTarget.stealthLowAlt &&
-      align > 0.86 &&
-      airDist > 1800 &&
-      airDist < flightSpec.radarRange * 0.92 &&
-      bot.radarMissiles > 0 &&
-      preset.radarMissileKind &&
-      bot.aiMissileCooldown <= 0
-    ) {
-      bot.radarMissiles -= 1;
-      bot.aiMissileCooldown = 9 + Math.random() * 4;
-      bot.aiState = 'BVR_CRANK';
-      bot.aiStateTimer = 5.0;
-      bot.aiCrankDir = -bot.aiCrankDir;
-      const rKind = preset.radarMissileKind;
-      const launchPos = {
-        x: bot.pos.x + forward.x * 9,
-        y: bot.pos.y + forward.y * 9 - 1.2,
-        z: bot.pos.z + forward.z * 9,
-      };
-      const maxTtl = rKind === 'R-33' || rKind === 'METEOR' ? 15.0 : 12.0;
-      room.missiles.push({
-        id: uid('msl'),
-        ownerId: bot.id,
-        team: bot.team,
-        kind: rKind,
+    if (!target.isBot) {
+      transport.sendToPlayer(target.id, {
+        type: 'lock_warning',
+        targetId: target.id,
+        attackerId: fac.id,
+        attackerPos: { x: fac.x, y: fac.y, z: fac.z },
         seeker: 'RADAR',
-        targetId: airTarget.id,
-        pos: launchPos,
-        quat: { ...bot.quat },
-        vel: {
-          x: forward.x * (bot.speed + 180),
-          y: forward.y * (bot.speed + 180),
-          z: forward.z * (bot.speed + 180),
-        },
-        speed: bot.speed + 180,
-        maxSpeed: rKind === 'R-33' ? 650 : rKind === 'METEOR' ? 635 : rKind === 'R-77' ? 585 : 560,
-        maxTurnRate: rKind === 'R-33' ? 2.4 : rKind === 'METEOR' ? 3.5 : 3.3,
-        boostTime: rKind === 'METEOR' ? 4.2 : 3.2,
-        damage: rKind === 'R-33' ? 80 : 74,
-        ttl: maxTtl,
-        maxTtl,
+        missileIncoming: true,
       });
-      if (!airTarget.isBot) {
-        transport.sendToPlayer(airTarget.id, {
-          type: 'lock_warning',
-          targetId: airTarget.id,
-          attackerId: bot.id,
-          attackerPos: { ...bot.pos },
-          seeker: 'RADAR',
-          missileIncoming: true,
-        });
-      }
-    } else if (
-      !airTarget.onGround &&
-      align > 0.88 &&
-      airDist > 380 &&
-      airDist <= 2800 &&
-      bot.missiles > 0 &&
-      bot.aiMissileCooldown <= 0
-    ) {
-      bot.missiles -= 1;
-      bot.aiMissileCooldown = 8 + Math.random() * 4;
-      const irKind = preset.irMissileKind;
-      const launchPos = {
-        x: bot.pos.x + forward.x * 8,
-        y: bot.pos.y + forward.y * 8 - 1.2,
-        z: bot.pos.z + forward.z * 8,
-      };
-      const maxTtl = irKind === 'R-40TD' ? 9.8 : 8.5;
-      room.missiles.push({
-        id: uid('msl'),
-        ownerId: bot.id,
-        team: bot.team,
-        kind: irKind,
-        seeker: 'IR',
-        targetId: airTarget.id,
-        pos: launchPos,
-        quat: { ...bot.quat },
-        vel: {
-          x: forward.x * (bot.speed + 140),
-          y: forward.y * (bot.speed + 140),
-          z: forward.z * (bot.speed + 140),
-        },
-        speed: bot.speed + 140,
-        maxSpeed: irKind === 'R-40TD' ? 520 : 485,
-        maxTurnRate:
-          irKind === 'AIM-9X' || irKind === 'R-73' || irKind === 'IRIS-T' || irKind === 'MICA-IR' ? 4.4 : 3.4,
-        boostTime: 2.5,
-        damage: 68,
-        ttl: maxTtl,
-        maxTtl,
-      });
-      if (!airTarget.isBot) {
-        transport.sendToPlayer(airTarget.id, {
-          type: 'lock_warning',
-          targetId: airTarget.id,
-          attackerId: bot.id,
-          attackerPos: { ...bot.pos },
-          seeker: 'IR',
-          missileIncoming: true,
-        });
-      }
     }
   }
 }
@@ -1850,7 +1181,7 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
       v.missiles = 4;
       v.pos = {
         x: v.homeX,
-        y: Math.max(WATER_LEVEL + 1, terrainHeightAt(v.homeX, v.homeZ)),
+        y: Math.max(WATER_LEVEL + 1, terrainHeightAt(v.homeX, v.homeZ, room.mapId)),
         z: v.homeZ,
       };
     }
@@ -1869,7 +1200,7 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
     v.pos.z += (dz / distToTarget) * v.speed * dt;
     v.heading = Math.atan2(-dx, -dz);
   }
-  v.pos.y = Math.max(WATER_LEVEL + 0.8, terrainHeightAt(v.pos.x, v.pos.z));
+  v.pos.y = Math.max(WATER_LEVEL + 0.8, terrainHeightAt(v.pos.x, v.pos.z, room.mapId));
 
   if (v.missiles < 4) {
     v.missileReloadTimer += dt;
@@ -1904,7 +1235,6 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
   const aimX = target.pos.x + target.vel.x * leadT - v.pos.x;
   const aimY = target.pos.y + target.vel.y * leadT - (v.pos.y + 3.2);
   const aimZ = target.pos.z + target.vel.z * leadT - v.pos.z;
-
   const worldYaw = Math.atan2(-aimX, -aimZ);
   v.turretYaw = worldYaw - v.heading;
   v.turretPitch = clamp(Math.atan2(aimY, Math.hypot(aimX, aimZ)), 0.05, 1.38);
@@ -1927,13 +1257,7 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
     });
   }
 
-  if (
-    v.aiMissileCooldown <= 0 &&
-    v.missiles > 0 &&
-    !target.stealthLowAlt &&
-    bestDist > 420 &&
-    bestDist < 2200
-  ) {
+  if (v.aiMissileCooldown <= 0 && v.missiles > 0 && !target.stealthLowAlt && bestDist > 420 && bestDist < 2200) {
     v.missiles -= 1;
     v.aiMissileCooldown = 14 + Math.random() * 5;
     const dir = vecNorm({ x: aimX, y: aimY, z: aimZ });
@@ -1951,7 +1275,7 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
       maxSpeed: 500,
       maxTurnRate: 3.1,
       boostTime: 2.8,
-      damage: 72,
+      damage: 70,
       ttl: 9.0,
       maxTtl: 9.0,
     });
@@ -1968,26 +1292,70 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
   }
 }
 
+function updateSectors(room: RoomState, transport: RoomTransport, dt: number): void {
+  if (room.sectors.length === 0 || room.matchWinner) return;
+
+  for (const sec of room.sectors) {
+    let blueCount = 0;
+    let redCount = 0;
+    for (const p of room.players.values()) {
+      if (!p.alive || p.onGround || p.unitType === 'AA_VEHICLE') continue;
+      const d = Math.hypot(p.pos.x - sec.x, p.pos.z - sec.z);
+      if (d <= sec.radius) {
+        if (p.team === 'BLUE') blueCount++;
+        else redCount++;
+      }
+    }
+    sec.blueCount = blueCount;
+    sec.redCount = redCount;
+    const diff = blueCount - redCount;
+    if (diff !== 0) {
+      sec.progress = clamp(sec.progress + diff * 14 * dt, -100, 100);
+      if (sec.progress >= 65) sec.owner = 'BLUE';
+      else if (sec.progress <= -65) sec.owner = 'RED';
+      else if (Math.abs(sec.progress) < 25) sec.owner = null;
+    }
+  }
+
+  room.sectorTickAccum += dt;
+  if (room.sectorTickAccum >= 1.0) {
+    room.sectorTickAccum -= 1.0;
+    let blueOwned = 0;
+    let redOwned = 0;
+    for (const sec of room.sectors) {
+      if (sec.owner === 'BLUE') blueOwned++;
+      else if (sec.owner === 'RED') redOwned++;
+    }
+    const secPoints = room.mode === 'AIR_SUPERIORITY' ? 1.2 : 0.7;
+    if (blueOwned > 0) awardWarPoints(room, transport, 'BLUE', blueOwned * secPoints, 'SECTOR CONTROL', 'AIR_SUPERIORITY');
+    if (redOwned > 0) awardWarPoints(room, transport, 'RED', redOwned * secPoints, 'SECTOR CONTROL', 'AIR_SUPERIORITY');
+  }
+}
+
 function assignPlayerUnitLoadout(player: ServerPlayer, unitType: UnitType, loadoutId?: string): void {
-  const spec = getUnitSpec(unitType, loadoutId ?? player.loadoutId);
+  const summary = getUnitLoadoutSummary(unitType, loadoutId ?? player.loadoutId);
   player.unitType = unitType;
-  player.loadoutId = spec.loadoutId;
-  player.hp = spec.maxHp;
-  player.maxHp = spec.maxHp;
-  player.fuel = spec.maxFuel;
-  player.maxFuel = spec.maxFuel;
+  player.loadoutId = summary.loadoutId;
+  player.aiRole = summary.aiRole;
+  player.hp = summary.maxHp;
+  player.maxHp = summary.maxHp;
+  player.fuel = summary.maxFuel;
+  player.maxFuel = summary.maxFuel;
   player.gLoad = 1.0;
   player.refueling = false;
-  player.missiles = spec.maxMissiles;
-  player.maxMissiles = spec.maxMissiles;
-  player.radarMissiles = spec.maxRadarMissiles;
-  player.maxRadarMissiles = spec.maxRadarMissiles;
-  player.bombs = spec.maxBombs;
-  player.maxBombs = spec.maxBombs;
-  player.flares = spec.maxFlares;
-  player.maxFlares = spec.maxFlares;
-  player.chaff = spec.maxChaff;
-  player.maxChaff = spec.maxChaff;
+  player.vtolHover = false;
+  player.wingSweep = 0;
+  player.carrierArrested = false;
+  player.missiles = summary.maxMissiles;
+  player.maxMissiles = summary.maxMissiles;
+  player.radarMissiles = summary.maxRadarMissiles;
+  player.maxRadarMissiles = summary.maxRadarMissiles;
+  player.bombs = summary.maxBombs;
+  player.maxBombs = summary.maxBombs;
+  player.flares = summary.maxFlares;
+  player.maxFlares = summary.maxFlares;
+  player.chaff = summary.maxChaff;
+  player.maxChaff = summary.maxChaff;
 }
 
 export function tickRoom(room: RoomState, transport: RoomTransport, dt: number): void {
@@ -1995,12 +1363,17 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
   if (humansCount === 0) return;
 
   if (room.matchWinner) {
-    transport.broadcast({
-      type: 'state',
-      state: buildStatePayload(room),
-    });
+    transport.broadcast({ type: 'state', state: buildStatePayload(room) });
     return;
   }
+
+  const operationalRunways = getOperationalRunwaySet(room);
+  const tankers = Array.from(room.players.values()).filter(
+    (p) => p.alive && !p.onGround && p.unitType === 'KC135',
+  );
+  const awacsUnits = Array.from(room.players.values()).filter(
+    (p) => p.alive && !p.onGround && p.unitType === 'E3',
+  );
 
   for (const player of room.players.values()) {
     if (!player.alive) {
@@ -2010,7 +1383,7 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
           player.alive = true;
           player.groundedByRunway = false;
           assignPlayerUnitLoadout(player, player.unitType, player.loadoutId);
-          const aaPose = getAaSpawnPose(player.team, Math.floor(Math.random() * 4));
+          const aaPose = getAaSpawnPose(player.team, Math.floor(Math.random() * 4), room.mapId);
           player.pos = aaPose.pos;
           player.heading = aaPose.heading;
           player.speed = 0;
@@ -2018,19 +1391,33 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
           player.gearDown = false;
           player.stealthLowAlt = false;
         } else {
-          const rwCheck = pickIntactRunway(player.team, player.runwayIndex, room.runwayHp);
-          if (rwCheck.allDestroyed) {
-            // Destroyed runways block aircraft respawn/takeoff!
+          const rwCheck = pickIntactRunway(
+            player.team,
+            player.runwayIndex,
+            room.runwayHp,
+            room.mapId,
+            player.unitType,
+          );
+          const flightSpec = getAircraftFlightSpecs(player.unitType);
+          const blocked = rwCheck.allDestroyed && !flightSpec.vtolCapable;
+
+          if (blocked) {
             player.groundedByRunway = true;
             if (player.isBot) {
               player.alive = false;
-              player.respawnTimer = 2.0;
+              player.respawnTimer = 2.5;
               continue;
             }
-            // Human player spawns grounded on ruined runway with takeoff locked until runway or AA switch
             player.alive = true;
             assignPlayerUnitLoadout(player, player.unitType, player.loadoutId);
-            const pose = getRunwaySpawnPose(player.team, player.runwayIndex, 0, room.runwayHp);
+            const pose = getRunwaySpawnPose(
+              player.team,
+              player.runwayIndex,
+              0,
+              room.runwayHp,
+              room.mapId,
+              player.unitType,
+            );
             player.pos = pose.pos;
             player.quat = pose.quat;
             player.vel = { x: 0, y: 0, z: 0 };
@@ -2047,13 +1434,27 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
             } else {
               assignPlayerUnitLoadout(player, player.unitType, player.loadoutId);
             }
+            // If hangar destroyed, respawned airframe starts at 80% HP
+            const hangarAlive = Array.from(room.facilities.values()).some(
+              (f) => f.team === player.team && f.kind === 'HANGAR' && !f.destroyed,
+            );
+            if (!hangarAlive && room.mode !== 'TEAM_DEATHMATCH') {
+              player.hp = Math.round(player.maxHp * 0.8);
+            }
             const pose = player.isBot
-              ? getAirSpawnPose(player.team, player.unitType, player.botSlotIndex, room.runwayHp)
-              : getRunwaySpawnPose(player.team, player.runwayIndex, Math.floor(Math.random() * 3), room.runwayHp);
+              ? getAirSpawnPose(player.team, player.unitType, player.botSlotIndex, room.runwayHp, room.mapId)
+              : getRunwaySpawnPose(
+                  player.team,
+                  player.runwayIndex,
+                  Math.floor(Math.random() * 3),
+                  room.runwayHp,
+                  room.mapId,
+                  player.unitType,
+                );
             player.pos = pose.pos;
             player.quat = pose.quat;
             player.vel = pose.vel;
-            player.speed = player.isBot ? getUnitSpec(player.unitType, player.loadoutId).cruiseSpeed : 0;
+            player.speed = player.isBot ? getUnitLoadoutSummary(player.unitType, player.loadoutId).cruiseSpeed : 0;
             player.onGround = !player.isBot;
             player.gearDown = !player.isBot;
             player.stealthLowAlt = false;
@@ -2064,14 +1465,23 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     }
 
     if (player.unitType !== 'AA_VEHICLE') {
-      const groundH = Math.max(WATER_LEVEL, terrainHeightAt(player.pos.x, player.pos.z));
-      player.stealthLowAlt = !player.onGround && player.pos.y - groundH <= LOW_ALT_STEALTH_AGL;
+      updateStealthLowAlt(player, room.mapId);
+      const flightSpec = getAircraftFlightSpecs(player.unitType);
+      player.awacsLinked = awacsUnits.some(
+        (aw) =>
+          aw.team === player.team &&
+          Math.hypot(aw.pos.x - player.pos.x, aw.pos.z - player.pos.z) <= 15000,
+      );
 
-      const rwInfo = isOverRunway(player.pos.x, player.pos.z);
+      const rwInfo = isOverRunway(player.pos.x, player.pos.z, room.mapId, operationalRunways);
       const rwAlive = rwInfo.runwayId ? (room.runwayHp[rwInfo.runwayId] ?? 0) > 0 : false;
-      const rwCheck = pickIntactRunway(player.team, player.runwayIndex, room.runwayHp);
-      player.groundedByRunway = player.onGround && (rwCheck.allDestroyed || (rwInfo.onRunway && !rwAlive));
+      const rwCheck = pickIntactRunway(player.team, player.runwayIndex, room.runwayHp, room.mapId, player.unitType);
+      player.groundedByRunway =
+        !flightSpec.vtolCapable &&
+        player.onGround &&
+        (rwCheck.allDestroyed || (rwInfo.onRunway && !rwAlive));
 
+      // Ground runway refueling / rearming OR Mid-air KC-135 Tanker refueling!
       const canServiceOnRunway =
         !player.isBot &&
         player.onGround &&
@@ -2080,10 +1490,27 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
         rwInfo.team === player.team &&
         rwAlive;
 
+      const nearTanker =
+        !player.onGround &&
+        player.unitType !== 'KC135' &&
+        tankers.some(
+          (tk) =>
+            tk.team === player.team &&
+            Math.hypot(tk.pos.x - player.pos.x, tk.pos.y - player.pos.y, tk.pos.z - player.pos.z) <= 280,
+        );
+
       if (canServiceOnRunway) {
+        const hasFuelDepot = Array.from(room.facilities.values()).some(
+          (f) => f.team === player.team && f.kind === 'FUEL_DEPOT' && !f.destroyed,
+        );
+        const hasHangar = Array.from(room.facilities.values()).some(
+          (f) => f.team === player.team && f.kind === 'HANGAR' && !f.destroyed,
+        );
+        const fuelMult = hasFuelDepot || room.mode === 'TEAM_DEATHMATCH' ? 0.25 : 0.08;
+        const repairRate = hasHangar || room.mode === 'TEAM_DEATHMATCH' ? 22 : 8;
         player.refueling = true;
-        player.fuel = Math.min(player.maxFuel, player.fuel + player.maxFuel * 0.24 * dt);
-        player.hp = Math.min(player.maxHp, player.hp + 20 * dt);
+        player.fuel = Math.min(player.maxFuel, player.fuel + player.maxFuel * fuelMult * dt);
+        player.hp = Math.min(player.maxHp, player.hp + repairRate * dt);
         player.serviceTimer += dt;
         if (player.serviceTimer >= 0.7) {
           player.serviceTimer = 0;
@@ -2093,6 +1520,10 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
           else if (player.flares < player.maxFlares) player.flares += 1;
           else if (player.chaff < player.maxChaff) player.chaff += 1;
         }
+      } else if (nearTanker) {
+        player.refueling = true;
+        player.fuel = Math.min(player.maxFuel, player.fuel + 340 * dt);
+        player.hp = Math.min(player.maxHp, player.hp + 4 * dt);
       } else {
         player.refueling = false;
         player.serviceTimer = 0;
@@ -2100,6 +1531,7 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     } else {
       player.stealthLowAlt = false;
       player.refueling = false;
+      player.awacsLinked = false;
       player.groundedByRunway = false;
     }
 
@@ -2108,9 +1540,13 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     }
   }
 
+  for (const fac of room.facilities.values()) {
+    updateFacilityDefenses(room, transport, fac, dt);
+  }
   for (const vehicle of room.vehicles.values()) {
     updateAiVehicle(room, transport, vehicle, dt);
   }
+  updateSectors(room, transport, dt);
 
   for (let i = room.flares.length - 1; i >= 0; i--) {
     const f = room.flares[i];
@@ -2119,9 +1555,7 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     f.pos.x += f.vel.x * dt;
     f.pos.y += f.vel.y * dt;
     f.pos.z += f.vel.z * dt;
-    if (f.ttl <= 0) {
-      room.flares.splice(i, 1);
-    }
+    if (f.ttl <= 0) room.flares.splice(i, 1);
   }
 
   for (let i = room.chaff.length - 1; i >= 0; i--) {
@@ -2133,11 +1567,10 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     c.pos.x += c.vel.x * dt;
     c.pos.y += c.vel.y * dt;
     c.pos.z += c.vel.z * dt;
-    if (c.ttl <= 0) {
-      room.chaff.splice(i, 1);
-    }
+    if (c.ttl <= 0) room.chaff.splice(i, 1);
   }
 
+  // Projectiles
   for (let i = room.projectiles.length - 1; i >= 0; i--) {
     const p = room.projectiles[i];
     p.ttl -= dt;
@@ -2150,12 +1583,20 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
 
     const ownerPlayer = room.players.get(p.ownerId) || null;
     const ownerVehicle = room.vehicles.get(p.ownerId) || null;
-    const attackerCallsign = ownerPlayer?.callsign || ownerVehicle?.callsign || 'AA-GUN';
-    const attackerTeam = ownerPlayer?.team || ownerVehicle?.team || p.team;
-    const hitRadius = p.kind === 'FLAK' ? 24 : p.kind === 'GAU8' ? 15 : 13.5;
+    const ownerFacility = room.facilities.get(p.ownerId) || null;
+    const attackerCallsign =
+      ownerPlayer?.callsign || ownerVehicle?.callsign || ownerFacility?.labelKo || 'AA-GUN';
+    const attackerTeam = ownerPlayer?.team || ownerVehicle?.team || ownerFacility?.team || p.team;
+    const hitRadius = p.kind === 'FLAK' ? 24 : p.kind === 'GAU8' ? 15.5 : 13.5;
     const projWeapon = getCannonWeaponName(p.kind);
     const projPlayerDamage =
-      p.kind === 'FLAK' ? 16 : p.kind === 'GAU8' ? 22 : p.kind === 'GSH30' || p.kind === 'GIAT30' ? 17 : 15;
+      p.kind === 'FLAK'
+        ? 16
+        : p.kind === 'GAU8'
+          ? 24
+          : p.kind === 'GAU12' || p.kind === 'DEFA554' || p.kind === 'GSH30' || p.kind === 'GIAT30'
+            ? 18
+            : 15;
 
     let hit = false;
     for (const target of room.players.values()) {
@@ -2165,18 +1606,16 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
       const segZ = p.pos.z - prevZ;
       const segLenSq = segX * segX + segY * segY + segZ * segZ || 1;
       const t = clamp(
-        ((target.pos.x - prevX) * segX + (target.pos.y - prevY) * segY + (target.pos.z - prevZ) * segZ) / segLenSq,
+        ((target.pos.x - prevX) * segX + (target.pos.y - prevY) * segY + (target.pos.z - prevZ) * segZ) /
+          segLenSq,
         0,
         1,
       );
       const cx = prevX + segX * t;
       const cy = prevY + segY * t;
       const cz = prevZ + segZ * t;
-      const dist = Math.hypot(target.pos.x - cx, target.pos.y - cy, target.pos.z - cz);
-      if (dist <= hitRadius) {
-        if (p.kind === 'FLAK') {
-          transport.broadcast({ type: 'flak_burst', pos: { x: cx, y: cy, z: cz } });
-        }
+      if (Math.hypot(target.pos.x - cx, target.pos.y - cy, target.pos.z - cz) <= hitRadius) {
+        if (p.kind === 'FLAK') transport.broadcast({ type: 'flak_burst', pos: { x: cx, y: cy, z: cz } });
         applyPlayerDamage(
           room,
           transport,
@@ -2196,14 +1635,13 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     if (!hit) {
       for (const veh of room.vehicles.values()) {
         if (!veh.alive || veh.team === p.team) continue;
-        const dist = Math.hypot(veh.pos.x - p.pos.x, veh.pos.y + 1.8 - p.pos.y, veh.pos.z - p.pos.z);
-        if (dist <= 9.5) {
+        if (Math.hypot(veh.pos.x - p.pos.x, veh.pos.y + 1.8 - p.pos.y, veh.pos.z - p.pos.z) <= 10) {
           applyVehicleDamage(
             room,
             transport,
             veh,
             ownerPlayer,
-            p.kind === 'FLAK' ? 18 : p.kind === 'GAU8' ? 30 : 16,
+            p.kind === 'GAU8' ? 32 : p.kind === 'GAU12' ? 24 : 16,
             projWeapon,
             { ...p.pos },
           );
@@ -2213,76 +1651,34 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
       }
     }
 
-    if (!hit) {
-      for (let mi = room.missiles.length - 1; mi >= 0; mi--) {
-        const m = room.missiles[mi];
-        if (m.kind !== 'SAM' || m.team === p.team) continue;
-        const segX = p.pos.x - prevX;
-        const segY = p.pos.y - prevY;
-        const segZ = p.pos.z - prevZ;
-        const segLenSq = segX * segX + segY * segY + segZ * segZ || 1;
-        const t = clamp(
-          ((m.pos.x - prevX) * segX + (m.pos.y - prevY) * segY + (m.pos.z - prevZ) * segZ) / segLenSq,
-          0,
-          1,
-        );
-        const cx = prevX + segX * t;
-        const cy = prevY + segY * t;
-        const cz = prevZ + segZ * t;
-        const dist = Math.hypot(m.pos.x - cx, m.pos.y - cy, m.pos.z - cz);
-        if (dist <= 18) {
-          transport.broadcast({ type: 'explosion', pos: { x: cx, y: cy, z: cz }, scale: 1.5 });
-          if (ownerPlayer) {
-            ownerPlayer.score += 80;
-            transport.broadcast({
-              type: 'hit',
-              attackerId: ownerPlayer.id,
-              victimId: m.id,
-              damage: 100,
-              weapon: projWeapon,
-              pos: { x: cx, y: cy, z: cz },
-            });
-          }
-          room.missiles.splice(mi, 1);
+    if (!hit && p.kind !== 'FLAK') {
+      for (const fac of room.facilities.values()) {
+        if (fac.destroyed || fac.team === p.team) continue;
+        if (
+          Math.hypot(fac.x - p.pos.x, fac.z - p.pos.z) <= fac.radius &&
+          p.pos.y <= fac.y + 42
+        ) {
+          applyFacilityDamage(
+            room,
+            transport,
+            fac,
+            ownerPlayer,
+            p.kind === 'GAU8' ? 24 : p.kind === 'GAU12' ? 18 : 11,
+            projWeapon,
+            { ...p.pos },
+          );
           hit = true;
           break;
         }
       }
     }
 
-    if (!hit && p.kind !== 'FLAK') {
-      const enemyTeam: TeamId = p.team === 'BLUE' ? 'RED' : 'BLUE';
-      const enemyBase = enemyTeam === 'RED' ? RED_BASE_POS : BLUE_BASE_POS;
-      const distBase = Math.hypot(p.pos.x - (enemyBase.x + 15), p.pos.z - enemyBase.z);
-      const hitEnemyRunway = RUNWAYS.find(
-        (rw) =>
-          rw.team === enemyTeam &&
-          Math.abs(p.pos.x - rw.x) <= rw.halfWidth + 45 &&
-          Math.abs(p.pos.z - rw.z) <= rw.halfLen + 45 &&
-          p.pos.y <= rw.y + 28,
-      );
-      const hitBunker = distBase <= 95 && p.pos.y <= enemyBase.y + 38;
-      if (hitBunker || hitEnemyRunway) {
-        applyRunwayAndBaseDamage(
-          room,
-          transport,
-          enemyTeam,
-          ownerPlayer,
-          p.kind === 'GAU8' ? 20 : 10,
-          projWeapon,
-          { ...p.pos },
-          hitEnemyRunway?.id,
-          hitBunker,
-        );
-        hit = true;
-      }
-    }
-
-    if (hit || p.ttl <= 0 || p.pos.y < terrainHeightAt(p.pos.x, p.pos.z)) {
+    if (hit || p.ttl <= 0 || p.pos.y < terrainHeightAt(p.pos.x, p.pos.z, room.mapId)) {
       room.projectiles.splice(i, 1);
     }
   }
 
+  // Missiles
   const destroyedMissileIds = new Set<string>();
   for (let i = room.missiles.length - 1; i >= 0; i--) {
     const m = room.missiles[i];
@@ -2298,12 +1694,14 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     if (m.targetId) {
       const targetPlayer = room.players.get(m.targetId);
       const targetVehicle = room.vehicles.get(m.targetId);
+      const targetFacility = room.facilities.get(m.targetId);
       const targetMissile =
-        !targetPlayer && !targetVehicle
+        !targetPlayer && !targetVehicle && !targetFacility
           ? room.missiles.find(
               (other) => other.id === m.targetId && other.team !== m.team && !destroyedMissileIds.has(other.id),
             )
           : undefined;
+
       if (targetPlayer && targetPlayer.alive) {
         const relVec = {
           x: targetPlayer.pos.x - m.pos.x,
@@ -2313,7 +1711,6 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
         const dist = Math.max(1, vecLen(relVec));
         const losDir = { x: relVec.x / dist, y: relVec.y / dist, z: relVec.z / dist };
         const gimbalCos = m.seeker === 'IR' ? 0.56 : 0.45;
-
         if (vecDot(currentDir, losDir) < gimbalCos) {
           m.targetId = null;
         } else if (m.seeker === 'IR') {
@@ -2323,22 +1720,18 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
               f.ownerId === targetPlayer.id &&
               Math.hypot(f.pos.x - m.pos.x, f.pos.y - m.pos.y, f.pos.z - m.pos.z) < flareRange,
           );
-          if (decoyFlare) {
-            targetPos = decoyFlare.pos;
-            targetVel = decoyFlare.vel;
-          } else {
-            targetPos = targetPlayer.pos;
-            targetVel = targetPlayer.vel;
-          }
+          targetPos = decoyFlare ? decoyFlare.pos : targetPlayer.pos;
+          targetVel = decoyFlare ? decoyFlare.vel : targetPlayer.vel;
         } else {
           const tSpd = vecLen(targetPlayer.vel);
           const tVelDir =
-            tSpd > 5 ? { x: targetPlayer.vel.x / tSpd, y: targetPlayer.vel.y / tSpd, z: targetPlayer.vel.z / tSpd } : losDir;
+            tSpd > 5
+              ? { x: targetPlayer.vel.x / tSpd, y: targetPlayer.vel.y / tSpd, z: targetPlayer.vel.z / tSpd }
+              : losDir;
           const radialAlignment = Math.abs(vecDot(losDir, tVelDir));
-          const targetGroundH = Math.max(WATER_LEVEL, terrainHeightAt(targetPlayer.pos.x, targetPlayer.pos.z));
+          const targetGroundH = Math.max(WATER_LEVEL, terrainHeightAt(targetPlayer.pos.x, targetPlayer.pos.z, room.mapId));
           const targetAgl = targetPlayer.pos.y - targetGroundH;
           const isNotching = radialAlignment < 0.27 && targetAgl < 450;
-
           if (targetPlayer.stealthLowAlt || isNotching) {
             m.targetId = null;
           } else {
@@ -2359,44 +1752,22 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
         }
       } else if (targetVehicle && targetVehicle.alive) {
         targetPos = { x: targetVehicle.pos.x, y: targetVehicle.pos.y + 1.8, z: targetVehicle.pos.z };
+      } else if (targetFacility && !targetFacility.destroyed) {
+        targetPos = { x: targetFacility.x, y: targetFacility.y + 8, z: targetFacility.z };
       } else if (targetMissile) {
-        const relVec = {
-          x: targetMissile.pos.x - m.pos.x,
-          y: targetMissile.pos.y - m.pos.y,
-          z: targetMissile.pos.z - m.pos.z,
-        };
-        const dist = Math.max(1, vecLen(relVec));
-        const losDir = { x: relVec.x / dist, y: relVec.y / dist, z: relVec.z / dist };
-        const gimbalCos = m.seeker === 'IR' ? 0.56 : 0.45;
-        if (vecDot(currentDir, losDir) < gimbalCos) {
-          m.targetId = null;
-        } else {
-          targetPos = targetMissile.pos;
-          targetVel = targetMissile.vel;
-        }
+        targetPos = targetMissile.pos;
+        targetVel = targetMissile.vel;
       }
     }
 
     let turnEffort = 0;
     if (targetPos) {
-      const rVec = {
-        x: targetPos.x - m.pos.x,
-        y: targetPos.y - m.pos.y,
-        z: targetPos.z - m.pos.z,
-      };
+      const rVec = { x: targetPos.x - m.pos.x, y: targetPos.y - m.pos.y, z: targetPos.z - m.pos.z };
       const dist = Math.max(1, vecLen(rVec));
-      const vRel = {
-        x: targetVel.x - m.vel.x,
-        y: targetVel.y - m.vel.y,
-        z: targetVel.z - m.vel.z,
-      };
+      const vRel = { x: targetVel.x - m.vel.x, y: targetVel.y - m.vel.y, z: targetVel.z - m.vel.z };
       const losRate = vecCross(rVec, vRel);
       const invDistSq = 1 / (dist * dist);
-      const omega = {
-        x: losRate.x * invDistSq,
-        y: losRate.y * invDistSq,
-        z: losRate.z * invDistSq,
-      };
+      const omega = { x: losRate.x * invDistSq, y: losRate.y * invDistSq, z: losRate.z * invDistSq };
       const desiredLead = vecNorm({
         x: rVec.x / dist + (targetVel.x * Math.min(0.85, dist / Math.max(150, m.speed))) / dist,
         y: rVec.y / dist + (targetVel.y * Math.min(0.85, dist / Math.max(150, m.speed))) / dist,
@@ -2418,17 +1789,10 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
       turnEffort = Math.acos(clamp(vecDot(prevDir, currentDir), -1, 1)) / Math.max(0.001, dt);
     }
 
-    if (boosting) {
-      m.speed = Math.min(m.maxSpeed, m.speed + 95 * dt);
-    } else {
-      m.speed = Math.max(180, m.speed - (14 + turnEffort * 18) * dt);
-    }
-
-    m.vel = {
-      x: currentDir.x * m.speed,
-      y: currentDir.y * m.speed,
-      z: currentDir.z * m.speed,
-    };
+    m.speed = boosting
+      ? Math.min(m.maxSpeed, m.speed + 95 * dt)
+      : Math.max(180, m.speed - (14 + turnEffort * 18) * dt);
+    m.vel = { x: currentDir.x * m.speed, y: currentDir.y * m.speed, z: currentDir.z * m.speed };
     m.quat = quatFromForwardAndUp(currentDir);
     m.pos.x += m.vel.x * dt;
     m.pos.y += m.vel.y * dt;
@@ -2436,16 +1800,17 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
 
     const ownerPlayer = room.players.get(m.ownerId) || null;
     const ownerVehicle = room.vehicles.get(m.ownerId) || null;
-    const attackerCallsign = ownerPlayer?.callsign || ownerVehicle?.callsign || 'SAM-SITE';
-    const attackerTeam = ownerPlayer?.team || ownerVehicle?.team || m.team;
+    const ownerFacility = room.facilities.get(m.ownerId) || null;
+    const attackerCallsign =
+      ownerPlayer?.callsign || ownerVehicle?.callsign || ownerFacility?.labelKo || 'SAM-SITE';
+    const attackerTeam = ownerPlayer?.team || ownerVehicle?.team || ownerFacility?.team || m.team;
     const weaponName: Exclude<WeaponName, 'TERRAIN'> = m.kind;
 
     let detonated = false;
     for (const target of room.players.values()) {
       if (!target.alive || target.id === m.ownerId || target.team === m.team) continue;
       if (m.seeker === 'RADAR' && target.stealthLowAlt && !m.targetId) continue;
-      const dist = Math.hypot(target.pos.x - m.pos.x, target.pos.y - m.pos.y, target.pos.z - m.pos.z);
-      if (dist <= 22) {
+      if (Math.hypot(target.pos.x - m.pos.x, target.pos.y - m.pos.y, target.pos.z - m.pos.z) <= 23) {
         transport.broadcast({ type: 'explosion', pos: { ...m.pos }, scale: 1.9 });
         applyPlayerDamage(
           room,
@@ -2466,8 +1831,7 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     if (!detonated) {
       for (const veh of room.vehicles.values()) {
         if (!veh.alive || veh.team === m.team) continue;
-        const dist = Math.hypot(veh.pos.x - m.pos.x, veh.pos.y + 1.8 - m.pos.y, veh.pos.z - m.pos.z);
-        if (dist <= 16) {
+        if (Math.hypot(veh.pos.x - m.pos.x, veh.pos.y + 1.8 - m.pos.y, veh.pos.z - m.pos.z) <= 16) {
           transport.broadcast({ type: 'explosion', pos: { ...m.pos }, scale: 1.9 });
           applyVehicleDamage(room, transport, veh, ownerPlayer, 95, weaponName, { ...m.pos });
           detonated = true;
@@ -2478,11 +1842,9 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
 
     if (!detonated && m.kind !== 'SAM') {
       for (const other of room.missiles) {
-        if (other.kind !== 'SAM' || other.team === m.team || other.id === m.id || destroyedMissileIds.has(other.id)) {
+        if (other.kind !== 'SAM' || other.team === m.team || other.id === m.id || destroyedMissileIds.has(other.id))
           continue;
-        }
-        const dist = Math.hypot(other.pos.x - m.pos.x, other.pos.y - m.pos.y, other.pos.z - m.pos.z);
-        if (dist <= 26) {
+        if (Math.hypot(other.pos.x - m.pos.x, other.pos.y - m.pos.y, other.pos.z - m.pos.z) <= 26) {
           transport.broadcast({ type: 'explosion', pos: { ...other.pos }, scale: 1.7 });
           if (ownerPlayer) {
             ownerPlayer.score += 80;
@@ -2502,33 +1864,10 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
       }
     }
 
-    if (detonated || m.ttl <= 0 || m.pos.y < terrainHeightAt(m.pos.x, m.pos.z)) {
-      if (!detonated && m.pos.y < terrainHeightAt(m.pos.x, m.pos.z)) {
+    const gndY = terrainHeightAt(m.pos.x, m.pos.z, room.mapId);
+    if (detonated || m.ttl <= 0 || m.pos.y < gndY) {
+      if (!detonated && m.pos.y < gndY) {
         transport.broadcast({ type: 'explosion', pos: { ...m.pos }, scale: 1.3 });
-        if (m.kind !== 'SAM') {
-          const enemyTeam: TeamId = m.team === 'BLUE' ? 'RED' : 'BLUE';
-          const enemyBase = enemyTeam === 'RED' ? RED_BASE_POS : BLUE_BASE_POS;
-          const hitRw = RUNWAYS.find(
-            (rw) =>
-              rw.team === enemyTeam &&
-              Math.abs(m.pos.x - rw.x) <= rw.halfWidth + 55 &&
-              Math.abs(m.pos.z - rw.z) <= rw.halfLen + 55,
-          );
-          const hitBunker = Math.hypot(m.pos.x - (enemyBase.x + 15), m.pos.z - enemyBase.z) <= 115;
-          if (hitBunker || hitRw) {
-            applyRunwayAndBaseDamage(
-              room,
-              transport,
-              enemyTeam,
-              ownerPlayer,
-              55,
-              weaponName,
-              { ...m.pos },
-              hitRw?.id,
-              hitBunker,
-            );
-          }
-        }
       }
       destroyedMissileIds.add(m.id);
     }
@@ -2537,42 +1876,52 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     room.missiles = room.missiles.filter((m) => !destroyedMissileIds.has(m.id));
   }
 
+  // Bombs & Standoff Air-to-Ground Missiles
   for (let i = room.bombs.length - 1; i >= 0; i--) {
     const b = room.bombs[i];
     b.ttl -= dt;
     b.elapsed += dt;
     const enemyTeam: TeamId = b.team === 'BLUE' ? 'RED' : 'BLUE';
-    const enemyBase = enemyTeam === 'RED' ? RED_BASE_POS : BLUE_BASE_POS;
-    const isStandoff = b.kind === 'AGM-65' || b.kind === 'AGM-86' || b.kind === 'TAURUS';
+    const standoff = isStandoffBomb(b.kind);
 
-    if (isStandoff) {
-      let targetPt: Vec3 = { x: enemyBase.x + 15, y: enemyBase.y + 8, z: enemyBase.z };
+    if (standoff) {
+      let targetPt: Vec3 = { x: 0, y: 12, z: enemyTeam === 'RED' ? -5200 : 5200 };
       const curDir = vecNorm(b.vel);
+
       if (b.targetId) {
         const lockedVeh = room.vehicles.get(b.targetId);
+        const lockedFac = room.facilities.get(b.targetId);
         if (lockedVeh && lockedVeh.alive) {
           targetPt = { x: lockedVeh.pos.x, y: lockedVeh.pos.y + 1.5, z: lockedVeh.pos.z };
+        } else if (lockedFac && !lockedFac.destroyed) {
+          targetPt = { x: lockedFac.x, y: lockedFac.y + 6, z: lockedFac.z };
         }
       } else {
-        let bestVehDist = b.kind === 'AGM-65' ? 1900 : 3200;
+        let bestDist = b.kind === 'AGM-65' ? 2200 : 5500;
+        for (const fac of room.facilities.values()) {
+          if (fac.destroyed || fac.team !== enemyTeam) continue;
+          const rel = { x: fac.x - b.pos.x, y: fac.y - b.pos.y, z: fac.z - b.pos.z };
+          const d = Math.hypot(rel.x, rel.y, rel.z);
+          if (d < bestDist && vecDot(curDir, vecNorm(rel)) > 0.5) {
+            bestDist = d;
+            targetPt = { x: fac.x, y: fac.y + 5, z: fac.z };
+          }
+        }
         for (const veh of room.vehicles.values()) {
           if (!veh.alive || veh.team !== enemyTeam) continue;
           const rel = { x: veh.pos.x - b.pos.x, y: veh.pos.y - b.pos.y, z: veh.pos.z - b.pos.z };
           const d = Math.hypot(rel.x, rel.y, rel.z);
-          if (d < bestVehDist && vecDot(curDir, vecNorm(rel)) > 0.55) {
-            bestVehDist = d;
+          if (d < bestDist && vecDot(curDir, vecNorm(rel)) > 0.55) {
+            bestDist = d;
             targetPt = { x: veh.pos.x, y: veh.pos.y + 1.5, z: veh.pos.z };
           }
         }
       }
-      const maxSpd = b.kind === 'AGM-65' ? 410 : 445;
-      b.speed = Math.min(maxSpd, b.speed + 95 * dt);
-      const wantDir = vecNorm({
-        x: targetPt.x - b.pos.x,
-        y: targetPt.y - b.pos.y,
-        z: targetPt.z - b.pos.z,
-      });
-      const steer = vecDot(curDir, wantDir) > 0.5 ? Math.min(1, 2.8 * dt) : 0;
+
+      const maxSpd = b.kind === 'KH-31' ? 520 : b.kind === 'AGM-86' || b.kind === 'TAURUS' ? 450 : 415;
+      b.speed = Math.min(maxSpd, b.speed + 100 * dt);
+      const wantDir = vecNorm({ x: targetPt.x - b.pos.x, y: targetPt.y - b.pos.y, z: targetPt.z - b.pos.z });
+      const steer = vecDot(curDir, wantDir) > 0.45 ? Math.min(1, 3.0 * dt) : 0;
       const newDir = vecNorm({
         x: curDir.x + (wantDir.x - curDir.x) * steer,
         y: curDir.y + (wantDir.y - curDir.y) * steer,
@@ -2592,67 +1941,64 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     b.pos.z += b.vel.z * dt;
     b.quat = quatFromForwardAndUp(vecNorm(b.vel));
 
-    const distToEnemyBase = Math.hypot(b.pos.x - (enemyBase.x + 15), b.pos.z - enemyBase.z);
-    const groundY = Math.max(WATER_LEVEL, terrainHeightAt(b.pos.x, b.pos.z));
-    const hitBaseBuilding = distToEnemyBase < 105 && b.pos.y <= enemyBase.y + 22;
-    const hitGround = b.pos.y <= groundY + 1.6;
+    const groundY = Math.max(WATER_LEVEL, terrainHeightAt(b.pos.x, b.pos.z, room.mapId));
+    let hitFac: ServerFacility | null = null;
+    for (const fac of room.facilities.values()) {
+      if (fac.destroyed || fac.team !== enemyTeam) continue;
+      if (
+        Math.hypot(fac.x - b.pos.x, fac.z - b.pos.z) <= fac.radius + 20 &&
+        b.pos.y <= fac.y + 26
+      ) {
+        hitFac = fac;
+        break;
+      }
+    }
 
-    if (hitGround || hitBaseBuilding || b.ttl <= 0) {
-      const armed = isStandoff || b.elapsed >= 0.42;
+    if (b.pos.y <= groundY + 1.6 || hitFac || b.ttl <= 0) {
+      const armed = standoff || b.elapsed >= 0.42;
       const ownerPlayer = room.players.get(b.ownerId) || null;
       if (armed) {
         transport.broadcast({
           type: 'explosion',
           pos: { ...b.pos },
-          scale: b.kind === 'AGM-86' || b.kind === 'TAURUS' ? 5.2 : 4.5,
+          scale: b.kind === 'AGM-86' || b.kind === 'TAURUS' ? 5.2 : 4.4,
         });
 
-        const hitRunway = RUNWAYS.find(
-          (rw) =>
-            rw.team === enemyTeam &&
-            Math.abs(b.pos.x - rw.x) <= rw.halfWidth + 80 &&
-            Math.abs(b.pos.z - rw.z) <= rw.halfLen + 80,
-        );
         const baseDmg =
           b.kind === 'AGM-86' || b.kind === 'TAURUS'
-            ? 360
-            : b.kind === 'AGM-65'
-              ? 310
-              : b.kind === 'AASM'
-                ? 285
-                : b.kind === 'FAB-250'
-                  ? 255
+            ? 380
+            : b.kind === 'EXOCET' || b.kind === 'KH-31'
+              ? 350
+              : b.kind === 'AGM-65' || b.kind === 'HARM' || b.kind === 'JDAM' || b.kind === 'KAB-500'
+                ? 315
+                : b.kind === 'AASM' || b.kind === 'PAVEWAY'
+                  ? 290
                   : 265;
-        const hitBunker = distToEnemyBase <= 165;
-        if (hitBunker || hitRunway) {
-          applyRunwayAndBaseDamage(
-            room,
-            transport,
-            enemyTeam,
-            ownerPlayer,
-            baseDmg,
-            b.kind,
-            { ...b.pos },
-            hitRunway?.id,
-            hitBunker,
-          );
+
+        // Splash damage to all enemy facilities within blast radius
+        for (const fac of room.facilities.values()) {
+          if (fac.destroyed || fac.team !== enemyTeam) continue;
+          const d = Math.hypot(fac.x - b.pos.x, fac.z - b.pos.z);
+          if (d <= fac.radius + 115) {
+            const falloff = d <= fac.radius ? 1.0 : Math.max(0.35, 1 - (d - fac.radius) / 140);
+            applyFacilityDamage(room, transport, fac, ownerPlayer, baseDmg * falloff, b.kind, { ...b.pos });
+          }
         }
 
         for (const veh of room.vehicles.values()) {
           if (!veh.alive || veh.team === b.team) continue;
           const d = Math.hypot(veh.pos.x - b.pos.x, veh.pos.y - b.pos.y, veh.pos.z - b.pos.z);
-          if (d <= 85) {
-            const splash = Math.round(
-              (b.kind === 'AGM-86' || b.kind === 'TAURUS' ? 260 : b.kind === 'AGM-65' ? 220 : 180) * (1 - d / 95),
-            );
+          if (d <= 90) {
+            const splash = Math.round(240 * (1 - d / 100));
             applyVehicleDamage(room, transport, veh, ownerPlayer, splash, b.kind, { ...b.pos });
           }
         }
+
         for (const target of room.players.values()) {
           if (!target.alive || target.team === b.team) continue;
           const d = Math.hypot(target.pos.x - b.pos.x, target.pos.y - b.pos.y, target.pos.z - b.pos.z);
-          if (d <= 75) {
-            const splash = Math.round(160 * (1 - d / 88));
+          if (d <= 78) {
+            const splash = Math.round(165 * (1 - d / 90));
             applyPlayerDamage(
               room,
               transport,
@@ -2669,15 +2015,11 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
       } else {
         transport.broadcast({ type: 'flak_burst', pos: { ...b.pos } });
       }
-
       room.bombs.splice(i, 1);
     }
   }
 
-  transport.broadcast({
-    type: 'state',
-    state: buildStatePayload(room),
-  });
+  transport.broadcast({ type: 'state', state: buildStatePayload(room) });
 }
 
 export function handleRoomMessage(
@@ -2695,10 +2037,10 @@ export function handleRoomMessage(
     if (msg.fillBots !== undefined) room.fillBots = Boolean(msg.fillBots);
     room.botAssignmentMode = msg.botAssignmentMode === 'MANUAL' ? 'MANUAL' : 'RANDOM';
     if (Array.isArray(msg.botUnitsBlue) && msg.botUnitsBlue.length > 0) {
-      room.botUnitsBlue = msg.botUnitsBlue.slice(0, 4).map((u) => normalizeFlyableUnitType(u));
+      room.botUnitsBlue = msg.botUnitsBlue.slice(0, 6).map((u) => normalizeFlyableUnitType(u));
     }
     if (Array.isArray(msg.botUnitsRed) && msg.botUnitsRed.length > 0) {
-      room.botUnitsRed = msg.botUnitsRed.slice(0, 4).map((u) => normalizeFlyableUnitType(u));
+      room.botUnitsRed = msg.botUnitsRed.slice(0, 6).map((u) => normalizeFlyableUnitType(u));
     }
     for (const [id, p] of room.players) {
       if (p.isBot) room.players.delete(id);
@@ -2709,9 +2051,7 @@ export function handleRoomMessage(
 
   if (msg.type === 'switch_unit') {
     const nextUnit = normalizeUnitType(msg.unitType);
-    if (msg.runwayIndex !== undefined) {
-      player.runwayIndex = Number(msg.runwayIndex) || 0;
-    }
+    if (msg.runwayIndex !== undefined) player.runwayIndex = Number(msg.runwayIndex) || 0;
     assignPlayerUnitLoadout(player, nextUnit, msg.loadoutId);
     player.alive = true;
     player.onGround = true;
@@ -2723,14 +2063,22 @@ export function handleRoomMessage(
 
     if (nextUnit === 'AA_VEHICLE') {
       player.groundedByRunway = false;
-      const aaPose = getAaSpawnPose(player.team, Math.floor(Math.random() * 4));
+      const aaPose = getAaSpawnPose(player.team, Math.floor(Math.random() * 4), room.mapId);
       player.pos = aaPose.pos;
       player.heading = aaPose.heading;
       player.turretYaw = 0;
       player.turretPitch = 0.25;
     } else {
-      const airPose = getRunwaySpawnPose(player.team, player.runwayIndex, Math.floor(Math.random() * 3), room.runwayHp);
-      player.groundedByRunway = airPose.allDestroyed;
+      const flightSpec = getAircraftFlightSpecs(nextUnit);
+      const airPose = getRunwaySpawnPose(
+        player.team,
+        player.runwayIndex,
+        Math.floor(Math.random() * 3),
+        room.runwayHp,
+        room.mapId,
+        nextUnit,
+      );
+      player.groundedByRunway = airPose.allDestroyed && !flightSpec.vtolCapable;
       player.pos = airPose.pos;
       player.quat = airPose.quat;
     }
@@ -2740,6 +2088,7 @@ export function handleRoomMessage(
       playerId: player.id,
       roomId: room.roomId,
       mode: room.mode,
+      mapId: room.mapId,
       team: player.team,
       unitType: player.unitType,
       loadoutId: player.loadoutId,
@@ -2753,7 +2102,9 @@ export function handleRoomMessage(
   if (msg.type === 'restart_match') {
     room.blueBaseHp = MAX_BASE_HP;
     room.redBaseHp = MAX_BASE_HP;
-    room.runwayHp = createInitialRunwayHp();
+    room.runwayHp = createInitialRunwayHp(room.mapId);
+    room.blueWarPoints = 0;
+    room.redWarPoints = 0;
     room.matchWinner = null;
     room.blueScore = 0;
     room.redScore = 0;
@@ -2764,6 +2115,7 @@ export function handleRoomMessage(
     room.chaff = [];
     room.killFeed = [];
     room.shootdownLog = [];
+    seedFacilitiesAndSectors(room);
     seedRoomVehicles(room);
 
     let idx = 0;
@@ -2782,7 +2134,7 @@ export function handleRoomMessage(
         assignPlayerUnitLoadout(p, p.unitType, p.loadoutId);
       }
       if (p.unitType === 'AA_VEHICLE') {
-        const aaPose = getAaSpawnPose(p.team, idx++);
+        const aaPose = getAaSpawnPose(p.team, idx++, room.mapId);
         p.pos = aaPose.pos;
         p.heading = aaPose.heading;
         p.speed = 0;
@@ -2790,12 +2142,12 @@ export function handleRoomMessage(
         p.gearDown = false;
       } else {
         const pose = p.isBot
-          ? getAirSpawnPose(p.team, p.unitType, idx++, room.runwayHp)
-          : getRunwaySpawnPose(p.team, p.runwayIndex, idx++, room.runwayHp);
+          ? getAirSpawnPose(p.team, p.unitType, idx++, room.runwayHp, room.mapId)
+          : getRunwaySpawnPose(p.team, p.runwayIndex, idx++, room.runwayHp, room.mapId, p.unitType);
         p.pos = pose.pos;
         p.quat = pose.quat;
         p.vel = pose.vel;
-        p.speed = p.isBot ? getUnitSpec(p.unitType, p.loadoutId).cruiseSpeed : 0;
+        p.speed = p.isBot ? getUnitLoadoutSummary(p.unitType, p.loadoutId).cruiseSpeed : 0;
         p.onGround = !p.isBot;
         p.gearDown = !p.isBot;
       }
@@ -2805,6 +2157,7 @@ export function handleRoomMessage(
           playerId: p.id,
           roomId: room.roomId,
           mode: room.mode,
+          mapId: room.mapId,
           team: p.team,
           unitType: p.unitType,
           loadoutId: p.loadoutId,
@@ -2825,10 +2178,13 @@ export function handleRoomMessage(
       y: clamp(Number(msg.pos?.y) || 20, -30, MAX_ALTITUDE + 200),
       z: clamp(Number(msg.pos?.z) || 0, -ARENA_RADIUS - 200, ARENA_RADIUS + 200),
     };
-    const rwInfo = isOverRunway(reqPos.x, reqPos.z);
+    const flightSpec = getAircraftFlightSpecs(player.unitType);
+    const rwInfo = isOverRunway(reqPos.x, reqPos.z, room.mapId);
     const rwDead = rwInfo.runwayId ? (room.runwayHp[rwInfo.runwayId] ?? 0) <= 0 : false;
-    const allDead = pickIntactRunway(player.team, player.runwayIndex, room.runwayHp).allDestroyed;
-    const blockTakeoff = player.onGround && !reqOnGround && (rwDead || allDead);
+    const allDead = pickIntactRunway(player.team, player.runwayIndex, room.runwayHp, room.mapId, player.unitType)
+      .allDestroyed;
+    const blockTakeoff =
+      !flightSpec.vtolCapable && player.onGround && !reqOnGround && (rwDead || allDead);
 
     if (blockTakeoff) {
       player.onGround = true;
@@ -2850,11 +2206,15 @@ export function handleRoomMessage(
       y: Number(msg.vel?.y) || 0,
       z: Number(msg.vel?.z) || 0,
     };
-    player.speed = clamp(Number(msg.speed) || 0, 0, 520);
+    player.speed = clamp(Number(msg.speed) || 0, 0, 560);
     player.throttle = clamp(Number(msg.throttle) || 0, 0, 1);
     player.afterburner = Boolean(msg.afterburner);
     player.onGround = reqOnGround;
     player.gearDown = Boolean(msg.gearDown);
+    player.vtolHover = Boolean(msg.vtolHover) && flightSpec.vtolCapable;
+    if (Number.isFinite(msg.wingSweep)) {
+      player.wingSweep = clamp(Number(msg.wingSweep), 0, 1);
+    }
     if (!player.refueling && Number.isFinite(msg.fuel)) {
       player.fuel = clamp(Number(msg.fuel), 0, player.maxFuel);
     }
@@ -2872,7 +2232,7 @@ export function handleRoomMessage(
     if (!player.alive || player.unitType !== 'AA_VEHICLE') return;
     const x = clamp(Number(msg.pos?.x) || 0, -ARENA_RADIUS, ARENA_RADIUS);
     const z = clamp(Number(msg.pos?.z) || 0, -ARENA_RADIUS, ARENA_RADIUS);
-    const y = Math.max(WATER_LEVEL + 0.5, terrainHeightAt(x, z));
+    const y = Math.max(WATER_LEVEL + 0.5, terrainHeightAt(x, z, room.mapId));
     player.pos = { x, y, z };
     player.heading = Number(msg.heading) || 0;
     player.turretYaw = Number(msg.turretYaw) || 0;
@@ -2890,15 +2250,8 @@ export function handleRoomMessage(
   if (msg.type === 'fire_cannon') {
     if (!player.alive || room.matchWinner) return;
     const dir = vecNorm(msg.dir);
-    const kind: Exclude<ProjectileKind, 'FLAK'> =
-      msg.kind === 'GAU8' ||
-      msg.kind === 'GSH30' ||
-      msg.kind === 'GSH23' ||
-      msg.kind === 'BK27' ||
-      msg.kind === 'GIAT30'
-        ? msg.kind
-        : 'CANNON';
-    const muzzleVel = kind === 'GAU8' ? 840 : kind === 'BK27' || kind === 'GIAT30' ? 810 : 780;
+    const kind = getCannonKindForUnit(player.unitType);
+    const muzzleVel = kind === 'GAU8' ? 840 : kind === 'GAU12' || kind === 'BK27' || kind === 'GIAT30' ? 810 : 780;
     room.projectiles.push({
       id: uid('prj'),
       ownerId: player.id,
@@ -2924,11 +2277,7 @@ export function handleRoomMessage(
       team: player.team,
       kind: 'FLAK',
       pos: { ...msg.muzzlePos },
-      vel: {
-        x: dir.x * 710,
-        y: dir.y * 710,
-        z: dir.z * 710,
-      },
+      vel: { x: dir.x * 710, y: dir.y * 710, z: dir.z * 710 },
       ttl: 2.2,
     });
     return;
@@ -2936,11 +2285,9 @@ export function handleRoomMessage(
 
   if (msg.type === 'fire_bomb') {
     const preset = getLoadoutPreset(player.unitType, player.loadoutId);
-    if (!player.alive || !preset.bombKind || player.bombs <= 0 || room.matchWinner) {
-      return;
-    }
+    if (!player.alive || !preset.bombKind || player.bombs <= 0 || room.matchWinner) return;
     const bombKind: BombKind = preset.bombKind;
-    const isStandoff = bombKind === 'AGM-65' || bombKind === 'AGM-86' || bombKind === 'TAURUS';
+    const standoff = isStandoffBomb(bombKind);
     player.bombs -= 1;
     room.bombs.push({
       id: uid('bmb'),
@@ -2950,9 +2297,9 @@ export function handleRoomMessage(
       pos: { ...msg.pos },
       vel: { ...msg.vel },
       quat: { ...msg.quat },
-      speed: isStandoff ? Math.max(255, vecLen(msg.vel)) : 0,
+      speed: standoff ? Math.max(265, vecLen(msg.vel)) : 0,
       elapsed: 0,
-      ttl: isStandoff ? 28 : 24,
+      ttl: standoff ? 28 : 24,
       targetId: msg.targetId ?? null,
     });
     return;
@@ -2974,30 +2321,8 @@ export function handleRoomMessage(
     }
 
     const forward = rotateVecByQuat({ x: 0, y: 0, z: -1 }, msg.quat);
-    const startSpeed =
-      seeker === 'RADAR' ? Math.max(380, player.speed + 180) : Math.max(330, player.speed + 140);
-    const maxSpeed =
-      fireKind === 'R-33'
-        ? 650
-        : fireKind === 'METEOR'
-          ? 635
-          : fireKind === 'R-77'
-            ? 585
-            : fireKind === 'R-40TD'
-              ? 520
-              : seeker === 'RADAR'
-                ? 560
-                : 485;
-    const maxTurnRate =
-      fireKind === 'AIM-9X' || fireKind === 'R-73' || fireKind === 'IRIS-T' || fireKind === 'MICA-IR'
-        ? 4.4
-        : fireKind === 'R-33'
-          ? 2.4
-          : fireKind === 'METEOR'
-            ? 3.5
-            : 3.3;
-    const dmg = fireKind === 'R-33' ? 80 : seeker === 'RADAR' ? 74 : 68;
-    const maxTtl = fireKind === 'R-33' || fireKind === 'METEOR' ? 15.0 : seeker === 'RADAR' ? 12.0 : 8.5;
+    const bal = getMissileBallistics(fireKind, seeker);
+    const startSpeed = Math.max(330, player.speed + bal.startBonus);
 
     room.missiles.push({
       id: uid('msl'),
@@ -3008,18 +2333,14 @@ export function handleRoomMessage(
       targetId: msg.targetId,
       pos: { ...msg.launchPos },
       quat: { ...msg.quat },
-      vel: {
-        x: forward.x * startSpeed,
-        y: forward.y * startSpeed,
-        z: forward.z * startSpeed,
-      },
+      vel: { x: forward.x * startSpeed, y: forward.y * startSpeed, z: forward.z * startSpeed },
       speed: startSpeed,
-      maxSpeed,
-      maxTurnRate,
-      boostTime: fireKind === 'METEOR' ? 4.2 : seeker === 'RADAR' ? 3.2 : 2.5,
-      damage: dmg,
-      ttl: maxTtl,
-      maxTtl,
+      maxSpeed: bal.maxSpeed,
+      maxTurnRate: bal.maxTurnRate,
+      boostTime: bal.boostTime,
+      damage: bal.damage,
+      ttl: bal.maxTtl,
+      maxTtl: bal.maxTtl,
     });
 
     if (msg.targetId) {
@@ -3041,26 +2362,14 @@ export function handleRoomMessage(
   if (msg.type === 'deploy_flare') {
     if (!player.alive || player.flares <= 0) return;
     player.flares -= 1;
-    room.flares.push({
-      id: uid('flr'),
-      ownerId: player.id,
-      pos: { ...msg.pos },
-      vel: { ...msg.vel },
-      ttl: 3.5,
-    });
+    room.flares.push({ id: uid('flr'), ownerId: player.id, pos: { ...msg.pos }, vel: { ...msg.vel }, ttl: 3.5 });
     return;
   }
 
   if (msg.type === 'deploy_chaff') {
     if (!player.alive || player.chaff <= 0) return;
     player.chaff -= 1;
-    room.chaff.push({
-      id: uid('chf'),
-      ownerId: player.id,
-      pos: { ...msg.pos },
-      vel: { ...msg.vel },
-      ttl: 4.5,
-    });
+    room.chaff.push({ id: uid('chf'), ownerId: player.id, pos: { ...msg.pos }, vel: { ...msg.vel }, ttl: 4.5 });
     return;
   }
 
@@ -3090,10 +2399,10 @@ export function joinPlayerToRoom(
     room.botAssignmentMode = msg.botAssignmentMode === 'MANUAL' ? 'MANUAL' : 'RANDOM';
   }
   if (Array.isArray(msg.botUnitsBlue) && msg.botUnitsBlue.length > 0) {
-    room.botUnitsBlue = msg.botUnitsBlue.slice(0, 4).map((u) => normalizeFlyableUnitType(u));
+    room.botUnitsBlue = msg.botUnitsBlue.slice(0, 6).map((u) => normalizeFlyableUnitType(u));
   }
   if (Array.isArray(msg.botUnitsRed) && msg.botUnitsRed.length > 0) {
-    room.botUnitsRed = msg.botUnitsRed.slice(0, 4).map((u) => normalizeFlyableUnitType(u));
+    room.botUnitsRed = msg.botUnitsRed.slice(0, 6).map((u) => normalizeFlyableUnitType(u));
   }
 
   const playersList = Array.from(room.players.values()).filter((p) => !p.isBot);
@@ -3109,28 +2418,41 @@ export function joinPlayerToRoom(
       .replace(/[^A-Z0-9_-]/g, '')
       .slice(0, 14) || 'FALCON-1';
 
-  const airPose = getRunwaySpawnPose(assignedTeam, runwayIndex, playersList.length, room.runwayHp);
-  const aaPose = getAaSpawnPose(assignedTeam, playersList.length);
-  const spec = getUnitSpec(unitType, msg.loadoutId);
+  const airPose = getRunwaySpawnPose(
+    assignedTeam,
+    runwayIndex,
+    playersList.length,
+    room.runwayHp,
+    room.mapId,
+    unitType,
+  );
+  const aaPose = getAaSpawnPose(assignedTeam, playersList.length, room.mapId);
+  const summary = getUnitLoadoutSummary(unitType, msg.loadoutId);
+  const flightSpec = getAircraftFlightSpecs(unitType);
 
   const player: ServerPlayer = {
     id: uid('ply'),
     callsign,
     team: assignedTeam,
     unitType,
-    loadoutId: spec.loadoutId,
+    loadoutId: summary.loadoutId,
+    aiRole: summary.aiRole,
     isBot: false,
     alive: true,
     onGround: true,
     gearDown: unitType !== 'AA_VEHICLE',
+    vtolHover: false,
+    wingSweep: 0,
     stealthLowAlt: false,
     refueling: false,
-    groundedByRunway: unitType !== 'AA_VEHICLE' && airPose.allDestroyed,
+    awacsLinked: false,
+    carrierArrested: false,
+    groundedByRunway: unitType !== 'AA_VEHICLE' && airPose.allDestroyed && !flightSpec.vtolCapable,
     respawnTimer: 0,
-    hp: spec.maxHp,
-    maxHp: spec.maxHp,
-    fuel: spec.maxFuel,
-    maxFuel: spec.maxFuel,
+    hp: summary.maxHp,
+    maxHp: summary.maxHp,
+    fuel: summary.maxFuel,
+    maxFuel: summary.maxFuel,
     gLoad: 1.0,
     pos: unitType === 'AA_VEHICLE' ? aaPose.pos : airPose.pos,
     quat: airPose.quat,
@@ -3138,16 +2460,16 @@ export function joinPlayerToRoom(
     speed: 0,
     throttle: 0,
     afterburner: false,
-    missiles: spec.maxMissiles,
-    maxMissiles: spec.maxMissiles,
-    radarMissiles: spec.maxRadarMissiles,
-    maxRadarMissiles: spec.maxRadarMissiles,
-    bombs: spec.maxBombs,
-    maxBombs: spec.maxBombs,
-    flares: spec.maxFlares,
-    maxFlares: spec.maxFlares,
-    chaff: spec.maxChaff,
-    maxChaff: spec.maxChaff,
+    missiles: summary.maxMissiles,
+    maxMissiles: summary.maxMissiles,
+    radarMissiles: summary.maxRadarMissiles,
+    maxRadarMissiles: summary.maxRadarMissiles,
+    bombs: summary.maxBombs,
+    maxBombs: summary.maxBombs,
+    flares: summary.maxFlares,
+    maxFlares: summary.maxFlares,
+    chaff: summary.maxChaff,
+    maxChaff: summary.maxChaff,
     kills: 0,
     deaths: 0,
     score: 0,
@@ -3181,6 +2503,7 @@ export function joinPlayerToRoom(
     playerId: player.id,
     roomId: room.roomId,
     mode: room.mode,
+    mapId: room.mapId,
     team: player.team,
     unitType: player.unitType,
     loadoutId: player.loadoutId,

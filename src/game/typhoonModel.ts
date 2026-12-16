@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import type { TeamId } from '../shared/protocol';
+import {
+  addDetailedCockpitAssembly,
+  addWingtipNavLights,
+  createDetailedBombMesh,
+  createFeatheredNozzleGroup,
+} from './aircraftPartHelpers';
 
 export interface TyphoonRig {
   root: THREE.Group;
@@ -17,6 +23,7 @@ export interface TyphoonRig {
   leftMainGearPivot: THREE.Group;
   rightMainGearPivot: THREE.Group;
   missileMeshes: THREE.Group[];
+  bombMeshes: THREE.Group[];
   leftWingtipLocal: THREE.Vector3;
   rightWingtipLocal: THREE.Vector3;
   muzzleLocal: THREE.Vector3;
@@ -103,18 +110,11 @@ export function createTyphoonModel(
   const darkMetalMat = track(
     new THREE.MeshStandardMaterial({ color: 0x1c222b, roughness: 0.24, metalness: 0.86 }),
   );
+  const titaniumMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.28, metalness: 0.84 }),
+  );
   const accentMat = track(
     new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.42, metalness: 0.3 }),
-  );
-  const canopyMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: 0xbfe2f4,
-      roughness: 0.08,
-      metalness: 0.14,
-      transparent: true,
-      opacity: 0.46,
-      transmission: isSoftwareGl ? 0 : 0.35,
-    }),
   );
 
   // Main fuselage
@@ -164,10 +164,7 @@ export function createTyphoonModel(
   const coreGeo = track(new THREE.ConeGeometry(0.21, 1.8, 10).rotateX(Math.PI / 2).translate(0, 0, 0.9));
 
   for (const s of [-1, 1]) {
-    const noz = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(0.39, 0.33, 0.9, 14).rotateX(Math.PI / 2)),
-      darkMetalMat,
-    );
+    const noz = createFeatheredNozzleGroup(0.39, 0.92, track, darkMetalMat, titaniumMat);
     noz.position.set(s * 0.38, 0.06, 4.7);
     const ab = new THREE.Mesh(coneGeo, abMat);
     ab.position.set(s * 0.38, 0.06, 5.15);
@@ -178,27 +175,18 @@ export function createTyphoonModel(
     afterburnerCores.push(core);
   }
 
-  // Canopy & Pilot
-  const pilotGroup = new THREE.Group();
-  const seat = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.45, 0.72, 0.45)),
-    track(new THREE.MeshStandardMaterial({ color: 0x1e252e, roughness: 0.7 })),
+  // Framed HUD Canopy & Pilot
+  const { canopyMesh, pilotGroup } = addDetailedCockpitAssembly(
+    {
+      root,
+      center: [0, 0.68, -3.55],
+      length: 2.75,
+      width: 0.84,
+      height: 0.68,
+      isSoftwareGl,
+    },
+    track,
   );
-  seat.position.set(0, 0.56, -3.45);
-  const helmet = new THREE.Mesh(
-    track(new THREE.SphereGeometry(0.18, 12, 10)),
-    track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25 })),
-  );
-  helmet.position.set(0, 0.95, -3.55);
-  const visor = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 0.12, 0.14)), darkMetalMat);
-  visor.position.set(0, 0.95, -3.68);
-  pilotGroup.add(seat, helmet, visor);
-  root.add(pilotGroup);
-
-  const canopyMesh = new THREE.Mesh(track(new THREE.SphereGeometry(0.54, 16, 12)), canopyMat);
-  canopyMesh.scale.set(0.84, 0.85, 2.75);
-  canopyMesh.position.set(0, 0.74, -3.55);
-  root.add(canopyMesh);
 
   // Signature Eurofighter nose-mounted foreplane canards (far forward ahead of cockpit!)
   const canardShape = new THREE.Shape();
@@ -241,6 +229,7 @@ export function createTyphoonModel(
   const rightEcm = new THREE.Mesh(ecmGeo, darkMetalMat);
   rightEcm.position.set(5.55, -0.04, 3.0);
   root.add(leftEcm, rightEcm);
+  addWingtipNavLights(root, [-5.58, -0.04, 3.8], [5.58, -0.04, 3.8], track, 0.075);
 
   // Elevons
   const elevonGeo = track(new THREE.BoxGeometry(2.85, 0.07, 0.56));
@@ -283,6 +272,21 @@ export function createTyphoonModel(
     m.position.set(mx, my, mz);
     root.add(m);
     missileMeshes.push(m);
+  }
+
+  // Underwing Paveway IV / Storm Shadow Ordnance
+  const bombMeshes: THREE.Group[] = [];
+  const bombMounts: Array<[number, number, number]> = [
+    [-1.9, -0.32, 1.35],
+    [1.9, -0.32, 1.35],
+    [-3.1, -0.32, 1.95],
+    [3.1, -0.32, 1.95],
+  ];
+  for (const [bx, by, bz] of bombMounts) {
+    const b = createDetailedBombMesh('GBU', team, track);
+    b.position.set(bx, by, bz);
+    root.add(b);
+    bombMeshes.push(b);
   }
 
   // Retractable Tricycle Gear
@@ -332,6 +336,7 @@ export function createTyphoonModel(
     leftMainGearPivot,
     rightMainGearPivot,
     missileMeshes,
+    bombMeshes,
     leftWingtipLocal: new THREE.Vector3(-5.55, -0.04, 3.9),
     rightWingtipLocal: new THREE.Vector3(5.55, -0.04, 3.9),
     muzzleLocal: new THREE.Vector3(0.75, -0.1, -2.2),
@@ -351,6 +356,7 @@ export function updateTyphoonRigAnimation(
   rollInput: number,
   yawInput: number,
   missilesRemaining: number,
+  bombsRemaining: number,
   time: number,
   isCockpitView: boolean,
   gearAmount: number,
@@ -383,6 +389,9 @@ export function updateTyphoonRigAnimation(
 
   for (let i = 0; i < rig.missileMeshes.length; i++) {
     rig.missileMeshes[i].visible = i < missilesRemaining;
+  }
+  for (let i = 0; i < rig.bombMeshes.length; i++) {
+    rig.bombMeshes[i].visible = i < bombsRemaining;
   }
 
   const flicker = 0.92 + Math.sin(time * 51) * 0.08 + Math.cos(time * 75) * 0.05;

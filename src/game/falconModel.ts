@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { TeamId } from '../shared/protocol';
+import { addWingtipNavLights, createDetailedBombMesh } from './aircraftPartHelpers';
 
 export interface FalconTextures {
   hullMap: THREE.Texture;
@@ -26,6 +27,7 @@ export interface FalconRig {
   leftMainGearPivot: THREE.Group;
   rightMainGearPivot: THREE.Group;
   missileMeshes: THREE.Group[];
+  bombMeshes: THREE.Group[];
   leftWingtipLocal: THREE.Vector3;
   rightWingtipLocal: THREE.Vector3;
   muzzleLocal: THREE.Vector3;
@@ -305,6 +307,7 @@ export function createFalconModel(
   const lRail = rRail.clone();
   lRail.position.x = -4.82;
   root.add(rRail, lRail);
+  addWingtipNavLights(root, [-4.86, 0.0, 3.3], [4.86, 0.0, 3.3], track, 0.07);
 
   const missileMeshes: THREE.Group[] = [];
   const missileSlots: Array<[number, number, number]> = [
@@ -318,6 +321,20 @@ export function createFalconModel(
     m.position.set(mx, my, mz);
     root.add(m);
     missileMeshes.push(m);
+  }
+
+  const bombMeshes: THREE.Group[] = [];
+  const bombSlots: Array<[number, number, number]> = [
+    [-1.75, -0.34, 1.55],
+    [1.75, -0.34, 1.55],
+    [-2.75, -0.34, 2.1],
+    [2.75, -0.34, 2.1],
+  ];
+  for (const [bx, by, bz] of bombSlots) {
+    const b = createDetailedBombMesh('GBU', team, track);
+    b.position.set(bx, by, bz);
+    root.add(b);
+    bombMeshes.push(b);
   }
 
   // 6. All-Moving Horizontal Stabilators
@@ -581,6 +598,7 @@ export function createFalconModel(
     leftMainGearPivot,
     rightMainGearPivot,
     missileMeshes,
+    bombMeshes,
     leftWingtipLocal: new THREE.Vector3(-4.9, 0.0, 3.3),
     rightWingtipLocal: new THREE.Vector3(4.9, 0.0, 3.3),
     muzzleLocal: new THREE.Vector3(0, 0.1, -6.9),
@@ -600,6 +618,7 @@ export function updateFalconRigAnimation(
   rollInput: number,
   yawInput: number,
   missilesRemaining: number,
+  bombsRemaining: number,
   time: number,
   isCockpitView: boolean,
   gearAmount = 0,
@@ -632,9 +651,12 @@ export function updateFalconRigAnimation(
     rig.rightMainGearPivot.scale.setScalar(tuckScale);
   }
 
-  // Missile pylons visibility
+  // Missile & Bomb pylons visibility
   for (let i = 0; i < rig.missileMeshes.length; i++) {
     rig.missileMeshes[i].visible = i < missilesRemaining;
+  }
+  for (let i = 0; i < rig.bombMeshes.length; i++) {
+    rig.bombMeshes[i].visible = i < bombsRemaining;
   }
 
   // Afterburner plume flicker & scale

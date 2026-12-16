@@ -155,13 +155,15 @@ export class CombatRoomDO {
   private getTransport(): RoomTransport {
     return {
       sendToPlayer: (playerId: string, msg: ServerMessage) => {
-        const sockets = this.ctx.getWebSockets(playerId);
         const payload = JSON.stringify(msg);
-        for (const ws of sockets) {
-          try {
-            ws.send(payload);
-          } catch {
-            // Ignore closed/hibernated socket send failure
+        for (const ws of this.ctx.getWebSockets()) {
+          const att = ws.deserializeAttachment?.() as SocketAttachment | undefined;
+          if (att?.playerId === playerId) {
+            try {
+              ws.send(payload);
+            } catch {
+              // Ignore closed/hibernated socket send failure
+            }
           }
         }
       },
@@ -250,11 +252,12 @@ export class CombatRoomDO {
     const transport = this.getTransport();
 
     if (msg.type === 'join') {
-      if (!this.room) {
+      if (!this.room || (this.room.players.size === 0 && (msg.mode || msg.mapId))) {
         this.room = createRoomState(
           msg.roomId || attachment.roomId || 'ALPHA-1',
           msg.fillBots !== false,
           msg.mode,
+          msg.mapId,
           msg.botAssignmentMode,
           msg.botUnitsBlue,
           msg.botUnitsRed,
@@ -269,7 +272,7 @@ export class CombatRoomDO {
       // Close/detach any stale reference and bind playerId tag
       const player: ServerPlayer = joinPlayerToRoom(this.room, msg, {
         sendToPlayer: (targetId, out) => {
-          if (targetId === player.id) {
+          if (out.type === 'welcome') {
             try {
               ws.send(JSON.stringify(out));
             } catch {

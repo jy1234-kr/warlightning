@@ -1,19 +1,45 @@
-import { useEffect, useRef, useState } from 'react';
-import { Copy, Check, Play, RotateCcw, Users, Plane, Shield, Bomb, Trophy, MapPin, Shuffle, Sliders } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Copy,
+  Check,
+  Play,
+  RotateCcw,
+  Users,
+  Plane,
+  Shield,
+  Bomb,
+  Trophy,
+  MapPin,
+  Shuffle,
+  Sliders,
+  Radar,
+  Globe,
+} from 'lucide-react';
 import { AerialCombatEngine, type HudTelemetry } from './game/engine';
 import { HudOverlay } from './components/HudOverlay';
 import { TacticalMapModal } from './components/TacticalMapModal';
 import {
   AIRCRAFT_LOADOUTS,
+  ALL_AIRCRAFT_CLASSES,
+  ALL_GAME_MODES,
+  ALL_MAP_IDS,
   FLYABLE_AIRCRAFT,
   MAX_BASE_HP,
+  getAircraftClassMeta,
+  getAircraftFlightSpecs,
+  getGameModeMeta,
   getLoadoutPreset,
+  getMapRunways,
+  getMapSpec,
   getUnitNameKo,
+  getUnitShortKo,
   getWeaponNameKo,
   getWeaponShortKo,
+  type AircraftClassId,
   type BotAssignmentMode,
   type GameMode,
   type LoadoutId,
+  type MapId,
   type RoomSummary,
   type TeamId,
   type UnitType,
@@ -22,17 +48,25 @@ import {
 const INITIAL_HUD: HudTelemetry = {
   phase: 'TITLE',
   cameraMode: 'CHASE',
-  gameMode: 'FULL_WARFARE',
+  gameMode: 'TOTAL_WAR',
+  mapId: 'ISLAND',
   botAssignmentMode: 'RANDOM',
-  scoreLimit: 30,
+  scoreLimit: 75,
   masterMode: 'NAV',
   unitType: 'F16',
   loadoutId: 'F16_CAP',
+  cannonWeapon: 'CANNON',
   irMissileKind: 'AIM-9X',
   radarMissileKind: 'AIM-120',
   bombKind: null,
   onGround: true,
   gearDown: true,
+  vtolCapable: false,
+  vtolHover: false,
+  wingSweep: 0,
+  awacsLinked: false,
+  carrierArrested: false,
+  stallWarning: false,
   takeoffBlocked: false,
   mapOpen: false,
   stealthLowAlt: true,
@@ -47,8 +81,8 @@ const INITIAL_HUD: HudTelemetry = {
   team: 'BLUE',
   alive: true,
   respawnTimer: 0,
-  hp: 100,
-  maxHp: 100,
+  hp: 102,
+  maxHp: 102,
   speedKnots: 0,
   speedKmh: 0,
   speedMph: 0,
@@ -82,10 +116,10 @@ const INITIAL_HUD: HudTelemetry = {
   maxRadarMissiles: 2,
   bombs: 0,
   maxBombs: 0,
-  flares: 8,
-  maxFlares: 8,
-  chaff: 8,
-  maxChaff: 8,
+  flares: 10,
+  maxFlares: 10,
+  chaff: 10,
+  maxChaff: 10,
   kills: 0,
   deaths: 0,
   score: 0,
@@ -95,6 +129,30 @@ const INITIAL_HUD: HudTelemetry = {
   redBaseHp: MAX_BASE_HP,
   maxBaseHp: MAX_BASE_HP,
   runways: [],
+  facilities: [],
+  sectors: [],
+  warStatus: {
+    blueWarPoints: 0,
+    redWarPoints: 0,
+    warTargetPoints: 1200,
+    warProgress: 0,
+    blueRunwayOperational: true,
+    redRunwayOperational: true,
+    blueCarrierOperational: true,
+    redCarrierOperational: true,
+    blueRadarActive: true,
+    redRadarActive: true,
+    blueAwacsActive: false,
+    redAwacsActive: false,
+    blueFuelDepotActive: true,
+    redFuelDepotActive: true,
+    blueHangarActive: true,
+    redHangarActive: true,
+    blueTowerActive: true,
+    redTowerActive: true,
+    blueCommandAlive: true,
+    redCommandAlive: true,
+  },
   matchWinner: null,
   matchWinnerCallsign: null,
   matchWinReason: null,
@@ -128,29 +186,66 @@ const INITIAL_HUD: HudTelemetry = {
   muted: false,
 };
 
-const UNIT_OPTIONS: Array<{ id: UnitType; label: string; sub: string; accent: string }> = [
-  { id: 'F16', label: 'F-16C', sub: '다목적 전투기', accent: 'sky' },
-  { id: 'FA18', label: 'F/A-18C', sub: '함재 전투공격기', accent: 'sky' },
-  { id: 'F15C', label: 'F-15C', sub: '제공 우세 전투기', accent: 'cyan' },
-  { id: 'RAFALE', label: '라팔', sub: '델타익 다목적기', accent: 'indigo' },
-  { id: 'TYPHOON', label: '타이푼', sub: '유럽 제공전투기', accent: 'cyan' },
-  { id: 'KF21', label: 'KF-21', sub: '보라매 차세대', accent: 'sky' },
-  { id: 'A10', label: 'A-10C', sub: '근접지원 공격기', accent: 'amber' },
-  { id: 'SU27', label: 'Su-27', sub: '제공 플랭커', accent: 'cyan' },
-  { id: 'MIG31', label: 'MiG-31', sub: '고속 요격기', accent: 'indigo' },
-  { id: 'B52', label: 'B-52', sub: '전략 폭격기', accent: 'amber' },
-  { id: 'AA_VEHICLE', label: '자주대공포', sub: '지상 대공방어', accent: 'emerald' },
+type UnitCategoryTab = 'ALL' | AircraftClassId;
+
+const ALL_UNITS: UnitType[] = [...FLYABLE_AIRCRAFT, 'AA_VEHICLE'];
+
+const UNITS_BY_CLASS: Record<AircraftClassId, UnitType[]> = ALL_AIRCRAFT_CLASSES.reduce(
+  (acc, cls) => {
+    acc[cls] = ALL_UNITS.filter((u) => getAircraftFlightSpecs(u).aircraftClass === cls);
+    return acc;
+  },
+  {} as Record<AircraftClassId, UnitType[]>,
+);
+
+const UNIT_TABS: Array<{ id: UnitCategoryTab; label: string }> = [
+  { id: 'ALL', label: `전체 (${ALL_UNITS.length})` },
+  ...ALL_AIRCRAFT_CLASSES.map((cls) => ({
+    id: cls,
+    label: `${getAircraftClassMeta(cls).shortKo} (${UNITS_BY_CLASS[cls].length})`,
+  })),
 ];
 
-const MODE_OPTIONS: Array<{ id: GameMode; label: string; desc: string }> = [
-  { id: 'GROUND_BATTLE', label: '지상전', desc: '기갑 & 근접지원 · 대공 6기' },
-  { id: 'AIR_COMBAT', label: '공중전', desc: '4v4 순수 공중 도그파이트' },
-  { id: 'FULL_WARFARE', label: '전면전', desc: '전투기 + 대공포 + 활주로' },
-];
+function unitAccent(unitType: UnitType): string {
+  const cls = getAircraftFlightSpecs(unitType).aircraftClass;
+  switch (cls) {
+    case 'INTERCEPTOR':
+      return 'indigo';
+    case 'AIR_SUPERIORITY':
+      return 'cyan';
+    case 'ATTACKER':
+    case 'BOMBER':
+      return 'amber';
+    case 'SUPPORT':
+    case 'GROUND_AA':
+      return 'emerald';
+    case 'MULTIROLE':
+    default:
+      return 'sky';
+  }
+}
+
+function classHeaderTone(cls: AircraftClassId): string {
+  switch (cls) {
+    case 'AIR_SUPERIORITY':
+      return 'text-cyan-300 border-cyan-500/40';
+    case 'INTERCEPTOR':
+      return 'text-indigo-300 border-indigo-500/40';
+    case 'MULTIROLE':
+      return 'text-sky-300 border-sky-500/40';
+    case 'ATTACKER':
+    case 'BOMBER':
+      return 'text-amber-300 border-amber-500/40';
+    case 'SUPPORT':
+    case 'GROUND_AA':
+    default:
+      return 'text-emerald-300 border-emerald-500/40';
+  }
+}
 
 function unitButtonClasses(active: boolean, accent: string): string {
   if (!active) {
-    return 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200';
+    return 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500';
   }
   switch (accent) {
     case 'amber':
@@ -167,16 +262,12 @@ function unitButtonClasses(active: boolean, accent: string): string {
   }
 }
 
-function modeShortTag(mode: GameMode): string {
-  switch (mode) {
-    case 'GROUND_BATTLE':
-      return '지상';
-    case 'AIR_COMBAT':
-      return '공중';
-    case 'FULL_WARFARE':
-    default:
-      return '전면';
-  }
+function renderUnitIcon(unitType: UnitType) {
+  const cls = getAircraftFlightSpecs(unitType).aircraftClass;
+  if (cls === 'GROUND_AA') return <Shield className="w-3.5 h-3.5 mb-0.5" />;
+  if (cls === 'ATTACKER' || cls === 'BOMBER') return <Bomb className="w-3.5 h-3.5 mb-0.5" />;
+  if (cls === 'SUPPORT') return <Radar className="w-3.5 h-3.5 mb-0.5" />;
+  return <Plane className="w-3.5 h-3.5 mb-0.5" />;
 }
 
 export default function App() {
@@ -189,16 +280,18 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     return (params.get('room') || 'ALPHA-1').toUpperCase();
   });
-  const [modeChoice, setModeChoice] = useState<GameMode>('FULL_WARFARE');
+  const [modeChoice, setModeChoice] = useState<GameMode>('TOTAL_WAR');
+  const [mapChoice, setMapChoice] = useState<MapId>('ISLAND');
   const [teamChoice, setTeamChoice] = useState<'AUTO' | TeamId>('AUTO');
+  const [unitTab, setUnitTab] = useState<UnitCategoryTab>('ALL');
   const [unitChoice, setUnitChoice] = useState<UnitType>('F16');
   const [loadoutChoice, setLoadoutChoice] = useState<LoadoutId>('F16_CAP');
   const [runwayChoice, setRunwayChoice] = useState<number>(0);
   const [invertPitch, setInvertPitch] = useState(false);
   const [fillBots, setFillBots] = useState(true);
   const [botAssignmentMode, setBotAssignmentMode] = useState<BotAssignmentMode>('RANDOM');
-  const [botUnitsBlue, setBotUnitsBlue] = useState<UnitType[]>(['F16', 'FA18', 'F15C', 'KF21']);
-  const [botUnitsRed, setBotUnitsRed] = useState<UnitType[]>(['SU27', 'MIG31', 'RAFALE', 'TYPHOON']);
+  const [botUnitsBlue, setBotUnitsBlue] = useState<UnitType[]>(['F16', 'FA18E', 'F15C', 'E3']);
+  const [botUnitsRed, setBotUnitsRed] = useState<UnitType[]>(['SU35S', 'MIG31', 'SU34', 'MIG29']);
   const [activeRooms, setActiveRooms] = useState<RoomSummary[]>([]);
   const [copiedInvite, setCopiedInvite] = useState(false);
 
@@ -235,6 +328,20 @@ export default function App() {
     };
   }, [hud.phase]);
 
+  const handleSelectMode = (nextMode: GameMode) => {
+    setModeChoice(nextMode);
+    const meta = getGameModeMeta(nextMode);
+    setMapChoice(meta.defaultMapId);
+    setRunwayChoice(0);
+    engineRef.current?.previewMap(meta.defaultMapId);
+  };
+
+  const handleSelectMap = (nextMap: MapId) => {
+    setMapChoice(nextMap);
+    setRunwayChoice(0);
+    engineRef.current?.previewMap(nextMap);
+  };
+
   const handleSelectUnit = (nextUnit: UnitType) => {
     setUnitChoice(nextUnit);
     const defaultPreset = AIRCRAFT_LOADOUTS[nextUnit][0];
@@ -247,6 +354,7 @@ export default function App() {
       roomId,
       callsign,
       mode: modeChoice,
+      mapId: mapChoice,
       team: teamChoice === 'AUTO' ? undefined : teamChoice,
       unitType: unitChoice,
       loadoutId: preset.id,
@@ -267,7 +375,7 @@ export default function App() {
         if (e.code === 'Enter') handleLaunch();
         return;
       }
-      if (e.code === 'Enter' || e.code === 'Space') {
+      if (e.code === 'Enter') {
         e.preventDefault();
         handleLaunch();
       }
@@ -283,134 +391,291 @@ export default function App() {
     window.setTimeout(() => setCopiedInvite(false), 1800);
   };
 
+  const visibleClasses = useMemo<AircraftClassId[]>(
+    () => (unitTab === 'ALL' ? ALL_AIRCRAFT_CLASSES : [unitTab]),
+    [unitTab],
+  );
+  const selectedSpecs = getAircraftFlightSpecs(unitChoice);
   const selectedPresets = AIRCRAFT_LOADOUTS[unitChoice];
   const activeLoadout = getLoadoutPreset(unitChoice, loadoutChoice);
   const pausePresets = AIRCRAFT_LOADOUTS[hud.unitType];
+
+  const previewTeam: TeamId = teamChoice === 'RED' ? 'RED' : 'BLUE';
+  const titleRunways = useMemo(
+    () => getMapRunways(mapChoice).filter((r) => r.team === previewTeam),
+    [mapChoice, previewTeam],
+  );
 
   const launchButtonLabel = () => {
     if (unitChoice === 'AA_VEHICLE') {
       return `자주대공포 배치 (${activeLoadout.labelKo})`;
     }
-    const rwyLabel = runwayChoice === 0 ? '본기지 활주로' : '전진 활주로';
-    return `${getUnitNameKo(unitChoice)} 출격 (${rwyLabel})`;
+    const rwy = titleRunways[runwayChoice] || titleRunways[0];
+    return `${getUnitNameKo(unitChoice)} 출격 (${rwy ? rwy.labelKo : '본기지 활주로'})`;
   };
 
   const titleKeyHints = () => {
     if (unitChoice === 'AA_VEHICLE') {
-      return `WASD 주행 · 마우스 조준 · Space ${getWeaponShortKo('FLAK_35MM')} · F ${getWeaponShortKo('SAM')} · Shift 배율 줌 · C 조준경`;
+      return `WASD 주행 · 마우스 조준 · Space ${getWeaponShortKo('FLAK_35MM')} · F ${getWeaponShortKo('SAM')} · Shift 줌 · C 조준경`;
     }
     const parts = [
-      'Shift/W 이륙가속',
+      'Shift/W 추력·가속',
       '마우스/WASD 기동',
       `Space ${getWeaponShortKo(activeLoadout.cannonWeapon)}`,
     ];
     if (activeLoadout.maxIrMissiles > 0) {
-      parts.push(`${unitChoice === 'A10' ? 'R' : 'F'} ${getWeaponShortKo(activeLoadout.irMissileKind)}`);
+      parts.push(`${unitChoice === 'A10' && !activeLoadout.radarMissileKind ? 'R/F' : 'F'} ${getWeaponShortKo(activeLoadout.irMissileKind)}`);
     }
     if (activeLoadout.radarMissileKind) {
       parts.push(`R ${getWeaponShortKo(activeLoadout.radarMissileKind)}`);
     }
     if (activeLoadout.bombKind) {
-      parts.push(`${unitChoice === 'A10' || unitChoice === 'B52' ? 'B/F' : 'B'} ${getWeaponShortKo(activeLoadout.bombKind)}`);
+      parts.push(`${activeLoadout.maxIrMissiles === 0 ? 'F/B' : 'B'} ${getWeaponShortKo(activeLoadout.bombKind)}`);
     }
-    parts.push('C 1인칭 조종석 · M 전술지도 · G 착륙장치 · X 플레어 · Z 채프 · N 음소거');
+    if (selectedSpecs.vtolCapable) {
+      parts.push('H 수직이착륙(VTOL)');
+    }
+    parts.push('T 공중표적 · V 지상표적 · C 조종석 · M 전술지도 · G 착륙장치 · X/Z 기만체');
     return parts.join(' · ');
   };
 
-  const teamRunways = hud.runways.filter((r) => r.team === hud.team);
-  const mainRw = teamRunways.find((r) => r.isMain);
-  const fwdRw = teamRunways.find((r) => !r.isMain);
-  const mainRwDestroyed = Boolean(mainRw && (mainRw.hp <= 0 || mainRw.destructionPct >= 100));
-  const fwdRwDestroyed = Boolean(fwdRw && (fwdRw.hp <= 0 || fwdRw.destructionPct >= 100));
+  const pauseRunways = useMemo(() => {
+    const specs = getMapRunways(hud.mapId).filter((r) => r.team === hud.team);
+    return specs.map((spec) => {
+      const live = hud.runways.find((r) => r.id === spec.id);
+      const destroyed = Boolean(live && (live.hp <= 0 || live.destructionPct >= 100));
+      return { spec, destroyed };
+    });
+  }, [hud.mapId, hud.team, hud.runways]);
+
+  const matchEndReasonText = () => {
+    switch (hud.matchWinReason) {
+      case 'AIR_SUPERIORITY':
+        return `${hud.matchWinner} 편대 제공권 거점 장악 완료 (${hud.blueScore}:${hud.redScore})`;
+      case 'CARRIER_SUNK':
+        return `${hud.matchWinner} 편대가 적 항공모함을 격침하여 제해권을 장악했습니다`;
+      case 'WAR_VICTORY':
+        return `${hud.matchWinner} 편대가 전쟁 기여도 목표(${hud.warStatus.warTargetPoints}pt)를 달성했습니다`;
+      case 'BASE_DESTROYED':
+      default:
+        return hud.matchWinner === hud.team
+          ? `적 본기지 및 핵심 지휘시설 완파${hud.matchWinnerCallsign ? ` (${hud.matchWinnerCallsign})` : ''}`
+          : `아군 본기지 및 지휘시설이 ${hud.matchWinner} 편대에 의해 무력화되었습니다`;
+    }
+  };
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#09111a]">
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Title Screen */}
+      {/* Title Screen / Command Hangar */}
       {hud.phase === 'TITLE' && (
-        <div className="absolute inset-0 flex flex-col justify-between p-4 md:p-6 pointer-events-none overflow-y-auto">
-          <div className="max-w-xl shrink-0">
-            <svg viewBox="0 0 540 96" className="w-full max-w-[440px] drop-shadow-md">
-              <path d="M12 24 L38 24 L48 12 L24 12 Z M4 38 L52 38 L46 46 L10 46 Z" fill="#38bdf8" />
+        <div className="absolute inset-0 flex flex-col justify-between p-3 md:p-5 pointer-events-none overflow-y-auto">
+          <div className="max-w-3xl shrink-0">
+            <svg viewBox="0 0 680 86" className="w-full max-w-[520px] drop-shadow-md">
+              <path d="M12 20 L38 20 L48 10 L24 10 Z M4 34 L52 34 L46 42 L10 42 Z" fill="#38bdf8" />
               <text
-                x="66"
-                y="42"
+                x="64"
+                y="38"
                 fill="#f8fafc"
                 fontFamily="Chakra Petch, sans-serif"
                 fontWeight="700"
-                fontSize="38"
+                fontSize="36"
                 letterSpacing="3"
               >
                 FALCON STRIKE
               </text>
-              <line x1="66" y1="54" x2="520" y2="54" stroke="#38bdf8" strokeOpacity="0.55" strokeWidth="1.5" />
+              <line x1="64" y1="48" x2="660" y2="48" stroke="#38bdf8" strokeOpacity="0.55" strokeWidth="1.5" />
               <text
-                x="66"
-                y="73"
+                x="64"
+                y="66"
                 fill="#cbd5e1"
                 fontFamily="JetBrains Mono, monospace"
                 fontSize="10.5"
-                letterSpacing="1"
+                letterSpacing="0.8"
               >
-                F-16C · F/A-18C · F-15C · 라팔 · 타이푼 · KF-21 · Su-27 · MiG-31 · A-10C · B-52
+                현대 공중전 통합 전쟁 시뮬레이션 · 22종 군용 항공기 · 7개 작전 모드 · 7개 전장
               </text>
             </svg>
           </div>
 
-          <div className="w-full max-w-3xl pointer-events-auto flex flex-col gap-2 my-auto">
-            <div className="bg-[#09111a]/92 border border-slate-700/80 rounded p-4 flex flex-col gap-3">
-              {/* Server Game Mode Selector */}
-              <div>
-                <div className="font-mono-hud text-[10px] tracking-widest text-slate-400 mb-1.5">
-                  작전 모드 선택
+          <div className="w-full max-w-5xl pointer-events-auto flex flex-col gap-2 my-auto">
+            <div className="bg-[#09111a]/92 border border-slate-700/80 rounded p-3.5 flex flex-col gap-3">
+              {/* 7 Game Modes + 7 Maps */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                <div className="lg:col-span-7">
+                  <div className="font-mono-hud text-[10px] tracking-widest text-slate-400 mb-1.5">
+                    작전 모드 (7종)
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono-hud text-xs">
+                    {ALL_GAME_MODES.map((mId) => {
+                      const meta = getGameModeMeta(mId);
+                      const active = modeChoice === mId;
+                      return (
+                        <button
+                          key={mId}
+                          type="button"
+                          onClick={() => handleSelectMode(mId)}
+                          className={`py-1.5 px-2 rounded border text-left cursor-pointer ${
+                            active
+                              ? 'bg-sky-950/90 border-sky-400 text-sky-100'
+                              : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <div className="text-[10.5px] font-bold truncate">{meta.shortKo}</div>
+                          <div className="text-[8.5px] text-slate-400 truncate">
+                            {meta.labelKo.split('·')[0].trim()}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-1 text-[10px] font-mono-hud text-sky-300/90">
+                    {getGameModeMeta(modeChoice).descKo}
+                  </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2 font-mono-hud text-xs">
-                  {MODE_OPTIONS.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setModeChoice(m.id)}
-                      className={`py-1.5 px-2.5 rounded border text-left cursor-pointer ${
-                        modeChoice === m.id
-                          ? 'bg-sky-950/90 border-sky-400 text-sky-100'
-                          : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      <div className="text-[11px] font-bold">{m.label}</div>
-                      <div className="text-[9.5px] text-slate-400">{m.desc}</div>
-                    </button>
-                  ))}
+
+                <div className="lg:col-span-5">
+                  <div className="flex items-center gap-1 font-mono-hud text-[10px] tracking-widest text-slate-400 mb-1.5">
+                    <Globe className="w-3 h-3 text-emerald-400" />
+                    <span>전장 환경 (7종)</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono-hud text-xs">
+                    {ALL_MAP_IDS.map((mId) => {
+                      const spec = getMapSpec(mId);
+                      const active = mapChoice === mId;
+                      return (
+                        <button
+                          key={mId}
+                          type="button"
+                          onClick={() => handleSelectMap(mId)}
+                          className={`py-1.5 px-2 rounded border text-left cursor-pointer ${
+                            active
+                              ? 'bg-emerald-950/90 border-emerald-400 text-emerald-100'
+                              : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold truncate">{spec.nameKo.split(' ')[0]}</div>
+                          <div className="text-[8.5px] text-slate-400 truncate">{mId}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-1 text-[10px] font-mono-hud text-emerald-300/85 truncate">
+                    {getMapSpec(mapChoice).nameKo} — {getMapSpec(mapChoice).descKo}
+                  </div>
                 </div>
               </div>
 
-              {/* 11-Unit Selector */}
-              <div>
-                <div className="font-mono-hud text-[10px] tracking-widest text-slate-400 mb-1.5">
-                  출격 기체 / 대공 차량 선택 (11종)
+              {/* 23-Unit Selector with Category Tabs + Spec Comparison */}
+              <div className="border-t border-slate-800 pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5 font-mono-hud">
+                  <span className="text-[10px] tracking-widest text-slate-400">
+                    출격 기체 / 지원 전력 선택 (23종)
+                  </span>
+                  <div className="flex flex-wrap gap-1 text-[10px]">
+                    {UNIT_TABS.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setUnitTab(t.id)}
+                        className={`px-2 py-0.5 rounded border cursor-pointer whitespace-nowrap ${
+                          unitTab === t.id
+                            ? 'bg-sky-500 border-sky-400 text-slate-950 font-bold'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 font-mono-hud text-xs">
-                  {UNIT_OPTIONS.map((u) => (
-                    <button
-                      key={u.id}
-                      type="button"
-                      onClick={() => handleSelectUnit(u.id)}
-                      className={`flex flex-col items-center justify-center py-1.5 px-1 rounded border cursor-pointer ${unitButtonClasses(
-                        unitChoice === u.id,
-                        u.accent,
-                      )}`}
-                    >
-                      {u.id === 'AA_VEHICLE' ? (
-                        <Shield className="w-3.5 h-3.5 mb-0.5" />
-                      ) : u.id === 'A10' || u.id === 'B52' ? (
-                        <Bomb className="w-3.5 h-3.5 mb-0.5" />
-                      ) : (
-                        <Plane className="w-3.5 h-3.5 mb-0.5" />
-                      )}
-                      <span className="text-[11px] leading-tight">{u.label}</span>
-                      <span className="text-[8.5px] opacity-75">{u.sub}</span>
-                    </button>
-                  ))}
+
+                <div className="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1 font-mono-hud text-xs">
+                  {visibleClasses.map((cls) => {
+                    const clsMeta = getAircraftClassMeta(cls);
+                    const clsUnits = UNITS_BY_CLASS[cls];
+                    return (
+                      <div key={cls} className="flex flex-col gap-1">
+                        <div
+                          className={`flex items-center justify-between border-b pb-0.5 text-[10px] ${classHeaderTone(cls)}`}
+                        >
+                          <span className="font-bold tracking-wider">
+                            {clsMeta.labelKo} ({clsUnits.length})
+                          </span>
+                          <span className="text-[9px] text-slate-400 truncate max-w-[68%]">{clsMeta.descKo}</span>
+                        </div>
+                        <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-8 gap-1.5">
+                          {clsUnits.map((uId) => {
+                            const specs = getAircraftFlightSpecs(uId);
+                            return (
+                              <button
+                                key={uId}
+                                type="button"
+                                onClick={() => handleSelectUnit(uId)}
+                                className={`flex flex-col items-center justify-center py-1.5 px-1 rounded border cursor-pointer ${unitButtonClasses(
+                                  unitChoice === uId,
+                                  unitAccent(uId),
+                                )}`}
+                              >
+                                {renderUnitIcon(uId)}
+                                <span className="text-[10.5px] leading-tight text-center truncate w-full">
+                                  {getUnitShortKo(uId)}
+                                </span>
+                                <span className="text-[8px] opacity-75 truncate w-full text-center">
+                                  {specs.classLabelKo}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Selected Unit Flight Performance Telemetry Card */}
+                <div className="mt-2 bg-slate-900/75 border border-slate-800 rounded px-3 py-2 font-mono-hud text-[10.5px] tabular-nums grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                  <div className="col-span-2 sm:col-span-4 lg:col-span-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-sky-300 font-bold">{getUnitNameKo(unitChoice)}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[9px] text-cyan-200 whitespace-nowrap">
+                        {selectedSpecs.classLabelKo}
+                      </span>
+                    </div>
+                    <div className="text-[9.5px] text-amber-300 truncate mt-0.5">{selectedSpecs.specialLabelKo}</div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] text-slate-400">최고속 / 실속</div>
+                    <div className="text-slate-100 font-bold">
+                      {Math.round(selectedSpecs.maxSpeed * 3.6)} /{' '}
+                      {selectedSpecs.vtolCapable ? 'VTOL' : `${Math.round(selectedSpecs.minSpeed * 3.6)}`} km/h
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] text-slate-400">가속 / 상승</div>
+                    <div className="text-emerald-300 font-bold">
+                      {selectedSpecs.accelRate.toFixed(2)}x / {selectedSpecs.climbRate.toFixed(2)}x
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] text-slate-400">선회 / 허용G</div>
+                    <div className="text-slate-100 font-bold">
+                      {selectedSpecs.pitchRate.toFixed(1)} · {selectedSpecs.maxPosG.toFixed(1)}G
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] text-slate-400">레이더 탐지</div>
+                    <div className="text-cyan-300 font-bold">
+                      {(selectedSpecs.radarRange / 1000).toFixed(1)} km
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] text-slate-400">내구도 / 연료</div>
+                    <div className="text-slate-100 font-bold">
+                      {selectedSpecs.maxHp} HP · {selectedSpecs.maxFuelKg}kg
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -420,7 +685,7 @@ export default function App() {
                   <span>실제 기종별 무장 프리셋 ({getUnitNameKo(unitChoice)})</span>
                   <span className="text-emerald-300">고정 기관포: {getWeaponNameKo(activeLoadout.cannonWeapon)}</span>
                 </div>
-                <div className={`grid gap-2 font-mono-hud text-xs ${selectedPresets.length === 1 ? 'grid-cols-1' : 'grid-cols-3'}`}>
+                <div className={`grid gap-2 font-mono-hud text-xs ${selectedPresets.length === 1 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-3'}`}>
                   {selectedPresets.map((preset) => {
                     const isSelected = activeLoadout.id === preset.id;
                     return (
@@ -442,9 +707,9 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Callsign & Room */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              {/* Callsign, Room, Team, Runway, Pitch & AI Options */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                <div className="md:col-span-3">
                   <label className="block font-mono-hud text-[10px] tracking-widest text-slate-400 mb-1">
                     조종사 콜사인
                   </label>
@@ -456,7 +721,7 @@ export default function App() {
                     className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-sm font-mono-hud text-slate-100 focus:outline-none focus:border-sky-400"
                   />
                 </div>
-                <div>
+                <div className="md:col-span-3">
                   <label className="block font-mono-hud text-[10px] tracking-widest text-slate-400 mb-1">
                     서버 방 이름
                   </label>
@@ -468,69 +733,35 @@ export default function App() {
                     className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-sm font-mono-hud text-slate-100 focus:outline-none focus:border-sky-400"
                   />
                 </div>
-              </div>
-
-              {/* Team, Runway, Pitch & AI Options */}
-              <div className="flex flex-wrap items-center justify-between gap-2 font-mono-hud text-xs">
-                <div className="flex items-center gap-1">
-                  {(['AUTO', 'BLUE', 'RED'] as const).map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      onClick={() => setTeamChoice(opt)}
-                      className={`px-2 py-1 rounded border cursor-pointer ${
-                        teamChoice === opt
-                          ? opt === 'RED'
-                            ? 'bg-rose-950 border-rose-500 text-rose-200'
-                            : 'bg-sky-950 border-sky-400 text-sky-200'
-                          : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {opt === 'AUTO' ? '자동 배정' : opt}
-                    </button>
-                  ))}
-                </div>
-
-                {unitChoice !== 'AA_VEHICLE' && (
+                <div className="md:col-span-6 flex flex-wrap items-center justify-between gap-1.5 font-mono-hud text-xs">
                   <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setRunwayChoice(0)}
-                      className={`flex items-center gap-1 px-2 py-1 rounded border cursor-pointer ${
-                        runwayChoice === 0
-                          ? 'bg-sky-950/80 border-sky-400 text-sky-200'
-                          : 'bg-slate-900 border-slate-700 text-slate-400'
-                      }`}
-                    >
-                      <MapPin className="w-3 h-3" />
-                      <span>1번 본기지 활주로</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRunwayChoice(1)}
-                      className={`flex items-center gap-1 px-2 py-1 rounded border cursor-pointer ${
-                        runwayChoice === 1
-                          ? 'bg-sky-950/80 border-sky-400 text-sky-200'
-                          : 'bg-slate-900 border-slate-700 text-slate-400'
-                      }`}
-                    >
-                      <MapPin className="w-3 h-3" />
-                      <span>2번 전진 활주로</span>
-                    </button>
+                    {(['AUTO', 'BLUE', 'RED'] as const).map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setTeamChoice(opt)}
+                        className={`px-2 py-1.5 rounded border cursor-pointer ${
+                          teamChoice === opt
+                            ? opt === 'RED'
+                              ? 'bg-rose-950 border-rose-500 text-rose-200'
+                              : 'bg-sky-950 border-sky-400 text-sky-200'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {opt === 'AUTO' ? '자동 배정' : opt}
+                      </button>
+                    ))}
                   </div>
-                )}
 
-                <div className="flex items-center gap-1.5">
                   {unitChoice !== 'AA_VEHICLE' && (
                     <button
                       type="button"
                       onClick={() => setInvertPitch((v) => !v)}
-                      className={`px-2 py-1 rounded border cursor-pointer ${
+                      className={`px-2 py-1.5 rounded border cursor-pointer ${
                         invertPitch
                           ? 'bg-amber-950/70 border-amber-500/60 text-amber-300'
                           : 'bg-slate-900 border-slate-700 text-slate-400'
                       }`}
-                      title="W/S 상하 피치 방향 반전"
                     >
                       {invertPitch ? '피치: 반전' : '피치: 표준'}
                     </button>
@@ -539,7 +770,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setFillBots((v) => !v)}
-                    className={`flex items-center gap-1 px-2 py-1 rounded border cursor-pointer ${
+                    className={`flex items-center gap-1 px-2 py-1.5 rounded border cursor-pointer ${
                       fillBots
                         ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-300'
                         : 'bg-slate-900 border-slate-700 text-slate-400'
@@ -551,12 +782,34 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Runway / Carrier Spawn Selector */}
+              {unitChoice !== 'AA_VEHICLE' && titleRunways.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 font-mono-hud text-[11px]">
+                  <span className="text-[10px] text-slate-400 mr-1">출격 기지:</span>
+                  {titleRunways.map((rw, idx) => (
+                    <button
+                      key={rw.id}
+                      type="button"
+                      onClick={() => setRunwayChoice(idx)}
+                      className={`flex items-center gap-1 px-2 py-1 rounded border cursor-pointer ${
+                        runwayChoice === idx
+                          ? 'bg-sky-950/80 border-sky-400 text-sky-200 font-bold'
+                          : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <MapPin className="w-3 h-3" />
+                      <span>{rw.labelKo}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {/* AI Bot Aircraft Random / Manual Assignment */}
               {fillBots && (
-                <div className="border-t border-slate-800 pt-2.5 flex flex-col gap-2 font-mono-hud text-xs">
+                <div className="border-t border-slate-800 pt-2 flex flex-col gap-2 font-mono-hud text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[10px] tracking-widest text-slate-400">
-                      AI 편대 기체 배정 방식
+                      AI 편대 기체 배정 방식 (전투기·요격기·폭격기·공격기·AWACS·급유기)
                     </span>
                     <div className="flex items-center gap-1.5 text-[11px]">
                       <button
@@ -569,7 +822,7 @@ export default function App() {
                         }`}
                       >
                         <Shuffle className="w-3 h-3" />
-                        <span>랜덤 배정</span>
+                        <span>모드별 자동 편성</span>
                       </button>
                       <button
                         type="button"
@@ -641,7 +894,7 @@ export default function App() {
 
               {activeRooms.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800">
-                  <span className="font-mono-hud text-[10px] text-slate-400">진행 중인 서버:</span>
+                  <span className="font-mono-hud text-[10px] text-slate-400">진행 중인 전장:</span>
                   {activeRooms.map((r) => (
                     <button
                       key={r.roomId}
@@ -649,10 +902,11 @@ export default function App() {
                       onClick={() => {
                         setRoomId(r.roomId);
                         setModeChoice(r.mode);
+                        handleSelectMap(r.mapId);
                       }}
                       className="font-mono-hud text-[10px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 cursor-pointer"
                     >
-                      {r.roomId} [{modeShortTag(r.mode)}] ({r.humans}명)
+                      {r.roomId} [{getGameModeMeta(r.mode).shortKo} · {getMapSpec(r.mapId).nameKo.split(' ')[0]}] ({r.humans}명)
                     </button>
                   ))}
                 </div>
@@ -668,7 +922,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="font-mono-hud text-[11px] text-slate-200 bg-[#09111a]/82 border border-slate-800 px-3 py-1.5 rounded">
+            <div className="font-mono-hud text-[10.5px] text-slate-200 bg-[#09111a]/82 border border-slate-800 px-3 py-1.5 rounded">
               {titleKeyHints()}
             </div>
           </div>
@@ -696,7 +950,7 @@ export default function App() {
 
       {/* Victory / Defeat Match-End Modal */}
       {hud.phase === 'PLAYING' && hud.matchWinner !== null && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#09111a]/82 p-4">
+        <div className="absolute inset-0 flex items-center justify-center bg-[#09111a]/84 p-4">
           <div className="w-full max-w-lg bg-[#0d1722] border border-slate-700 rounded p-6 flex flex-col gap-4 font-mono-hud text-center">
             <div className="flex flex-col items-center gap-2 border-b border-slate-800 pb-4">
               <Trophy
@@ -711,13 +965,7 @@ export default function App() {
               >
                 {hud.matchWinner === hud.team ? '작전 승리 (VICTORY)' : '작전 패배 (DEFEAT)'}
               </div>
-              <div className="text-xs text-slate-300 tracking-wider">
-                {hud.matchWinReason === 'AIR_SUPERIORITY'
-                  ? `${hud.matchWinner} 편대 제공권 장악 완료 (${hud.blueScore}:${hud.redScore})`
-                  : hud.matchWinner === hud.team
-                    ? `적 본기지 및 활주로 완파${hud.matchWinnerCallsign ? ` (${hud.matchWinnerCallsign})` : ''}`
-                    : `아군 본기지 활주로가 ${hud.matchWinner} 편대에 의해 파괴되었습니다`}
-              </div>
+              <div className="text-xs text-slate-300 tracking-wider">{matchEndReasonText()}</div>
             </div>
 
             <div className="grid grid-cols-3 gap-2 text-xs bg-slate-900/80 border border-slate-800 rounded p-3 tabular-nums">
@@ -732,17 +980,16 @@ export default function App() {
                 </div>
               </div>
               <div>
-                <div className="text-[10px] text-slate-400">진영 점수</div>
+                <div className="text-[10px] text-slate-400">전쟁 기여도</div>
                 <div className="text-base font-bold text-slate-100">
-                  {hud.blueScore} : {hud.redScore}
+                  {hud.warStatus.blueWarPoints} : {hud.warStatus.redWarPoints}
                 </div>
               </div>
             </div>
 
-            {/* Final Runway Destruction Rates */}
             {hud.runways.length > 0 && (
               <div className="bg-slate-900/70 border border-slate-800 rounded p-2.5 text-left text-[11px] tabular-nums">
-                <div className="text-[10px] text-slate-400 mb-1.5 font-bold">최종 활주로 파괴율</div>
+                <div className="text-[10px] text-slate-400 mb-1.5 font-bold">최종 활주로 · 항모 파괴율</div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {hud.runways.map((rw) => (
                     <div key={rw.id} className="flex items-center justify-between bg-slate-950/60 px-2 py-1 rounded">
@@ -756,7 +1003,6 @@ export default function App() {
               </div>
             )}
 
-            {/* Final Aircraft Shootdown Record */}
             <div className="bg-slate-900/70 border border-slate-800 rounded p-2.5 text-left text-[11px]">
               <div className="text-[10px] text-amber-300 font-bold mb-1">
                 격추 항공기 기록 ({hud.shootdownLog.length}건)
@@ -803,12 +1049,13 @@ export default function App() {
 
       {/* Pause Modal */}
       {hud.phase === 'PAUSED' && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#09111a]/78 p-4">
-          <div className="w-full max-w-lg bg-[#0d1722] border border-slate-700 rounded p-5 flex flex-col gap-3 font-mono-hud">
+        <div className="absolute inset-0 flex items-center justify-center bg-[#09111a]/80 p-4">
+          <div className="w-full max-w-2xl bg-[#0d1722] border border-slate-700 rounded p-5 flex flex-col gap-3 font-mono-hud max-h-[92vh] overflow-y-auto">
             <div className="text-center border-b border-slate-800 pb-3">
               <div className="text-base font-bold tracking-widest text-slate-100">작전 일시정지</div>
               <div className="text-xs text-slate-400 mt-0.5">
-                서버 {hud.roomId} · {hud.callsign} ({hud.team}) · {getUnitNameKo(hud.unitType)}
+                서버 {hud.roomId} · {getGameModeMeta(hud.gameMode).shortKo} · {getMapSpec(hud.mapId).nameKo} ·{' '}
+                {hud.callsign} ({hud.team}) · {getUnitNameKo(hud.unitType)}
               </div>
             </div>
 
@@ -820,63 +1067,67 @@ export default function App() {
               전투 계속하기
             </button>
 
-            {/* Runway Selection for Aircraft Redeploy */}
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="text-slate-400">재출격 활주로:</span>
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  disabled={mainRwDestroyed}
-                  onClick={() => setRunwayChoice(0)}
-                  className={`px-2 py-1 rounded border ${
-                    mainRwDestroyed
-                      ? 'bg-rose-950/60 border-rose-700 text-rose-300 opacity-70 cursor-not-allowed'
-                      : runwayChoice === 0
-                        ? 'bg-sky-950 border-sky-400 text-sky-200 cursor-pointer'
-                        : 'bg-slate-900 border-slate-700 text-slate-400 cursor-pointer'
-                  }`}
-                >
-                  1번 본기지{mainRwDestroyed ? ' (파괴)' : ''}
-                </button>
-                <button
-                  type="button"
-                  disabled={fwdRwDestroyed}
-                  onClick={() => setRunwayChoice(1)}
-                  className={`px-2 py-1 rounded border ${
-                    fwdRwDestroyed
-                      ? 'bg-rose-950/60 border-rose-700 text-rose-300 opacity-70 cursor-not-allowed'
-                      : runwayChoice === 1
-                        ? 'bg-sky-950 border-sky-400 text-sky-200 cursor-pointer'
-                        : 'bg-slate-900 border-slate-700 text-slate-400 cursor-pointer'
-                  }`}
-                >
-                  2번 전진기지{fwdRwDestroyed ? ' (파괴)' : ''}
-                </button>
+            {/* Runway / Carrier Selection for Aircraft Redeploy */}
+            {pauseRunways.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="text-slate-400">재출격 기지:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {pauseRunways.map(({ spec, destroyed }, idx) => (
+                    <button
+                      key={spec.id}
+                      type="button"
+                      disabled={destroyed}
+                      onClick={() => setRunwayChoice(idx)}
+                      className={`px-2 py-1 rounded border ${
+                        destroyed
+                          ? 'bg-rose-950/60 border-rose-700 text-rose-300 opacity-70 cursor-not-allowed'
+                          : runwayChoice === idx
+                            ? 'bg-sky-950 border-sky-400 text-sky-200 cursor-pointer'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 cursor-pointer'
+                      }`}
+                    >
+                      {spec.labelKo}
+                      {destroyed ? ' (파괴)' : ''}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* Switch Aircraft / AA Vehicle */}
+            {/* Switch Aircraft / AA Vehicle (23 units grouped by airplane type) */}
             <div>
-              <div className="text-[10px] text-slate-400 mb-1">기체 / 대공포 변경 및 재출격</div>
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-xs">
-                {UNIT_OPTIONS.map((u) => (
-                  <button
-                    key={u.id}
-                    type="button"
-                    onClick={() => {
-                      const defLoadout = AIRCRAFT_LOADOUTS[u.id][0].id;
-                      setUnitChoice(u.id);
-                      setLoadoutChoice(defLoadout);
-                      engineRef.current?.switchUnit(u.id, runwayChoice, defLoadout);
-                    }}
-                    className={`flex flex-col items-center justify-center py-1.5 px-1 rounded border cursor-pointer ${unitButtonClasses(
-                      hud.unitType === u.id,
-                      u.accent,
-                    )}`}
-                  >
-                    <span className="text-[10px]">{u.label}</span>
-                  </button>
-                ))}
+              <div className="text-[10px] text-slate-400 mb-1">기종 분류별 기체 변경 및 재출격 (23종)</div>
+              <div className="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1 text-xs">
+                {ALL_AIRCRAFT_CLASSES.map((cls) => {
+                  const clsMeta = getAircraftClassMeta(cls);
+                  return (
+                    <div key={cls} className="flex flex-col gap-1">
+                      <div className={`text-[9.5px] font-bold border-b pb-0.5 ${classHeaderTone(cls)}`}>
+                        {clsMeta.labelKo}
+                      </div>
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                        {UNITS_BY_CLASS[cls].map((uId) => (
+                          <button
+                            key={uId}
+                            type="button"
+                            onClick={() => {
+                              const defLoadout = AIRCRAFT_LOADOUTS[uId][0].id;
+                              setUnitChoice(uId);
+                              setLoadoutChoice(defLoadout);
+                              engineRef.current?.switchUnit(uId, runwayChoice, defLoadout);
+                            }}
+                            className={`flex flex-col items-center justify-center py-1 px-1 rounded border cursor-pointer ${unitButtonClasses(
+                              hud.unitType === uId,
+                              unitAccent(uId),
+                            )}`}
+                          >
+                            <span className="text-[10px] truncate w-full text-center">{getUnitShortKo(uId)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -896,7 +1147,7 @@ export default function App() {
                       : 'bg-slate-900 border-slate-700 text-slate-400'
                   }`}
                 >
-                  랜덤 배정
+                  자동 편성
                 </button>
                 <button
                   type="button"
@@ -920,7 +1171,7 @@ export default function App() {
               <div className="text-[10px] text-slate-400 mb-1">
                 무장 교체 ({getUnitNameKo(hud.unitType)})
               </div>
-              <div className={`grid gap-1.5 text-[10px] ${pausePresets.length === 1 ? 'grid-cols-1' : 'grid-cols-3'}`}>
+              <div className={`grid gap-1.5 text-[10px] ${pausePresets.length === 1 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-3'}`}>
                 {pausePresets.map((preset) => (
                   <button
                     key={preset.id}

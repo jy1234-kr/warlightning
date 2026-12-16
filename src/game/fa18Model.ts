@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import type { TeamId } from '../shared/protocol';
+import {
+  addDetailedCockpitAssembly,
+  addWingtipNavLights,
+  createDetailedBombMesh,
+  createFeatheredNozzleGroup,
+} from './aircraftPartHelpers';
 
 export interface Fa18Rig {
   root: THREE.Group;
@@ -18,6 +24,7 @@ export interface Fa18Rig {
   leftMainGearPivot: THREE.Group;
   rightMainGearPivot: THREE.Group;
   missileMeshes: THREE.Group[];
+  bombMeshes: THREE.Group[];
   leftWingtipLocal: THREE.Vector3;
   rightWingtipLocal: THREE.Vector3;
   muzzleLocal: THREE.Vector3;
@@ -109,20 +116,13 @@ export function createFa18Model(
     new THREE.MeshStandardMaterial({ color: 0x3f4954, roughness: 0.42, metalness: 0.28 }),
   );
   const darkMetalMat = track(
-    new THREE.MeshStandardMaterial({ color: 0x1e2630, roughness: 0.26, metalness: 0.85 }),
+    new THREE.MeshStandardMaterial({ color: 0x1e2630, roughness: 0.24, metalness: 0.86 }),
+  );
+  const titaniumMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.28, metalness: 0.84 }),
   );
   const accentMat = track(
     new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.42, metalness: 0.32 }),
-  );
-  const canopyMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: 0xb7dcf0,
-      roughness: 0.08,
-      metalness: 0.14,
-      transparent: true,
-      opacity: 0.48,
-      transmission: isSoftwareGl ? 0 : 0.35,
-    }),
   );
 
   // Center fuselage
@@ -196,10 +196,7 @@ export function createFa18Model(
       hullMat,
     );
     nac.position.set(s * 0.44, 0.04, 3.3);
-    const noz = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(0.39, 0.34, 0.85, 14).rotateX(Math.PI / 2)),
-      darkMetalMat,
-    );
+    const noz = createFeatheredNozzleGroup(0.39, 0.9, track, darkMetalMat, titaniumMat);
     noz.position.set(s * 0.44, 0.04, 5.45);
     const ab = new THREE.Mesh(coneGeo, abMat);
     ab.position.set(s * 0.44, 0.04, 5.85);
@@ -210,33 +207,18 @@ export function createFa18Model(
     afterburnerCores.push(core);
   }
 
-  // Canopy & Pilot
-  const pilotGroup = new THREE.Group();
-  const seat = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.46, 0.72, 0.46)),
-    track(new THREE.MeshStandardMaterial({ color: 0x1e252e, roughness: 0.7 })),
+  // Framed HUD Canopy & Pilot
+  const { canopyMesh, pilotGroup } = addDetailedCockpitAssembly(
+    {
+      root,
+      center: [0, 0.68, -3.45],
+      length: 2.8,
+      width: 0.84,
+      height: 0.68,
+      isSoftwareGl,
+    },
+    track,
   );
-  seat.position.set(0, 0.56, -3.35);
-  const helmet = new THREE.Mesh(
-    track(new THREE.SphereGeometry(0.18, 12, 10)),
-    track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25 })),
-  );
-  helmet.position.set(0, 0.95, -3.45);
-  const visor = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.24, 0.12, 0.14)),
-    darkMetalMat,
-  );
-  visor.position.set(0, 0.95, -3.58);
-  pilotGroup.add(seat, helmet, visor);
-  root.add(pilotGroup);
-
-  const canopyMesh = new THREE.Mesh(
-    track(new THREE.SphereGeometry(0.56, 16, 12)),
-    canopyMat,
-  );
-  canopyMesh.scale.set(0.86, 0.85, 2.75);
-  canopyMesh.position.set(0, 0.74, -3.45);
-  root.add(canopyMesh);
 
   // Trapezoidal main wings + wingtip launcher rails
   const wingShape = new THREE.Shape();
@@ -262,6 +244,7 @@ export function createFa18Model(
   const rightRail = new THREE.Mesh(railGeo, darkMetalMat);
   rightRail.position.set(5.88, 0.04, 1.72);
   root.add(leftRail, rightRail);
+  addWingtipNavLights(root, [-5.92, 0.04, 2.55], [5.92, 0.04, 2.55], track, 0.075);
 
   // Flaperons
   const flapGeo = track(new THREE.BoxGeometry(2.3, 0.07, 0.56));
@@ -337,6 +320,21 @@ export function createFa18Model(
     missileMeshes.push(m);
   }
 
+  // Underwing JDAM / GBU Strike Bombs
+  const bombMeshes: THREE.Group[] = [];
+  const bombCoords: Array<[number, number, number]> = [
+    [-2.25, -0.34, 1.05],
+    [2.25, -0.34, 1.05],
+    [-3.35, -0.34, 1.45],
+    [3.35, -0.34, 1.45],
+  ];
+  for (const [bx, by, bz] of bombCoords) {
+    const b = createDetailedBombMesh('GBU', team, track);
+    b.position.set(bx, by, bz);
+    root.add(b);
+    bombMeshes.push(b);
+  }
+
   // Retractable Tricycle Landing Gear
   const gearGroup = new THREE.Group();
   const strutMat = track(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.72 }));
@@ -385,6 +383,7 @@ export function createFa18Model(
     leftMainGearPivot,
     rightMainGearPivot,
     missileMeshes,
+    bombMeshes,
     leftWingtipLocal: new THREE.Vector3(-5.95, 0.04, 2.2),
     rightWingtipLocal: new THREE.Vector3(5.95, 0.04, 2.2),
     muzzleLocal: new THREE.Vector3(0, 0.34, -7.2),
@@ -404,6 +403,7 @@ export function updateFa18RigAnimation(
   rollInput: number,
   yawInput: number,
   missilesRemaining: number,
+  bombsRemaining: number,
   time: number,
   isCockpitView: boolean,
   gearAmount: number,
@@ -437,6 +437,9 @@ export function updateFa18RigAnimation(
 
   for (let i = 0; i < rig.missileMeshes.length; i++) {
     rig.missileMeshes[i].visible = i < missilesRemaining;
+  }
+  for (let i = 0; i < rig.bombMeshes.length; i++) {
+    rig.bombMeshes[i].visible = i < bombsRemaining;
   }
 
   const flicker = 0.92 + Math.sin(time * 49) * 0.08 + Math.cos(time * 73) * 0.05;

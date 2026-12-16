@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import type { TeamId } from '../shared/protocol';
+import {
+  addDetailedCockpitAssembly,
+  addWingtipNavLights,
+  createDetailedBombMesh,
+  createFeatheredNozzleGroup,
+} from './aircraftPartHelpers';
 
 export interface Kf21Rig {
   root: THREE.Group;
@@ -18,6 +24,7 @@ export interface Kf21Rig {
   leftMainGearPivot: THREE.Group;
   rightMainGearPivot: THREE.Group;
   missileMeshes: THREE.Group[];
+  bombMeshes: THREE.Group[];
   leftWingtipLocal: THREE.Vector3;
   rightWingtipLocal: THREE.Vector3;
   muzzleLocal: THREE.Vector3;
@@ -115,18 +122,11 @@ export function createKf21Model(
   const darkMetalMat = track(
     new THREE.MeshStandardMaterial({ color: 0x1b2129, roughness: 0.24, metalness: 0.88 }),
   );
+  const titaniumMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.28, metalness: 0.84 }),
+  );
   const accentMat = track(
     new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.42, metalness: 0.32 }),
-  );
-  const canopyMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: 0xd6b868, // Low-RCS gold/amber stealth canopy coating
-      roughness: 0.08,
-      metalness: 0.26,
-      transparent: true,
-      opacity: 0.5,
-      transmission: isSoftwareGl ? 0 : 0.32,
-    }),
   );
 
   // Faceted stealth diamond-chined fuselage
@@ -182,10 +182,7 @@ export function createKf21Model(
   const coreGeo = track(new THREE.ConeGeometry(0.22, 1.9, 10).rotateX(Math.PI / 2).translate(0, 0, 0.95));
 
   for (const s of [-1, 1]) {
-    const noz = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(0.41, 0.34, 0.92, 12).rotateX(Math.PI / 2)),
-      darkMetalMat,
-    );
+    const noz = createFeatheredNozzleGroup(0.41, 0.96, track, darkMetalMat, titaniumMat);
     noz.position.set(s * 0.45, 0.06, 5.0);
     const ab = new THREE.Mesh(coneGeo, abMat);
     ab.position.set(s * 0.45, 0.06, 5.45);
@@ -196,27 +193,19 @@ export function createKf21Model(
     afterburnerCores.push(core);
   }
 
-  // Canopy & Pilot
-  const pilotGroup = new THREE.Group();
-  const seat = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.46, 0.72, 0.46)),
-    track(new THREE.MeshStandardMaterial({ color: 0x1e252e, roughness: 0.7 })),
+  // Gold-tinted Stealth Framed HUD Canopy & Pilot
+  const { canopyMesh, pilotGroup } = addDetailedCockpitAssembly(
+    {
+      root,
+      center: [0, 0.68, -3.65],
+      length: 2.85,
+      width: 0.84,
+      height: 0.68,
+      goldTint: true,
+      isSoftwareGl,
+    },
+    track,
   );
-  seat.position.set(0, 0.56, -3.55);
-  const helmet = new THREE.Mesh(
-    track(new THREE.SphereGeometry(0.18, 12, 10)),
-    track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25 })),
-  );
-  helmet.position.set(0, 0.95, -3.65);
-  const visor = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 0.12, 0.14)), darkMetalMat);
-  visor.position.set(0, 0.95, -3.78);
-  pilotGroup.add(seat, helmet, visor);
-  root.add(pilotGroup);
-
-  const canopyMesh = new THREE.Mesh(track(new THREE.SphereGeometry(0.55, 16, 12)), canopyMat);
-  canopyMesh.scale.set(0.86, 0.84, 2.85);
-  canopyMesh.position.set(0, 0.74, -3.65);
-  root.add(canopyMesh);
 
   // Stealth trapezoidal wings (aligned sweep angle with horizontal tail)
   const wingShape = new THREE.Shape();
@@ -234,6 +223,7 @@ export function createKf21Model(
   const rightWing = new THREE.Mesh(wingGeo, hullMat);
   rightWing.position.set(1.05, 0.08, 0.95);
   root.add(leftWing, rightWing);
+  addWingtipNavLights(root, [-5.8, 0.08, 2.5], [5.8, 0.08, 2.5], track, 0.075);
 
   // Flaperons
   const flapGeo = track(new THREE.BoxGeometry(2.55, 0.07, 0.54));
@@ -309,6 +299,21 @@ export function createKf21Model(
     missileMeshes.push(m);
   }
 
+  // Underwing JDAM / KGGB Strike Bombs
+  const bombMeshes: THREE.Group[] = [];
+  const bombMounts: Array<[number, number, number]> = [
+    [-2.05, -0.32, 1.15],
+    [2.05, -0.32, 1.15],
+    [-3.55, -0.3, 1.85],
+    [3.55, -0.3, 1.85],
+  ];
+  for (const [bx, by, bz] of bombMounts) {
+    const b = createDetailedBombMesh('GBU', team, track);
+    b.position.set(bx, by, bz);
+    root.add(b);
+    bombMeshes.push(b);
+  }
+
   // Retractable Tricycle Gear
   const gearGroup = new THREE.Group();
   const strutMat = track(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.72 }));
@@ -357,6 +362,7 @@ export function createKf21Model(
     leftMainGearPivot,
     rightMainGearPivot,
     missileMeshes,
+    bombMeshes,
     leftWingtipLocal: new THREE.Vector3(-5.8, 0.08, 2.7),
     rightWingtipLocal: new THREE.Vector3(5.8, 0.08, 2.7),
     muzzleLocal: new THREE.Vector3(-0.72, 0.28, -3.1),
@@ -376,6 +382,7 @@ export function updateKf21RigAnimation(
   rollInput: number,
   yawInput: number,
   missilesRemaining: number,
+  bombsRemaining: number,
   time: number,
   isCockpitView: boolean,
   gearAmount: number,
@@ -409,6 +416,9 @@ export function updateKf21RigAnimation(
 
   for (let i = 0; i < rig.missileMeshes.length; i++) {
     rig.missileMeshes[i].visible = i < missilesRemaining;
+  }
+  for (let i = 0; i < rig.bombMeshes.length; i++) {
+    rig.bombMeshes[i].visible = i < bombsRemaining;
   }
 
   const flicker = 0.92 + Math.sin(time * 48) * 0.08 + Math.cos(time * 72) * 0.05;

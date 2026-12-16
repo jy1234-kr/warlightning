@@ -36,6 +36,7 @@ function getOrCreateLocalRoom(
   roomId: string,
   fillBots = true,
   requestedMode?: Extract<ClientMessage, { type: 'join' }>['mode'],
+  requestedMapId?: Extract<ClientMessage, { type: 'join' }>['mapId'],
   botAssignmentMode?: Extract<ClientMessage, { type: 'join' }>['botAssignmentMode'],
   botUnitsBlue?: Extract<ClientMessage, { type: 'join' }>['botUnitsBlue'],
   botUnitsRed?: Extract<ClientMessage, { type: 'join' }>['botUnitsRed'],
@@ -48,6 +49,7 @@ function getOrCreateLocalRoom(
       normalized,
       fillBots,
       requestedMode,
+      requestedMapId,
       botAssignmentMode,
       botUnitsBlue,
       botUnitsRed,
@@ -107,6 +109,7 @@ async function startServer() {
           msg.roomId || 'ALPHA-1',
           msg.fillBots !== false,
           msg.mode,
+          msg.mapId,
           msg.botAssignmentMode,
           msg.botUnitsBlue,
           msg.botUnitsRed,
@@ -118,7 +121,19 @@ async function startServer() {
         }
 
         currentBundle = bundle;
-        currentPlayer = joinPlayerToRoom(bundle.state, msg, bundle.transport);
+        currentPlayer = joinPlayerToRoom(bundle.state, msg, {
+          sendToPlayer: (targetId, out) => {
+            if (out.type === 'welcome') {
+              bundle.sockets.set(targetId, ws);
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify(out));
+              }
+              return;
+            }
+            bundle.transport.sendToPlayer(targetId, out);
+          },
+          broadcast: bundle.transport.broadcast,
+        });
         bundle.sockets.set(currentPlayer.id, ws);
         return;
       }

@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import type { TeamId } from '../shared/protocol';
+import {
+  addDetailedCockpitAssembly,
+  addWingtipNavLights,
+  createDetailedBombMesh,
+  createFeatheredNozzleGroup,
+} from './aircraftPartHelpers';
 
 export interface RafaleRig {
   root: THREE.Group;
@@ -17,6 +23,7 @@ export interface RafaleRig {
   leftMainGearPivot: THREE.Group;
   rightMainGearPivot: THREE.Group;
   missileMeshes: THREE.Group[];
+  bombMeshes: THREE.Group[];
   leftWingtipLocal: THREE.Vector3;
   rightWingtipLocal: THREE.Vector3;
   muzzleLocal: THREE.Vector3;
@@ -106,18 +113,11 @@ export function createRafaleModel(
   const darkMetalMat = track(
     new THREE.MeshStandardMaterial({ color: 0x1c222b, roughness: 0.25, metalness: 0.86 }),
   );
+  const titaniumMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.28, metalness: 0.84 }),
+  );
   const accentMat = track(
     new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.42, metalness: 0.3 }),
-  );
-  const canopyMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: 0xd4b675, // Rafale gold-tinted ITO stealth canopy
-      roughness: 0.08,
-      metalness: 0.24,
-      transparent: true,
-      opacity: 0.5,
-      transmission: isSoftwareGl ? 0 : 0.32,
-    }),
   );
 
   // Sleek blended French delta fuselage
@@ -183,10 +183,7 @@ export function createRafaleModel(
   const coreGeo = track(new THREE.ConeGeometry(0.2, 1.75, 10).rotateX(Math.PI / 2).translate(0, 0, 0.88));
 
   for (const s of [-1, 1]) {
-    const noz = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(0.38, 0.32, 0.85, 14).rotateX(Math.PI / 2)),
-      darkMetalMat,
-    );
+    const noz = createFeatheredNozzleGroup(0.38, 0.88, track, darkMetalMat, titaniumMat);
     noz.position.set(s * 0.38, 0.04, 4.55);
     const ab = new THREE.Mesh(coneGeo, abMat);
     ab.position.set(s * 0.38, 0.04, 4.95);
@@ -197,27 +194,19 @@ export function createRafaleModel(
     afterburnerCores.push(core);
   }
 
-  // Canopy & Pilot
-  const pilotGroup = new THREE.Group();
-  const seat = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.45, 0.7, 0.45)),
-    track(new THREE.MeshStandardMaterial({ color: 0x1e252e, roughness: 0.7 })),
+  // Gold-tinted ITO Framed Canopy & Pilot
+  const { canopyMesh, pilotGroup } = addDetailedCockpitAssembly(
+    {
+      root,
+      center: [0, 0.66, -3.25],
+      length: 2.75,
+      width: 0.84,
+      height: 0.66,
+      goldTint: true,
+      isSoftwareGl,
+    },
+    track,
   );
-  seat.position.set(0, 0.54, -3.15);
-  const helmet = new THREE.Mesh(
-    track(new THREE.SphereGeometry(0.18, 12, 10)),
-    track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25 })),
-  );
-  helmet.position.set(0, 0.92, -3.25);
-  const visor = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 0.12, 0.14)), darkMetalMat);
-  visor.position.set(0, 0.92, -3.38);
-  pilotGroup.add(seat, helmet, visor);
-  root.add(pilotGroup);
-
-  const canopyMesh = new THREE.Mesh(track(new THREE.SphereGeometry(0.54, 16, 12)), canopyMat);
-  canopyMesh.scale.set(0.84, 0.84, 2.7);
-  canopyMesh.position.set(0, 0.72, -3.25);
-  root.add(canopyMesh);
 
   // Close-coupled forward canards (high-mounted just behind cockpit)
   const canardShape = new THREE.Shape();
@@ -259,6 +248,7 @@ export function createRafaleModel(
   const rightRail = new THREE.Mesh(railGeo, darkMetalMat);
   rightRail.position.set(5.48, 0.04, 3.35);
   root.add(leftRail, rightRail);
+  addWingtipNavLights(root, [-5.52, 0.04, 3.85], [5.52, 0.04, 3.85], track, 0.075);
 
   // Trailing-edge Elevons
   const elevonGeo = track(new THREE.BoxGeometry(2.65, 0.07, 0.56));
@@ -301,6 +291,21 @@ export function createRafaleModel(
     m.position.set(mx, my, mz);
     root.add(m);
     missileMeshes.push(m);
+  }
+
+  // Underwing AASM Hammer / EXOCET Ordnance
+  const bombMeshes: THREE.Group[] = [];
+  const bombMounts: Array<[number, number, number]> = [
+    [-1.85, -0.3, 1.45],
+    [1.85, -0.3, 1.45],
+    [-3.1, -0.3, 2.05],
+    [3.1, -0.3, 2.05],
+  ];
+  for (const [bx, by, bz] of bombMounts) {
+    const b = createDetailedBombMesh('AGM', team, track);
+    b.position.set(bx, by, bz);
+    root.add(b);
+    bombMeshes.push(b);
   }
 
   // Retractable Tricycle Gear
@@ -350,6 +355,7 @@ export function createRafaleModel(
     leftMainGearPivot,
     rightMainGearPivot,
     missileMeshes,
+    bombMeshes,
     leftWingtipLocal: new THREE.Vector3(-5.55, 0.04, 3.8),
     rightWingtipLocal: new THREE.Vector3(5.55, 0.04, 3.8),
     muzzleLocal: new THREE.Vector3(-0.78, -0.1, -2.5),
@@ -369,6 +375,7 @@ export function updateRafaleRigAnimation(
   rollInput: number,
   yawInput: number,
   missilesRemaining: number,
+  bombsRemaining: number,
   time: number,
   isCockpitView: boolean,
   gearAmount: number,
@@ -401,6 +408,9 @@ export function updateRafaleRigAnimation(
 
   for (let i = 0; i < rig.missileMeshes.length; i++) {
     rig.missileMeshes[i].visible = i < missilesRemaining;
+  }
+  for (let i = 0; i < rig.bombMeshes.length; i++) {
+    rig.bombMeshes[i].visible = i < bombsRemaining;
   }
 
   const flicker = 0.92 + Math.sin(time * 50) * 0.08 + Math.cos(time * 74) * 0.05;

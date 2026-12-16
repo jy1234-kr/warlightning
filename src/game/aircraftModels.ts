@@ -1,0 +1,469 @@
+import * as THREE from 'three';
+import type { TeamId, UnitType } from '../shared/protocol';
+import {
+  createFalconModel,
+  updateFalconRigAnimation,
+  type FalconRig,
+  type FalconTextures,
+} from './falconModel';
+import { createA10Model, updateA10RigAnimation, type A10Rig, type A10Textures } from './a10Model';
+import { createSu27Model, updateSu27RigAnimation, type Su27Rig } from './su27Model';
+import { createMig31Model, updateMig31RigAnimation, type Mig31Rig } from './mig31Model';
+import { createB52Model, updateB52RigAnimation, type B52Rig } from './b52Model';
+import { createFa18Model, updateFa18RigAnimation, type Fa18Rig } from './fa18Model';
+import { createF15cModel, updateF15cRigAnimation, type F15cRig } from './f15cModel';
+import { createRafaleModel, updateRafaleRigAnimation, type RafaleRig } from './rafaleModel';
+import { createTyphoonModel, updateTyphoonRigAnimation, type TyphoonRig } from './typhoonModel';
+import { createKf21Model, updateKf21RigAnimation, type Kf21Rig } from './kf21Model';
+import {
+  createModernJetModel,
+  isNewAircraftType,
+  updateModernJetRigAnimation,
+  type ModernJetRig,
+} from './modernJetsModel';
+
+export interface UnifiedAirRig {
+  unitType: UnitType;
+  root: THREE.Group;
+  lod: THREE.LOD;
+  highDetailGroup: THREE.Group;
+  leftWingtipLocal: THREE.Vector3;
+  rightWingtipLocal: THREE.Vector3;
+  muzzleLocal: THREE.Vector3;
+  exhaustLocal: THREE.Vector3;
+  cockpitEyeLocal: THREE.Vector3;
+  chaseDistance: number;
+  chaseHeight: number;
+  update: (params: {
+    throttle: number;
+    afterburner: boolean;
+    pitchInput: number;
+    rollInput: number;
+    yawInput: number;
+    missilesRemaining: number;
+    bombsRemaining: number;
+    firingCannon: boolean;
+    time: number;
+    isCockpitView: boolean;
+    gearAmount: number;
+    vtolHover: boolean;
+    wingSweep: number;
+  }) => void;
+  dispose: () => void;
+}
+
+let fallbackTexCache: THREE.Texture | null = null;
+function getFallbackTexture(): THREE.Texture {
+  if (fallbackTexCache) return fallbackTexCache;
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#7e8894';
+  ctx.fillRect(0, 0, 16, 16);
+  fallbackTexCache = new THREE.CanvasTexture(c);
+  fallbackTexCache.colorSpace = THREE.SRGBColorSpace;
+  return fallbackTexCache;
+}
+
+function getSafeFalconTextures(tex: FalconTextures | null): FalconTextures {
+  if (tex) return tex;
+  const f = getFallbackTexture();
+  return {
+    hullMap: f,
+    hullNormal: f,
+    cockpitGlassMap: f,
+    ejectSeatMap: f,
+    pilotMap: f,
+  };
+}
+
+function getSafeA10Textures(tex: A10Textures | null): A10Textures {
+  if (tex) return tex;
+  const f = getFallbackTexture();
+  return {
+    fuseMap: f,
+    cpitMap: f,
+    glassMap: f,
+    gearMap: f,
+  };
+}
+
+function createLowDetailProxy(unitType: UnitType, team: TeamId): { group: THREE.Group; dispose: () => void } {
+  const group = new THREE.Group();
+  const isHeavy = unitType === 'B52' || unitType === 'E3' || unitType === 'KC135';
+  const isDelta = unitType === 'RAFALE' || unitType === 'TYPHOON' || unitType === 'M2000' || unitType === 'GRIPEN';
+  const span = isHeavy ? 15.5 : 5.8;
+  const len = isHeavy ? 21 : 13.5;
+  const color = team === 'BLUE' ? 0x5c84b0 : 0x9b545a;
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.35 });
+
+  const bodyGeo = new THREE.CylinderGeometry(isHeavy ? 0.9 : 0.42, isHeavy ? 1.1 : 0.62, len, 8).rotateX(Math.PI / 2);
+  const noseGeo = new THREE.ConeGeometry(isHeavy ? 0.9 : 0.42, isHeavy ? 2.6 : 2.4, 8).rotateX(-Math.PI / 2);
+  const nose = new THREE.Mesh(noseGeo, mat);
+  nose.position.z = -len * 0.5 - (isHeavy ? 1.3 : 1.2);
+
+  const wingShape = new THREE.Shape();
+  if (isDelta) {
+    wingShape.moveTo(0.4, 2.2);
+    wingShape.lineTo(span * 0.85, -2.5);
+    wingShape.lineTo(span * 0.85, -3.4);
+    wingShape.lineTo(0.4, -3.2);
+  } else {
+    wingShape.moveTo(0.4, 1.8);
+    wingShape.lineTo(span, isHeavy ? -4.8 : -2.6);
+    wingShape.lineTo(span, isHeavy ? -6.2 : -3.6);
+    wingShape.lineTo(0.4, -2.2);
+  }
+  wingShape.closePath();
+  const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: isHeavy ? 0.22 : 0.12, bevelEnabled: false });
+  wingGeo.rotateX(-Math.PI / 2);
+
+  const rw = new THREE.Mesh(wingGeo, mat);
+  const lw = rw.clone();
+  lw.scale.x = -1;
+
+  const tailGeo = new THREE.BoxGeometry(0.14, isHeavy ? 4.0 : 2.1, isHeavy ? 2.8 : 1.8);
+  const tail = new THREE.Mesh(tailGeo, mat);
+  tail.position.set(0, isHeavy ? 2.0 : 1.1, len * 0.38);
+
+  group.add(new THREE.Mesh(bodyGeo, mat), nose, rw, lw, tail);
+  return {
+    group,
+    dispose: () => {
+      mat.dispose();
+      bodyGeo.dispose();
+      noseGeo.dispose();
+      wingGeo.dispose();
+      tailGeo.dispose();
+    },
+  };
+}
+
+export function createUnifiedAircraftRig(
+  unitType: UnitType,
+  team: TeamId,
+  isSoftwareGl: boolean,
+  maxAnisotropy: number,
+  falconTex: FalconTextures | null,
+  a10Tex: A10Textures | null,
+  enableLod = true,
+  isLocal = false,
+): UnifiedAirRig {
+  const root = new THREE.Group();
+  const lod = new THREE.LOD();
+  const proxy = createLowDetailProxy(unitType, team);
+
+  let highDetailGroup: THREE.Group;
+  let leftWingtipLocal = new THREE.Vector3(-4.8, 0, 2.2);
+  let rightWingtipLocal = new THREE.Vector3(4.8, 0, 2.2);
+  let muzzleLocal = new THREE.Vector3(0.4, -0.2, -6.2);
+  let exhaustLocal = new THREE.Vector3(0, 0, 6.8);
+  let cockpitEyeLocal = new THREE.Vector3(0, 1.08, -4.1);
+  let chaseDistance = 22;
+  let chaseHeight = 5.5;
+  let updateFn: UnifiedAirRig['update'];
+  let innerDispose: () => void;
+
+  if (isNewAircraftType(unitType)) {
+    const rig: ModernJetRig = createModernJetModel(unitType, team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = rig.exhaustLocal;
+    cockpitEyeLocal = rig.cockpitEyeLocal;
+    if (unitType === 'E3' || unitType === 'KC135') {
+      chaseDistance = 38;
+      chaseHeight = 10.5;
+    } else if (unitType === 'F14' || unitType === 'SU34' || unitType === 'SU35S') {
+      chaseDistance = 24;
+      chaseHeight = 6.2;
+    }
+    updateFn = (p) =>
+      updateModernJetRigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.missilesRemaining,
+        p.bombsRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+        p.vtolHover,
+        p.wingSweep,
+      );
+    innerDispose = rig.dispose;
+  } else if (unitType === 'A10') {
+    const rig: A10Rig = createA10Model(getSafeA10Textures(a10Tex), team, isSoftwareGl);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = new THREE.Vector3(-8.4, 0.2, 1.4);
+    rightWingtipLocal = new THREE.Vector3(8.4, 0.2, 1.4);
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = new THREE.Vector3(0, 0.6, 5.2);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.3, -3.15);
+    chaseDistance = 23;
+    chaseHeight = 5.8;
+    updateFn = (p) =>
+      updateA10RigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.bombsRemaining,
+        p.firingCannon,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+      );
+    innerDispose = rig.dispose;
+  } else if (unitType === 'B52') {
+    const rig: B52Rig = createB52Model(team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = new THREE.Vector3(0, -0.5, 8.2);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.25, -8.9);
+    chaseDistance = 36;
+    chaseHeight = 8.2;
+    updateFn = (p) =>
+      updateB52RigAnimation(
+        rig,
+        p.throttle,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.bombsRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+      );
+    innerDispose = rig.dispose;
+  } else if (unitType === 'SU27') {
+    const rig: Su27Rig = createSu27Model(team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = new THREE.Vector3(0, 0.1, 6.8);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.16, -3.55);
+    chaseDistance = 24;
+    chaseHeight = 5.8;
+    updateFn = (p) =>
+      updateSu27RigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.missilesRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+      );
+    innerDispose = rig.dispose;
+  } else if (unitType === 'MIG31') {
+    const rig: Mig31Rig = createMig31Model(team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = new THREE.Vector3(0, 0.1, 7.2);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.16, -4.25);
+    chaseDistance = 25;
+    chaseHeight = 6.0;
+    updateFn = (p) =>
+      updateMig31RigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.missilesRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+      );
+    innerDispose = rig.dispose;
+  } else if (unitType === 'FA18') {
+    const rig: Fa18Rig = createFa18Model(team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = rig.exhaustLocal;
+    cockpitEyeLocal = rig.cockpitEyeLocal;
+    updateFn = (p) =>
+      updateFa18RigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.missilesRemaining,
+        p.bombsRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+      );
+    innerDispose = rig.dispose;
+  } else if (unitType === 'F15C') {
+    const rig: F15cRig = createF15cModel(team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = rig.exhaustLocal;
+    cockpitEyeLocal = rig.cockpitEyeLocal;
+    chaseDistance = 25;
+    chaseHeight = 5.8;
+    updateFn = (p) =>
+      updateF15cRigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.missilesRemaining,
+        p.bombsRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+      );
+    innerDispose = rig.dispose;
+  } else if (unitType === 'RAFALE') {
+    const rig: RafaleRig = createRafaleModel(team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = rig.exhaustLocal;
+    cockpitEyeLocal = rig.cockpitEyeLocal;
+    updateFn = (p) =>
+      updateRafaleRigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.missilesRemaining,
+        p.bombsRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+      );
+    innerDispose = rig.dispose;
+  } else if (unitType === 'TYPHOON') {
+    const rig: TyphoonRig = createTyphoonModel(team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = rig.exhaustLocal;
+    cockpitEyeLocal = rig.cockpitEyeLocal;
+    updateFn = (p) =>
+      updateTyphoonRigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.missilesRemaining,
+        p.bombsRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+      );
+    innerDispose = rig.dispose;
+  } else if (unitType === 'KF21') {
+    const rig: Kf21Rig = createKf21Model(team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = rig.exhaustLocal;
+    cockpitEyeLocal = rig.cockpitEyeLocal;
+    updateFn = (p) =>
+      updateKf21RigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.missilesRemaining,
+        p.bombsRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+      );
+    innerDispose = rig.dispose;
+  } else {
+    const rig: FalconRig = createFalconModel(
+      getSafeFalconTextures(falconTex),
+      team,
+      isSoftwareGl,
+      isLocal,
+    );
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = rig.exhaustLocal;
+    cockpitEyeLocal = rig.cockpitEyeLocal;
+    updateFn = (p) =>
+      updateFalconRigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.missilesRemaining,
+        p.bombsRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+      );
+    innerDispose = rig.dispose;
+  }
+
+  if (enableLod) {
+    lod.addLevel(highDetailGroup, 0);
+    lod.addLevel(proxy.group, 1450);
+    root.add(lod);
+  } else {
+    root.add(highDetailGroup);
+  }
+
+  return {
+    unitType,
+    root,
+    lod,
+    highDetailGroup,
+    leftWingtipLocal,
+    rightWingtipLocal,
+    muzzleLocal,
+    exhaustLocal,
+    cockpitEyeLocal,
+    chaseDistance,
+    chaseHeight,
+    update: updateFn,
+    dispose: () => {
+      innerDispose();
+      proxy.dispose();
+    },
+  };
+}

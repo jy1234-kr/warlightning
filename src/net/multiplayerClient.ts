@@ -5,6 +5,7 @@ import type {
   GameMode,
   KillFeedItem,
   LoadoutId,
+  MapId,
   MissileKind,
   MissileSeekerKind,
   ProjectileKind,
@@ -21,6 +22,7 @@ export interface MultiplayerCallbacks {
     playerId: string,
     roomId: string,
     mode: GameMode,
+    mapId: MapId,
     team: TeamId,
     unitType: UnitType,
     loadoutId: LoadoutId,
@@ -42,6 +44,7 @@ export interface JoinRoomConfig {
   roomId: string;
   callsign: string;
   mode?: GameMode;
+  mapId?: MapId;
   team?: TeamId;
   unitType?: UnitType;
   loadoutId?: LoadoutId;
@@ -100,6 +103,7 @@ export class MultiplayerClient {
           roomId: this.joinConfig.roomId,
           callsign: this.joinConfig.callsign,
           mode: this.joinConfig.mode,
+          mapId: this.joinConfig.mapId,
           team: this.joinConfig.team,
           unitType: this.joinConfig.unitType,
           loadoutId: this.joinConfig.loadoutId,
@@ -132,6 +136,7 @@ export class MultiplayerClient {
             msg.playerId,
             msg.roomId,
             msg.mode,
+            msg.mapId,
             msg.team,
             msg.unitType,
             msg.loadoutId,
@@ -220,6 +225,8 @@ export class MultiplayerClient {
     afterburner: boolean;
     onGround: boolean;
     gearDown: boolean;
+    vtolHover?: boolean;
+    wingSweep?: number;
     fuel: number;
     gLoad: number;
     pitchInput: number;
