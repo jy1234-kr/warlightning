@@ -6,6 +6,8 @@ export type UnitType =
   | 'FA18E'
   | 'F14'
   | 'F15C'
+  | 'F22'
+  | 'F117'
   | 'RAFALE'
   | 'TYPHOON'
   | 'GRIPEN'
@@ -18,10 +20,12 @@ export type UnitType =
   | 'E3'
   | 'KC135'
   | 'MIG29'
+  | 'SU24'
   | 'SU27'
   | 'SU30SM'
   | 'SU34'
   | 'SU35S'
+  | 'SU57'
   | 'MIG31'
   | 'AA_VEHICLE';
 
@@ -42,6 +46,8 @@ export const FLYABLE_AIRCRAFT: UnitType[] = [
   'FA18E',
   'F14',
   'F15C',
+  'F22',
+  'F117',
   'RAFALE',
   'TYPHOON',
   'GRIPEN',
@@ -54,10 +60,12 @@ export const FLYABLE_AIRCRAFT: UnitType[] = [
   'E3',
   'KC135',
   'MIG29',
+  'SU24',
   'SU27',
   'SU30SM',
   'SU34',
   'SU35S',
+  'SU57',
   'MIG31',
 ];
 
@@ -1244,6 +1252,179 @@ export const AIRCRAFT_LOADOUTS: Record<UnitType, LoadoutPreset[]> = {
       maxChaff: 12,
     },
   ],
+  F22: [
+    {
+      id: 'F22_CAP',
+      unitType: 'F22',
+      labelKo: '스텔스 제공 우세형 (내부 무장창)',
+      descKo: 'AIM-9X ×2 · AIM-120D 암람 ×6',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 2,
+      radarMissileKind: 'AIM-120',
+      maxRadarMissiles: 6,
+      bombKind: null,
+      maxBombs: 0,
+      maxFlares: 14,
+      maxChaff: 14,
+    },
+    {
+      id: 'F22_BVR',
+      unitType: 'F22',
+      labelKo: '스텔스 BVR 암살형',
+      descKo: 'AIM-9X ×2 · AIM-120D ×8',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 2,
+      radarMissileKind: 'AIM-120',
+      maxRadarMissiles: 8,
+      bombKind: null,
+      maxBombs: 0,
+      maxFlares: 14,
+      maxChaff: 14,
+    },
+    {
+      id: 'F22_STRIKE',
+      unitType: 'F22',
+      labelKo: '은밀 정밀타격형 (JDAM)',
+      descKo: 'AIM-9X ×2 · AIM-120D ×2 · JDAM ×2',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 2,
+      radarMissileKind: 'AIM-120',
+      maxRadarMissiles: 2,
+      bombKind: 'JDAM',
+      maxBombs: 2,
+      maxFlares: 14,
+      maxChaff: 14,
+    },
+  ],
+  SU57: [
+    {
+      id: 'SU57_CAP',
+      unitType: 'SU57',
+      labelKo: '5세대 스텔스 제공형',
+      descKo: 'R-73 ×2 · R-77M ×6',
+      cannonWeapon: 'GSH-30-1',
+      irMissileKind: 'R-73',
+      maxIrMissiles: 2,
+      radarMissileKind: 'R-77-1',
+      maxRadarMissiles: 6,
+      bombKind: null,
+      maxBombs: 0,
+      maxFlares: 14,
+      maxChaff: 14,
+    },
+    {
+      id: 'SU57_BVR',
+      unitType: 'SU57',
+      labelKo: 'R-37M 스텔스 장거리 요격',
+      descKo: 'R-73 ×2 · R-37M ×4',
+      cannonWeapon: 'GSH-30-1',
+      irMissileKind: 'R-73',
+      maxIrMissiles: 2,
+      radarMissileKind: 'R-37M',
+      maxRadarMissiles: 4,
+      bombKind: null,
+      maxBombs: 0,
+      maxFlares: 14,
+      maxChaff: 14,
+    },
+    {
+      id: 'SU57_STRIKE',
+      unitType: 'SU57',
+      labelKo: '은밀 다목적 타격형',
+      descKo: 'R-73 ×2 · R-77-1 ×2 · KAB-500 ×4',
+      cannonWeapon: 'GSH-30-1',
+      irMissileKind: 'R-73',
+      maxIrMissiles: 2,
+      radarMissileKind: 'R-77-1',
+      maxRadarMissiles: 2,
+      bombKind: 'KAB-500',
+      maxBombs: 4,
+      maxFlares: 14,
+      maxChaff: 14,
+    },
+  ],
+  SU24: [
+    {
+      id: 'SU24_PRECISION',
+      unitType: 'SU24',
+      labelKo: '가변익 정밀 타격형',
+      descKo: 'R-73 ×2 · KAB-500 ×8',
+      cannonWeapon: 'GSH-6-23',
+      irMissileKind: 'R-73',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'KAB-500',
+      maxBombs: 8,
+      maxFlares: 12,
+      maxChaff: 12,
+    },
+    {
+      id: 'SU24_CARPET',
+      unitType: 'SU24',
+      labelKo: '초음속 융단폭격형',
+      descKo: 'R-73 ×2 · FAB-250 ×16',
+      cannonWeapon: 'GSH-6-23',
+      irMissileKind: 'R-73',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'FAB-250',
+      maxBombs: 16,
+      maxFlares: 12,
+      maxChaff: 12,
+    },
+    {
+      id: 'SU24_SEAD',
+      unitType: 'SU24',
+      labelKo: 'Kh-31 대함/SEAD 타격형',
+      descKo: 'R-73 ×2 · Kh-31P ×6',
+      cannonWeapon: 'GSH-6-23',
+      irMissileKind: 'R-73',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'KH-31',
+      maxBombs: 6,
+      maxFlares: 12,
+      maxChaff: 12,
+    },
+  ],
+  F117: [
+    {
+      id: 'F117_PAVEWAY',
+      unitType: 'F117',
+      labelKo: '은밀 레이저 정밀폭격 (내부 무장창)',
+      descKo: 'GBU-12 페이브웨이 ×2 (초저피탐 스텔스)',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'GBU-12',
+      maxBombs: 2,
+      maxFlares: 8,
+      maxChaff: 12,
+    },
+    {
+      id: 'F117_JDAM',
+      unitType: 'F117',
+      labelKo: '정밀 지휘소 타격형 (JDAM)',
+      descKo: 'GBU-31 JDAM ×2 (방공망 회피 야간 침투)',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'JDAM',
+      maxBombs: 2,
+      maxFlares: 8,
+      maxChaff: 12,
+    },
+  ],
   AA_VEHICLE: [
     {
       id: 'AA_STD',
@@ -1494,6 +1675,14 @@ export function getUnitNameKo(unitType: UnitType): string {
       return 'Su-35S 플랭커-E';
     case 'MIG31':
       return 'MiG-31 폭스하운드';
+    case 'F22':
+      return 'F-22A 랩터';
+    case 'SU57':
+      return 'Su-57 펠론';
+    case 'SU24':
+      return 'Su-24M 펜서';
+    case 'F117':
+      return 'F-117A 나이트호크';
     case 'AA_VEHICLE':
       return '자주대공포';
     case 'F16':
@@ -1512,6 +1701,14 @@ export function getUnitShortKo(unitType: UnitType): string {
       return 'F-14 톰캣';
     case 'F15C':
       return 'F-15C';
+    case 'F22':
+      return 'F-22 랩터';
+    case 'SU57':
+      return 'Su-57 펠론';
+    case 'SU24':
+      return 'Su-24M';
+    case 'F117':
+      return 'F-117A';
     case 'RAFALE':
       return '라팔';
     case 'TYPHOON':
@@ -2242,6 +2439,138 @@ export function getAircraftFlightSpecs(unitType: UnitType): AircraftFlightSpec {
         radarRange: 9600,
         radarFovCos: 0.48,
         rcs: 1.48,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: false,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'F22':
+      return {
+        role: 'FIGHTER',
+        aircraftClass: 'AIR_SUPERIORITY',
+        classLabelKo: '제공 전투기',
+        roleLabelKo: '5세대 스텔스 제공 우세기',
+        specialLabelKo: '초저피탐 스텔스 · 슈퍼크루즈 · 2D 추력편향',
+        factionHint: 'WEST',
+        maxHp: 132,
+        cruiseSpeed: 224,
+        burnerSpeed: 318,
+        minSpeed: 56,
+        maxSpeed: 374,
+        accelRate: 1.36,
+        climbRate: 1.42,
+        maxPosG: 9.5,
+        maxNegG: -3.2,
+        pitchRate: 2.48,
+        rollRate: 3.45,
+        yawRate: 1.22,
+        maxFuelKg: 8200,
+        milFuelBurnPerSec: 23,
+        abFuelBurnPerSec: 78,
+        radarRange: 10200,
+        radarFovCos: 0.42,
+        rcs: 0.14,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: true,
+        carrierCapable: false,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'SU57':
+      return {
+        role: 'FIGHTER',
+        aircraftClass: 'AIR_SUPERIORITY',
+        classLabelKo: '제공 전투기',
+        roleLabelKo: '5세대 스텔스 추력편향기',
+        specialLabelKo: '스텔스 형상 · 3D TVC 초기동 · LEVCON',
+        factionHint: 'EAST',
+        maxHp: 134,
+        cruiseSpeed: 214,
+        burnerSpeed: 310,
+        minSpeed: 52,
+        maxSpeed: 368,
+        accelRate: 1.34,
+        climbRate: 1.38,
+        maxPosG: 9.5,
+        maxNegG: -3.5,
+        pitchRate: 2.52,
+        rollRate: 3.48,
+        yawRate: 1.26,
+        maxFuelKg: 10300,
+        milFuelBurnPerSec: 27,
+        abFuelBurnPerSec: 90,
+        radarRange: 9800,
+        radarFovCos: 0.42,
+        rcs: 0.22,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: true,
+        carrierCapable: false,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'SU24':
+      return {
+        role: 'ATTACKER',
+        aircraftClass: 'ATTACKER',
+        classLabelKo: '공격기 · 전폭기',
+        roleLabelKo: '가변익 초음속 전술전폭기',
+        specialLabelKo: '가변익 저공 침투 · GSh-6-23 · 대량 폭장',
+        factionHint: 'EAST',
+        maxHp: 152,
+        cruiseSpeed: 176,
+        burnerSpeed: 272,
+        minSpeed: 68,
+        maxSpeed: 328,
+        accelRate: 1.0,
+        climbRate: 0.92,
+        maxPosG: 6.5,
+        maxNegG: -2.2,
+        pitchRate: 1.54,
+        rollRate: 2.34,
+        yawRate: 0.84,
+        maxFuelKg: 11100,
+        milFuelBurnPerSec: 32,
+        abFuelBurnPerSec: 102,
+        radarRange: 6100,
+        radarFovCos: 0.58,
+        rcs: 1.24,
+        vtolCapable: false,
+        swingWing: true,
+        thrustVectoring: false,
+        carrierCapable: false,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'F117':
+      return {
+        role: 'BOMBER',
+        aircraftClass: 'BOMBER',
+        classLabelKo: '전략 · 전선 폭격기',
+        roleLabelKo: '초저피탐 스텔스 공격기',
+        specialLabelKo: '최강 레이더 스텔스(RCS 0.08) · 은밀 정밀폭격',
+        factionHint: 'WEST',
+        maxHp: 128,
+        cruiseSpeed: 162,
+        burnerSpeed: 194,
+        minSpeed: 68,
+        maxSpeed: 224,
+        accelRate: 0.84,
+        climbRate: 0.82,
+        maxPosG: 6.0,
+        maxNegG: -2.0,
+        pitchRate: 1.48,
+        rollRate: 2.15,
+        yawRate: 0.78,
+        maxFuelKg: 7600,
+        milFuelBurnPerSec: 20,
+        abFuelBurnPerSec: 20,
+        radarRange: 5200,
+        radarFovCos: 0.62,
+        rcs: 0.08,
         vtolCapable: false,
         swingWing: false,
         thrustVectoring: false,

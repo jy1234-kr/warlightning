@@ -41,6 +41,12 @@ import {
   type Vec3,
   type VehicleSnapshot,
   type WarStatusSnapshot,
+  type WeaponName,
+  type AircraftModConfig,
+  getEffectiveFlightSpecs,
+  getEffectiveLoadoutPreset,
+  isModActiveForUnit,
+  loadSavedMod,
 } from '../shared/protocol';
 import { getCannonKindForUnit, isStandoffBomb } from '../shared/simTypes';
 import { loadFalconTextures, type FalconTextures } from './falconModel';
@@ -203,6 +209,10 @@ export interface HudTelemetry {
   team: TeamId;
   alive: boolean;
   respawnTimer: number;
+  killCamActive: boolean;
+  killerCallsign: string | null;
+  killerUnitType: UnitType | null;
+  killerWeapon: WeaponName | null;
   hp: number;
   maxHp: number;
   speedKnots: number;
@@ -448,6 +458,7 @@ export class AerialCombatEngine {
   private speed = 0;
   private throttle = 0;
   private afterburner = false;
+  private customMod: AircraftModConfig | null = null;
   private onGround = true;
   private manualGearDown = true;
   private gearAmount = 1.0;
@@ -477,6 +488,10 @@ export class AerialCombatEngine {
   // Shared Combat State
   private alive = true;
   private respawnTimer = 0;
+  private killerId: string | null = null;
+  private killerCallsign: string | null = null;
+  private killerUnitType: UnitType | null = null;
+  private killerWeapon: WeaponName | null = null;
   private hp = 102;
   private maxHp = 102;
   private missiles = 4;
@@ -607,25 +622,42 @@ export class AerialCombatEngine {
         this.effects.spawnBurst(msg.pos.x, msg.pos.y, msg.pos.z, 12, 0xffaa33, 45);
       },
       onExplosion: (msg) => {
-        this.effects.spawnBurst(msg.pos.x, msg.pos.y, msg.pos.z, 36, 0xff6b2b, 115 * msg.scale, 1.15);
-        this.effects.spawnBurst(msg.pos.x, msg.pos.y, msg.pos.z, 18, 0x3b3f46, 55 * msg.scale, 1.3);
-        this.effects.spawnShockwave(msg.pos.x, msg.pos.y, msg.pos.z, msg.scale);
+        if (msg.scale >= 2.2) {
+          this.effects.spawnBombExplosion(msg.pos.x, msg.pos.y, msg.pos.z, msg.scale);
+        } else {
+          this.effects.spawnBurst(msg.pos.x, msg.pos.y, msg.pos.z, 36, 0xff6b2b, 115 * msg.scale, 1.15);
+          this.effects.spawnBurst(msg.pos.x, msg.pos.y, msg.pos.z, 18, 0x3b3f46, 55 * msg.scale, 1.3);
+          this.effects.spawnShockwave(msg.pos.x, msg.pos.y, msg.pos.z, msg.scale);
+        }
         const dist = this.playerPos.distanceTo(_v1.set(msg.pos.x, msg.pos.y, msg.pos.z));
-        if (dist < 2600) {
+        if (dist < 3400) {
           this.audio.playExplosion();
-          this.cameraShake = Math.min(2.0, this.cameraShake + (1 - dist / 2600) * 1.1);
+          this.cameraShake = Math.min(2.2, this.cameraShake + (1 - dist / 3400) * Math.min(1.8, 0.8 + msg.scale * 0.25));
         }
         if (msg.victimId && msg.victimId !== this.playerId && dist < 950) {
           this.hitstopTimer = 0.04;
         }
       },
       onFlakBurst: (msg) => {
-        this.effects.spawnBurst(msg.pos.x, msg.pos.y, msg.pos.z, 12, 0x26292e, 32);
-        this.effects.spawnBurst(msg.pos.x, msg.pos.y, msg.pos.z, 6, 0xff9f43, 22);
+        this.effects.spawnFlakCloud(msg.pos.x, msg.pos.y, msg.pos.z);
       },
       onKill: (event) => {
         this.killFeed = [event, ...this.killFeed].slice(0, 8);
         this.shootdownLog = [event, ...this.shootdownLog].slice(0, 40);
+        if (event.victimId === this.playerId) {
+          if (event.killerId && event.killerId !== this.playerId) {
+            this.killerId = event.killerId;
+            this.killerCallsign = event.killerCallsign || null;
+            this.killerUnitType = event.killerUnitType || null;
+            this.killerWeapon = event.weapon;
+            this.cameraInitialized = false;
+          } else {
+            this.killerId = null;
+            this.killerCallsign = null;
+            this.killerUnitType = null;
+            this.killerWeapon = null;
+          }
+        }
         if (event.killerId === this.playerId && event.victimId !== this.playerId) {
           this.combatBanner = {
             text: '목표 격파',
@@ -993,6 +1025,34 @@ export class AerialCombatEngine {
     }
   }
 
+  public getCustomMod(): AircraftModConfig | null {
+    return this.customMod;
+  }
+
+  public setCustomMod(mod: AircraftModConfig | null): void {
+    this.customMod = mod && mod.unitType === this.unitType ? mod : null;
+    if (this.customMod) {
+      this.maxFuel = this.customMod.maxFuelKg;
+      this.maxHp = this.customMod.maxHp;
+      this.hp = Math.min(this.hp, this.maxHp);
+      this.fuel = Math.min(this.fuel, this.maxFuel);
+      this.missiles = Math.min(this.missiles, this.customMod.maxIrMissiles);
+      this.radarMissiles = Math.min(this.radarMissiles, this.customMod.maxRadarMissiles);
+      this.bombs = Math.min(this.bombs, this.customMod.maxBombs);
+      this.flares = Math.min(this.flares, this.customMod.maxFlares);
+      this.chaff = Math.min(this.chaff, this.customMod.maxChaff);
+    }
+    this.emitHud();
+  }
+
+  public getSpecs(): ReturnType<typeof getEffectiveFlightSpecs> {
+    return getEffectiveFlightSpecs(this.unitType, this.customMod);
+  }
+
+  public getLoadout(): ReturnType<typeof getEffectiveLoadoutPreset> {
+    return getEffectiveLoadoutPreset(this.unitType, this.loadoutId, this.customMod);
+  }
+
   public startSortie(options: {
     roomId: string;
     callsign: string;
@@ -1007,6 +1067,7 @@ export class AerialCombatEngine {
     botAssignmentMode?: BotAssignmentMode;
     botUnitsBlue?: UnitType[];
     botUnitsRed?: UnitType[];
+    customMod?: AircraftModConfig | null;
   }): void {
     this.audio.unlock();
     this.roomId = options.roomId.trim().toUpperCase() || 'ALPHA-1';
@@ -1017,7 +1078,14 @@ export class AerialCombatEngine {
     this.botAssignmentMode = options.botAssignmentMode || 'RANDOM';
     this.team = options.team || 'BLUE';
     this.unitType = options.unitType || 'F16';
-    this.loadoutId = getLoadoutPreset(this.unitType, options.loadoutId).id;
+    if (options.customMod !== undefined) {
+      this.customMod = options.customMod && options.customMod.unitType === this.unitType ? options.customMod : null;
+    } else if (isModActiveForUnit(this.unitType)) {
+      this.customMod = loadSavedMod(this.unitType);
+    } else {
+      this.customMod = null;
+    }
+    this.loadoutId = this.getLoadout().id;
     this.runwayIndex = options.runwayIndex ?? 0;
     this.invertPitch = Boolean(options.invertPitch);
     this.mapOpen = false;
@@ -1026,9 +1094,15 @@ export class AerialCombatEngine {
     this.wingSweep = 0;
     this.stallWarning = false;
     this.bombDropCount = 0;
+    this.throttle = 0;
+    this.afterburner = false;
     this.matchWinner = null;
     this.matchWinnerCallsign = null;
     this.matchWinReason = null;
+    this.killerId = null;
+    this.killerCallsign = null;
+    this.killerUnitType = null;
+    this.killerWeapon = null;
     this.phase = 'PLAYING';
     this.cameraInitialized = false;
     this.heldKeys.clear();
@@ -1053,6 +1127,7 @@ export class AerialCombatEngine {
       botAssignmentMode: options.botAssignmentMode,
       botUnitsBlue: options.botUnitsBlue,
       botUnitsRed: options.botUnitsRed,
+      customMod: this.customMod || undefined,
     });
     this.lockMouse();
     this.emitHud();
@@ -1069,10 +1144,28 @@ export class AerialCombatEngine {
     this.emitHud();
   }
 
-  public switchUnit(unitType: UnitType, runwayIndex?: number, loadoutId?: LoadoutId): void {
+  public switchUnit(
+    unitType: UnitType,
+    runwayIndex?: number,
+    loadoutId?: LoadoutId,
+    customMod?: AircraftModConfig | null,
+  ): void {
     this.unitType = unitType;
-    this.loadoutId = getLoadoutPreset(unitType, loadoutId).id;
+    if (customMod !== undefined) {
+      this.customMod = customMod && customMod.unitType === unitType ? customMod : null;
+    } else if (isModActiveForUnit(unitType)) {
+      this.customMod = loadSavedMod(unitType);
+    } else {
+      this.customMod = null;
+    }
+    this.loadoutId = this.getLoadout().id;
     if (runwayIndex !== undefined) this.runwayIndex = runwayIndex;
+    this.throttle = 0;
+    this.afterburner = false;
+    this.killerId = null;
+    this.killerCallsign = null;
+    this.killerUnitType = null;
+    this.killerWeapon = null;
     this.cameraInitialized = false;
     this.heldKeys.clear();
     this.aaZoom = false;
@@ -1086,7 +1179,7 @@ export class AerialCombatEngine {
     this.mousePitchImpulse = 0;
     this.mouseRollImpulse = 0;
     this.rebuildLocalRigs(this.team);
-    this.net.sendSwitchUnit(unitType, this.runwayIndex, this.loadoutId);
+    this.net.sendSwitchUnit(unitType, this.runwayIndex, this.loadoutId, this.customMod || undefined);
     this.setPhase('PLAYING');
   }
 
@@ -1094,6 +1187,10 @@ export class AerialCombatEngine {
     this.matchWinner = null;
     this.matchWinnerCallsign = null;
     this.matchWinReason = null;
+    this.killerId = null;
+    this.killerCallsign = null;
+    this.killerUnitType = null;
+    this.killerWeapon = null;
     this.cameraInitialized = false;
     this.mapOpen = false;
     this.takeoffBlocked = false;
@@ -1153,6 +1250,10 @@ export class AerialCombatEngine {
       this.matchWinner = null;
       this.matchWinnerCallsign = null;
       this.matchWinReason = null;
+      this.killerId = null;
+      this.killerCallsign = null;
+      this.killerUnitType = null;
+      this.killerWeapon = null;
       this.audio.updateFlightLoop(false, 0, false, 0, false, false);
       if (this.showcaseRig) this.showcaseRig.root.visible = true;
       this.hideAllLocalRigs();
@@ -1243,7 +1344,7 @@ export class AerialCombatEngine {
         this.respawnTimer = p.respawnTimer;
         this.hp = p.hp;
         this.maxHp = p.maxHp;
-        this.maxFuel = p.maxFuel || getAircraftFlightSpecs(p.unitType).maxFuelKg;
+        this.maxFuel = p.maxFuel || (this.customMod ? this.customMod.maxFuelKg : getAircraftFlightSpecs(p.unitType).maxFuelKg);
         this.refueling = Boolean(p.refueling);
         this.awacsLinked = Boolean(p.awacsLinked);
         this.carrierArrested = Boolean(p.carrierArrested);
@@ -1280,6 +1381,10 @@ export class AerialCombatEngine {
         this.score = p.score;
 
         if (isWelcome || (!wasAlive && p.alive)) {
+          this.killerId = null;
+          this.killerCallsign = null;
+          this.killerUnitType = null;
+          this.killerWeapon = null;
           this.unitType = p.unitType;
           this.loadoutId = p.loadoutId || this.loadoutId;
           this.playerPos.set(p.pos.x, p.pos.y, p.pos.z);
@@ -1664,7 +1769,7 @@ export class AerialCombatEngine {
 
   private toggleVtolHover(): void {
     if (!this.alive) return;
-    const specs = getAircraftFlightSpecs(this.unitType);
+    const specs = this.getSpecs();
     if (!specs.vtolCapable) return;
     this.vtolHover = !this.vtolHover;
     this.audio.playGearToggle();
@@ -1749,7 +1854,7 @@ export class AerialCombatEngine {
   }
 
   private tryFireBomb(): void {
-    const preset = getLoadoutPreset(this.unitType, this.loadoutId);
+    const preset = this.getLoadout();
     if (!this.alive || !preset.bombKind || this.onGround || this.bombs <= 0 || this.bombCooldown > 0) return;
     const bombKind: BombKind = preset.bombKind;
     const slotIdx = Math.max(0, this.bombs - 1);
@@ -1849,7 +1954,7 @@ export class AerialCombatEngine {
     _up.set(0, 1, 0).applyQuaternion(this.playerQuat).normalize();
     _v1.copy(this.playerPos).addScaledVector(_fwd, 7).addScaledVector(_up, -1.2);
 
-    const preset = getLoadoutPreset(this.unitType, this.loadoutId);
+    const preset = this.getLoadout();
     const irKind = preset.irMissileKind;
 
     this.net.sendFireMissile(
@@ -1865,7 +1970,7 @@ export class AerialCombatEngine {
   }
 
   private tryFireRadarMissile(): void {
-    const preset = getLoadoutPreset(this.unitType, this.loadoutId);
+    const preset = this.getLoadout();
     if (!this.alive || !preset.radarMissileKind || this.unitType === 'AA_VEHICLE' || this.onGround) return;
     if (this.radarMissiles <= 0 || this.radarMissileCooldown > 0) return;
 
@@ -2095,7 +2200,7 @@ export class AerialCombatEngine {
     if (this.missileWarningTimer <= 0) this.activeWarningPos = null;
     this.cameraShake = Math.max(0, this.cameraShake - dt * 2.8);
 
-    const specs = getAircraftFlightSpecs(this.unitType);
+    const specs = this.getSpecs();
     this.maxFuel = specs.maxFuelKg;
 
     if (!this.alive || this.matchWinner) {
@@ -2142,6 +2247,31 @@ export class AerialCombatEngine {
       this.unitType === 'AV8B';
     const canBurner = !noAfterburnerAircraft && !engineFlameout && this.fuel > specs.maxFuelKg * 0.03;
 
+    // Persistent Throttle Management:
+    // Shift increases throttle; holding Shift past 1.0 engages afterburner (if capable).
+    // Ctrl cuts afterburner immediately, then decreases throttle down towards 0.0.
+    // When neither key is pressed, throttle & afterburner remain locked at current value.
+    if (engineFlameout) {
+      this.afterburner = false;
+      this.throttle = 0;
+    } else {
+      if (burnerKey) {
+        this.throttle = Math.min(1.0, this.throttle + 0.45 * dt);
+        if (this.throttle >= 0.999 && canBurner) {
+          this.afterburner = true;
+        }
+      } else if (brakeKey) {
+        if (this.afterburner) {
+          this.afterburner = false;
+        } else {
+          this.throttle = Math.max(0.0, this.throttle - 0.45 * dt);
+        }
+      }
+      if (!canBurner) {
+        this.afterburner = false;
+      }
+    }
+
     const opRunways = new Set<string>();
     for (const rw of this.runways) {
       if (rw.hp > 0) opRunways.add(rw.id);
@@ -2164,28 +2294,20 @@ export class AerialCombatEngine {
       this.takeoffBlocked = !specs.vtolCapable && (runwayDestroyedHere || !anyFriendlyIntact);
       this.stallWarning = false;
 
-      const accelRequested =
-        !engineFlameout &&
-        !this.takeoffBlocked &&
-        (burnerKey || this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp'));
-      const brakeRequested = brakeKey || this.takeoffBlocked;
-
       const catapultMult = runwayInfo.isCarrier ? 1.65 : 1.0;
-      const takeoffCap = Math.max(145, specs.cruiseSpeed * 1.05);
+      const takeoffCap = this.afterburner
+        ? Math.max(165, specs.cruiseSpeed * 1.15)
+        : Math.max(130, specs.cruiseSpeed * Math.max(0.2, this.throttle));
       const takeoffAccel = 52 * specs.accelRate * catapultMult;
 
-      if (accelRequested) {
-        this.afterburner = canBurner && burnerKey;
-        this.throttle = THREE.MathUtils.lerp(this.throttle, 1.0, 1 - Math.exp(-3.5 * dt));
-        this.speed = Math.min(takeoffCap, this.speed + takeoffAccel * dt);
-      } else if (brakeRequested || engineFlameout) {
-        this.afterburner = false;
-        this.throttle = 0;
-        this.speed = Math.max(0, this.speed - (runwayInfo.isCarrier ? 110 : 82) * dt);
+      if (this.takeoffBlocked) {
+        this.speed = Math.min(12, this.speed);
+      } else if (this.throttle > 0.04) {
+        const thrustEff = this.afterburner ? 1.55 : this.throttle;
+        this.speed = Math.min(takeoffCap, this.speed + takeoffAccel * thrustEff * dt);
       } else {
-        this.afterburner = false;
-        this.throttle = THREE.MathUtils.lerp(this.throttle, 0.12, 1 - Math.exp(-2.5 * dt));
-        this.speed = Math.max(0, this.speed - 16 * dt);
+        const brakeDecel = brakeKey ? (runwayInfo.isCarrier ? 120 : 88) : 14;
+        this.speed = Math.max(0, this.speed - brakeDecel * dt);
       }
 
       if (this.takeoffBlocked) {
@@ -2251,18 +2373,17 @@ export class AerialCombatEngine {
         this.vtolHover = false;
       }
 
-      this.throttle = THREE.MathUtils.lerp(this.throttle, burnerKey ? 0.92 : 0.68, 1 - Math.exp(-4 * dt));
-      const vtolBurn = specs.milFuelBurnPerSec * 1.15;
+      const vtolBurn = specs.milFuelBurnPerSec * (0.35 + this.throttle * 0.8);
       this.fuel = Math.max(0, this.fuel - vtolBurn * dt);
 
       _euler.setFromQuaternion(this.playerQuat, 'YXZ');
       const vtolYaw = (rollCmd + yawCmd * 1.2) * 1.15;
       _euler.y += vtolYaw * dt;
-      _euler.x = THREE.MathUtils.lerp(_euler.x, burnerKey ? -0.06 : brakeKey ? 0.08 : 0, 1 - Math.exp(-6 * dt));
+      _euler.x = THREE.MathUtils.lerp(_euler.x, this.throttle > 0.8 ? -0.06 : this.throttle < 0.25 ? 0.08 : 0, 1 - Math.exp(-6 * dt));
       _euler.z = THREE.MathUtils.lerp(_euler.z, rollCmd * 0.14, 1 - Math.exp(-6 * dt));
       this.playerQuat.setFromEuler(_euler);
 
-      const targetFwdSpeed = burnerKey ? 78 : brakeKey ? 0 : 28;
+      const targetFwdSpeed = this.throttle * 82;
       this.speed = THREE.MathUtils.lerp(this.speed, targetFwdSpeed, 1 - Math.exp(-3.2 * dt));
       if (this.speed > 95) {
         this.vtolHover = false;
@@ -2303,15 +2424,12 @@ export class AerialCombatEngine {
     } else {
       // Airborne fixed-wing aerodynamics
       this.takeoffBlocked = false;
-      this.afterburner = burnerKey && canBurner;
-      const targetThrottle = engineFlameout ? 0 : this.afterburner ? 1.0 : brakeKey ? 0.34 : 0.78;
-      this.throttle = THREE.MathUtils.lerp(this.throttle, targetThrottle, 1 - Math.exp(-3.5 * dt));
 
       const fuelBurn = engineFlameout
         ? 0
         : this.afterburner
           ? specs.abFuelBurnPerSec
-          : specs.milFuelBurnPerSec * (0.18 + this.throttle * 0.82);
+          : specs.milFuelBurnPerSec * (0.12 + this.throttle * 0.88);
       this.fuel = Math.max(0, this.fuel - fuelBurn * dt);
 
       if (this.fuel > 0 && this.fuel <= this.maxFuel * 0.25 && this.bingoAlertCooldown <= 0) {
@@ -2319,13 +2437,16 @@ export class AerialCombatEngine {
         this.audio.playBingoFuelWarning();
       }
 
+      // Airbrake active if Ctrl held while throttle is near idle
+      const airbrakeEngaged = brakeKey && this.throttle <= 0.05;
+      const cruiseTarget = specs.minSpeed * 1.02 + this.throttle * (specs.cruiseSpeed - specs.minSpeed * 1.02);
       const targetSpeed = engineFlameout
-        ? specs.minSpeed * 0.76
+        ? specs.minSpeed * 0.72
         : this.afterburner
           ? specs.burnerSpeed
-          : brakeKey
-            ? Math.max(specs.minSpeed + 10, specs.cruiseSpeed * 0.58)
-            : specs.cruiseSpeed;
+          : airbrakeEngaged
+            ? specs.minSpeed * 0.86
+            : cruiseTarget;
 
       _fwd.set(0, 0, -1).applyQuaternion(this.playerQuat).normalize();
       _right.set(1, 0, 0).applyQuaternion(this.playerQuat).normalize();
@@ -2363,7 +2484,7 @@ export class AerialCombatEngine {
       const inducedBleed =
         Math.max(0, Math.abs(this.gLoad) - 1.5) * 3.1 +
         (this.gearAmount > 0.4 ? 14 : 0) +
-        (brakeKey ? 18 : 0);
+        (airbrakeEngaged ? 32 : brakeKey ? 16 : 0);
 
       // Stall check if below aircraft minSpeed (stall speed)
       const isStalling = this.speed < specs.minSpeed * 1.02;
@@ -2759,6 +2880,9 @@ export class AerialCombatEngine {
   }
 
   private updateAaCamera(dt: number): void {
+    if (!this.alive && this.killerId && !this.matchWinner && this.updateKillCam(dt)) {
+      return;
+    }
     const worldYaw = this.aaHeading + this.aaTurretYaw;
     _fwd.set(
       -Math.sin(worldYaw) * Math.cos(this.aaTurretPitch),
@@ -2902,9 +3026,9 @@ export class AerialCombatEngine {
     let bestGroundId: string | null = null;
     let bestGroundScore = -Infinity;
 
-    const specs = getAircraftFlightSpecs(this.unitType);
+    const specs = this.getSpecs();
     const maxRadarRange = specs.radarRange * (this.awacsLinked ? 1.25 : 1.0);
-    const activePreset = getLoadoutPreset(this.unitType, this.loadoutId);
+    const activePreset = this.getLoadout();
 
     for (const p of this.serverPlayers) {
       if (!p.alive || p.id === this.playerId || p.team === this.team) continue;
@@ -2923,7 +3047,7 @@ export class AerialCombatEngine {
         }
       }
 
-      const targetSpecs = getAircraftFlightSpecs(p.unitType);
+      const targetSpecs = getEffectiveFlightSpecs(p.unitType, p.customMod);
       const effectiveRadarRange = maxRadarRange * Math.min(1.4, Math.max(0.75, targetSpecs.rcs));
       if ((!p.stealthLowAlt || this.awacsLinked) && dist <= effectiveRadarRange && dot > 0.85) {
         const score = dot * 1000 - dist * 0.08 + prefBonus;
@@ -3040,7 +3164,102 @@ export class AerialCombatEngine {
     }
   }
 
+  private updateKillCam(dt: number): boolean {
+    if (!this.killerId) return false;
+    let found = false;
+    let backDist = 28;
+    let upDist = 7.5;
+    let targetWorldUp = false;
+
+    const remoteJet = this.remoteJets.get(this.killerId);
+    if (remoteJet && remoteJet.alive) {
+      _v2.copy(remoteJet.rig.root.position);
+      _fwd.set(0, 0, -1).applyQuaternion(remoteJet.rig.root.quaternion).normalize();
+      _up.set(0, 1, 0).applyQuaternion(remoteJet.rig.root.quaternion).normalize();
+      backDist = (remoteJet.rig.chaseDistance || 24) * 1.25;
+      upDist = (remoteJet.rig.chaseHeight || 6) * 1.3;
+      found = true;
+    } else {
+      const remoteVeh = this.remoteVehicles.get(this.killerId);
+      if (remoteVeh && remoteVeh.alive) {
+        _v2.copy(remoteVeh.rig.root.position).add(_v1.set(0, 3, 0));
+        _fwd.set(-Math.sin(remoteVeh.targetHeading), 0, -Math.cos(remoteVeh.targetHeading)).normalize();
+        _up.set(0, 1, 0);
+        backDist = 19;
+        upDist = 8.5;
+        targetWorldUp = true;
+        found = true;
+      } else {
+        const sp = this.serverPlayers.find((p) => p.id === this.killerId && p.alive);
+        if (sp) {
+          _v2.set(sp.pos.x, sp.pos.y, sp.pos.z);
+          _q1.set(sp.quat.x, sp.quat.y, sp.quat.z, sp.quat.w);
+          _fwd.set(0, 0, -1).applyQuaternion(_q1).normalize();
+          _up.set(0, 1, 0).applyQuaternion(_q1).normalize();
+          backDist = 28;
+          upDist = 8;
+          found = true;
+        } else {
+          const fac = this.facilities.find((f) => f.id === this.killerId && !f.destroyed);
+          if (fac) {
+            _v2.set(fac.x, fac.y + 14, fac.z);
+            const ang = this.elapsed * 0.4;
+            _fwd.set(Math.sin(ang), 0, Math.cos(ang)).normalize();
+            _up.set(0, 1, 0);
+            backDist = fac.kind === 'CARRIER' ? 260 : 85;
+            upDist = fac.kind === 'CARRIER' ? 70 : 34;
+            targetWorldUp = true;
+            found = true;
+          }
+        }
+      }
+    }
+
+    if (!found) return false;
+
+    if (this.camera.near !== 0.4) {
+      this.camera.near = 0.4;
+      this.camera.updateProjectionMatrix();
+    }
+
+    _right.crossVectors(_fwd, _up).normalize();
+    const orbitSide = Math.sin(this.elapsed * 0.65) * (backDist * 0.32);
+
+    _camTargetPos
+      .copy(_v2)
+      .addScaledVector(_fwd, -backDist)
+      .addScaledVector(_right, orbitSide)
+      .addScaledVector(targetWorldUp ? _up : _v1.set(0, 1, 0), upDist);
+
+    const floorAtCam = Math.max(
+      WATER_LEVEL,
+      terrainHeightAt(_camTargetPos.x, _camTargetPos.z, this.currentMapId),
+    );
+    if (_camTargetPos.y < floorAtCam + 5.0) {
+      _camTargetPos.y = floorAtCam + 5.0;
+    }
+
+    if (!this.cameraInitialized) {
+      this.camera.position.copy(_camTargetPos);
+      this.cameraInitialized = true;
+    } else {
+      this.camera.position.lerp(_camTargetPos, 1 - Math.exp(-8.0 * dt));
+    }
+
+    _camLookAt.copy(_v2).addScaledVector(_fwd, 12);
+    this.camera.up.lerp(_v1.set(0, 1, 0), 1 - Math.exp(-6 * dt)).normalize();
+    this.camera.lookAt(_camLookAt);
+    if (Math.abs(this.camera.fov - 56) > 0.2) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 56, 1 - Math.exp(-6 * dt));
+      this.camera.updateProjectionMatrix();
+    }
+    return true;
+  }
+
   private updateGameplayCamera(dt: number): void {
+    if (!this.alive && this.killerId && !this.matchWinner && this.updateKillCam(dt)) {
+      return;
+    }
     _fwd.set(0, 0, -1).applyQuaternion(this.playerQuat).normalize();
     _up.set(0, 1, 0).applyQuaternion(this.playerQuat).normalize();
 
@@ -3249,8 +3468,8 @@ export class AerialCombatEngine {
       rollDeg = THREE.MathUtils.radToDeg(_euler.z);
     }
 
-    const specs = getAircraftFlightSpecs(this.unitType);
-    const activePreset = getLoadoutPreset(this.unitType, this.loadoutId);
+    const specs = this.getSpecs();
+    const activePreset = this.getLoadout();
     const mapRunways = getMapRunways(this.currentMapId);
     const floorH = Math.max(WATER_LEVEL, terrainHeightAt(this.playerPos.x, this.playerPos.z, this.currentMapId));
     const aglMeters = Math.max(0, Math.round(this.playerPos.y - floorH));
@@ -3853,6 +4072,10 @@ export class AerialCombatEngine {
       team: this.team,
       alive: this.alive,
       respawnTimer: this.respawnTimer,
+      killCamActive: !this.alive && Boolean(this.killerId) && !this.matchWinner,
+      killerCallsign: this.killerCallsign,
+      killerUnitType: this.killerUnitType,
+      killerWeapon: this.killerWeapon,
       hp: this.hp,
       maxHp: this.maxHp,
       speedKnots: Math.round(this.speed * 1.94384),

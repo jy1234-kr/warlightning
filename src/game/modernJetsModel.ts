@@ -317,6 +317,36 @@ export function createModernJetModel(
     root.add(irst);
   }
 
+  if (unitType === 'SU34') {
+    // Signature Su-34 broad duckbill chine fairing
+    const duckChineGeo = createExtrudedAirfoil(
+      [
+        [0, fuseLen * 0.48],
+        [0.85, fuseLen * 0.36],
+        [1.18, fuseLen * 0.14],
+        [0, fuseLen * 0.14],
+      ],
+      0.09,
+      track,
+      0.015,
+    );
+    const rDuck = new THREE.Mesh(duckChineGeo, hullMat);
+    rDuck.position.set(0, -0.08, -fuseLen * 0.08);
+    const lDuck = rDuck.clone();
+    lDuck.scale.x = -1;
+    root.add(rDuck, lDuck);
+  }
+
+  if (unitType === 'F14') {
+    // Signature Tomcat central beaver-tail deck between twin nacelles
+    const beaverTail = new THREE.Mesh(
+      track(new THREE.BoxGeometry(1.35, 0.22, 3.6)),
+      hullMat,
+    );
+    beaverTail.position.set(0, 0.02, fuseLen * 0.45);
+    root.add(beaverTail);
+  }
+
   if (isFlankerFamily) {
     // Signature Flanker tail stinger boom between twin engines
     const stinger = new THREE.Mesh(

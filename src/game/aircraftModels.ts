@@ -21,6 +21,12 @@ import {
   updateModernJetRigAnimation,
   type ModernJetRig,
 } from './modernJetsModel';
+import {
+  createStealthStrikeModel,
+  isStealthStrikeType,
+  updateStealthStrikeRigAnimation,
+  type StealthStrikeRig,
+} from './stealthAndStrikeModels';
 
 export interface UnifiedAirRig {
   unitType: UnitType;
@@ -92,10 +98,16 @@ function getSafeA10Textures(tex: A10Textures | null): A10Textures {
 function createLowDetailProxy(unitType: UnitType, team: TeamId): { group: THREE.Group; dispose: () => void } {
   const group = new THREE.Group();
   const isHeavy = unitType === 'B52' || unitType === 'E3' || unitType === 'KC135';
-  const isDelta = unitType === 'RAFALE' || unitType === 'TYPHOON' || unitType === 'M2000' || unitType === 'GRIPEN';
-  const span = isHeavy ? 15.5 : 5.8;
-  const len = isHeavy ? 21 : 13.5;
-  const color = team === 'BLUE' ? 0x5c84b0 : 0x9b545a;
+  const isDelta =
+    unitType === 'RAFALE' ||
+    unitType === 'TYPHOON' ||
+    unitType === 'M2000' ||
+    unitType === 'GRIPEN' ||
+    unitType === 'F117';
+  const isStealth = unitType === 'F22' || unitType === 'SU57';
+  const span = isHeavy ? 15.5 : isStealth ? 6.8 : 5.8;
+  const len = isHeavy ? 21 : isStealth ? 15.2 : 13.5;
+  const color = unitType === 'F117' ? 0x1e242d : team === 'BLUE' ? 0x5c84b0 : 0x9b545a;
   const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.35 });
 
   const bodyGeo = new THREE.CylinderGeometry(isHeavy ? 0.9 : 0.42, isHeavy ? 1.1 : 0.62, len, 8).rotateX(Math.PI / 2);
@@ -104,7 +116,12 @@ function createLowDetailProxy(unitType: UnitType, team: TeamId): { group: THREE.
   nose.position.z = -len * 0.5 - (isHeavy ? 1.3 : 1.2);
 
   const wingShape = new THREE.Shape();
-  if (isDelta) {
+  if (unitType === 'F117') {
+    wingShape.moveTo(0.0, 6.2);
+    wingShape.lineTo(6.4, -2.8);
+    wingShape.lineTo(6.4, -3.8);
+    wingShape.lineTo(0.0, -4.0);
+  } else if (isDelta) {
     wingShape.moveTo(0.4, 2.2);
     wingShape.lineTo(span * 0.85, -2.5);
     wingShape.lineTo(span * 0.85, -3.4);
@@ -165,7 +182,38 @@ export function createUnifiedAircraftRig(
   let updateFn: UnifiedAirRig['update'];
   let innerDispose: () => void;
 
-  if (isNewAircraftType(unitType)) {
+  if (isStealthStrikeType(unitType)) {
+    const rig: StealthStrikeRig = createStealthStrikeModel(unitType, team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = rig.exhaustLocal;
+    cockpitEyeLocal = rig.cockpitEyeLocal;
+    if (unitType === 'SU57' || unitType === 'SU24') {
+      chaseDistance = 24;
+      chaseHeight = 6.0;
+    } else if (unitType === 'F22') {
+      chaseDistance = 23;
+      chaseHeight = 5.8;
+    }
+    updateFn = (p) =>
+      updateStealthStrikeRigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.missilesRemaining,
+        p.bombsRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+        p.wingSweep,
+      );
+    innerDispose = rig.dispose;
+  } else if (isNewAircraftType(unitType)) {
     const rig: ModernJetRig = createModernJetModel(unitType, team, isSoftwareGl, maxAnisotropy);
     highDetailGroup = rig.root;
     leftWingtipLocal = rig.leftWingtipLocal;

@@ -1123,7 +1123,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             {hud.vtolCapable
               ? '이륙 대기 — [W/Shift] 활주 이륙 또는 [H] VTOL 수직 이착륙'
               : hud.speedKnots < rotateTargetKts
-                ? `활주로 이륙 — W/Shift 가속 (${hud.speedKnots}/${rotateTargetKts + 5} KTS) · Ctrl 정지 시 보급`
+                ? `활주로 이륙 — Shift 추력 유지 가속 (${hud.speedKnots}/${rotateTargetKts + 5} KTS) · Ctrl 추력 감소(정지 시 보급)`
                 : '이륙 속도 도달 — S 키로 기수를 드세요'}
           </div>
         )}
@@ -1132,7 +1132,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           <div className="flex items-center gap-1.5 bg-rose-950/95 border border-rose-400 text-rose-100 px-3.5 py-1 rounded text-xs font-bold tracking-widest">
             <AlertTriangle className="w-3.5 h-3.5 text-rose-300" />
             <span>
-              STALL · 실속 경보 — 추력 증가(Shift) / 기수 하강{hud.vtolCapable ? ' · [H] VTOL' : ''}
+              STALL · 실속 경보 — 추력 유지 증가(Shift) / 기수 하강{hud.vtolCapable ? ' · [H] VTOL' : ''}
             </span>
           </div>
         )}
@@ -1207,19 +1207,47 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         )}
       </div>
 
-      {/* Respawn Overlay */}
+      {/* Respawn & Killer-Tracking Camera Overlay */}
       {!hud.alive && (
-        <div className="absolute inset-0 flex items-center justify-center">
-          <div className="bg-[#09111a]/90 border border-rose-500/70 px-6 py-4 rounded text-center font-mono-hud">
-            <div className="text-rose-400 text-sm font-bold tracking-widest">
-              {isAa ? '대공 차량 격파됨' : '기체 격추됨'}
-            </div>
-            <div className="text-slate-200 text-xs mt-1">
-              {Math.max(0.1, hud.respawnTimer).toFixed(1)}초 후 재출격
-              {!isFacOperational('TOWER') && ' (관제탑 파괴 · 지연 적용)'}
+        hud.killCamActive && hud.killerCallsign ? (
+          <div className="absolute bottom-24 left-1/2 -translate-x-1/2 pointer-events-none z-20">
+            <div className="bg-[#09111a]/88 border border-rose-500/80 px-5 py-2.5 rounded text-center font-mono-hud shadow-lg">
+              <div className="flex items-center justify-center gap-2 text-rose-400 text-xs font-bold tracking-widest">
+                <span className="inline-block w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                <span>KILL CAM · 격추 전력 추적 중</span>
+              </div>
+              <div className="text-slate-100 text-sm font-bold mt-1">
+                {hud.killerCallsign}
+                {hud.killerUnitType ? (
+                  <span className="text-amber-300 ml-1.5 font-normal text-xs">
+                    ({getUnitNameKo(hud.killerUnitType)})
+                  </span>
+                ) : null}
+                {hud.killerWeapon ? (
+                  <span className="text-sky-300 ml-1.5 font-normal text-xs">
+                    · {getWeaponShortKo(hud.killerWeapon)}
+                  </span>
+                ) : null}
+              </div>
+              <div className="text-slate-300 text-[11px] mt-0.5 tabular-nums">
+                {Math.max(0.1, hud.respawnTimer).toFixed(1)}초 후 재출격
+                {!isFacOperational('TOWER') && ' (관제탑 파괴 · 지연 적용)'}
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <div className="bg-[#09111a]/90 border border-rose-500/70 px-6 py-4 rounded text-center font-mono-hud">
+              <div className="text-rose-400 text-sm font-bold tracking-widest">
+                {isAa ? '대공 차량 격파됨' : '기체 격추됨'}
+              </div>
+              <div className="text-slate-200 text-xs mt-1">
+                {Math.max(0.1, hud.respawnTimer).toFixed(1)}초 후 재출격
+                {!isFacOperational('TOWER') && ' (관제탑 파괴 · 지연 적용)'}
+              </div>
+            </div>
+          </div>
+        )
       )}
 
       {/* Bottom-Left Tactical Radar + Circular RWR */}

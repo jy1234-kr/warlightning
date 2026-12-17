@@ -11,6 +11,7 @@ import {
   createInitialFacilities,
   createInitialSectors,
   getAircraftFlightSpecs,
+  getEffectiveLoadoutPreset,
   getGameModeMeta,
   getLoadoutPreset,
   getMapRunways,
@@ -37,6 +38,7 @@ import {
   type VehicleSnapshot,
   type WarStatusSnapshot,
   type WeaponName,
+  type AircraftModConfig,
 } from './protocol';
 import {
   clamp,
@@ -55,6 +57,7 @@ import {
   getCannonWeaponName,
   getMissileBallistics,
   getOperationalRunwaySet,
+  getProjectileKindForWeapon,
   getRunwaySpawnPose,
   getTeamRespawnTime,
   getUnitLoadoutSummary,
@@ -417,21 +420,21 @@ export function pickBotUnit(room: RoomState, team: TeamId, slotIdx: number): Uni
   }
   if (room.mode === 'STRATEGIC_BOMBING') {
     const roster: UnitType[] =
-      team === 'BLUE' ? ['B52', 'A10', 'TORNADO', 'F16'] : ['SU34', 'TORNADO', 'SU30SM', 'MIG29'];
+      team === 'BLUE' ? ['B52', 'F117', 'A10', 'TORNADO'] : ['SU24', 'SU34', 'SU30SM', 'MIG29'];
     return roster[slotIdx % roster.length];
   }
   if (room.mode === 'TEAM_DEATHMATCH') {
-    const pool: UnitType[] = ['F16', 'F15C', 'RAFALE', 'TYPHOON', 'GRIPEN', 'M2000', 'KF21', 'MIG29', 'SU27', 'SU35S'];
+    const pool: UnitType[] = ['F22', 'F16', 'F15C', 'RAFALE', 'TYPHOON', 'GRIPEN', 'M2000', 'KF21', 'MIG29', 'SU27', 'SU35S', 'SU57'];
     return pool[Math.floor(Math.random() * pool.length)] || 'F16';
   }
   if (room.mode === 'AIR_SUPERIORITY') {
     const roster: UnitType[] =
-      team === 'BLUE' ? ['F15C', 'TYPHOON', 'KF21', 'E3'] : ['SU35S', 'MIG29', 'RAFALE', 'SU30SM'];
+      team === 'BLUE' ? ['F22', 'F15C', 'TYPHOON', 'E3'] : ['SU57', 'SU35S', 'MIG29', 'SU30SM'];
     return roster[slotIdx % roster.length];
   }
   // TOTAL_WAR: full spectrum including AWACS / Tanker / Bomber / Fighter
-  const blueTotal: UnitType[] = ['F16', 'F15C', 'A10', 'E3', 'KC135'];
-  const redTotal: UnitType[] = ['SU27', 'SU35S', 'SU34', 'MIG31', 'KC135'];
+  const blueTotal: UnitType[] = ['F22', 'F16', 'F117', 'E3', 'KC135'];
+  const redTotal: UnitType[] = ['SU57', 'SU35S', 'SU24', 'MIG31', 'KC135'];
   const list = team === 'BLUE' ? blueTotal : redTotal;
   return list[slotIdx % list.length];
 }
@@ -608,6 +611,7 @@ function serializePlayer(p: ServerPlayer): PlayerSnapshot {
     heading: p.heading,
     turretYaw: p.turretYaw,
     turretPitch: p.turretPitch,
+    customMod: p.customMod,
   };
 }
 
@@ -1332,30 +1336,56 @@ function updateSectors(room: RoomState, transport: RoomTransport, dt: number): v
   }
 }
 
-function assignPlayerUnitLoadout(player: ServerPlayer, unitType: UnitType, loadoutId?: string): void {
+function assignPlayerUnitLoadout(
+  player: ServerPlayer,
+  unitType: UnitType,
+  loadoutId?: string,
+  customMod?: AircraftModConfig | null,
+): void {
+  if (customMod !== undefined) {
+    player.customMod = customMod && customMod.unitType === unitType ? customMod : undefined;
+  }
+  const mod = player.customMod && player.customMod.unitType === unitType ? player.customMod : undefined;
   const summary = getUnitLoadoutSummary(unitType, loadoutId ?? player.loadoutId);
   player.unitType = unitType;
   player.loadoutId = summary.loadoutId;
   player.aiRole = summary.aiRole;
-  player.hp = summary.maxHp;
-  player.maxHp = summary.maxHp;
-  player.fuel = summary.maxFuel;
-  player.maxFuel = summary.maxFuel;
+  if (mod) {
+    player.hp = mod.maxHp;
+    player.maxHp = mod.maxHp;
+    player.fuel = mod.maxFuelKg;
+    player.maxFuel = mod.maxFuelKg;
+    player.missiles = mod.maxIrMissiles;
+    player.maxMissiles = mod.maxIrMissiles;
+    player.radarMissiles = mod.maxRadarMissiles;
+    player.maxRadarMissiles = mod.maxRadarMissiles;
+    player.bombs = mod.maxBombs;
+    player.maxBombs = mod.maxBombs;
+    player.flares = mod.maxFlares;
+    player.maxFlares = mod.maxFlares;
+    player.chaff = mod.maxChaff;
+    player.maxChaff = mod.maxChaff;
+  } else {
+    player.hp = summary.maxHp;
+    player.maxHp = summary.maxHp;
+    player.fuel = summary.maxFuel;
+    player.maxFuel = summary.maxFuel;
+    player.missiles = summary.maxMissiles;
+    player.maxMissiles = summary.maxMissiles;
+    player.radarMissiles = summary.maxRadarMissiles;
+    player.maxRadarMissiles = summary.maxRadarMissiles;
+    player.bombs = summary.maxBombs;
+    player.maxBombs = summary.maxBombs;
+    player.flares = summary.maxFlares;
+    player.maxFlares = summary.maxFlares;
+    player.chaff = summary.maxChaff;
+    player.maxChaff = summary.maxChaff;
+  }
   player.gLoad = 1.0;
   player.refueling = false;
   player.vtolHover = false;
   player.wingSweep = 0;
   player.carrierArrested = false;
-  player.missiles = summary.maxMissiles;
-  player.maxMissiles = summary.maxMissiles;
-  player.radarMissiles = summary.maxRadarMissiles;
-  player.maxRadarMissiles = summary.maxRadarMissiles;
-  player.bombs = summary.maxBombs;
-  player.maxBombs = summary.maxBombs;
-  player.flares = summary.maxFlares;
-  player.maxFlares = summary.maxFlares;
-  player.chaff = summary.maxChaff;
-  player.maxChaff = summary.maxChaff;
 }
 
 export function tickRoom(room: RoomState, transport: RoomTransport, dt: number): void {
@@ -2052,7 +2082,7 @@ export function handleRoomMessage(
   if (msg.type === 'switch_unit') {
     const nextUnit = normalizeUnitType(msg.unitType);
     if (msg.runwayIndex !== undefined) player.runwayIndex = Number(msg.runwayIndex) || 0;
-    assignPlayerUnitLoadout(player, nextUnit, msg.loadoutId);
+    assignPlayerUnitLoadout(player, nextUnit, msg.loadoutId, msg.customMod);
     player.alive = true;
     player.onGround = true;
     player.gearDown = nextUnit !== 'AA_VEHICLE';
@@ -2250,7 +2280,9 @@ export function handleRoomMessage(
   if (msg.type === 'fire_cannon') {
     if (!player.alive || room.matchWinner) return;
     const dir = vecNorm(msg.dir);
-    const kind = getCannonKindForUnit(player.unitType);
+    const kind = player.customMod?.cannonWeapon
+      ? getProjectileKindForWeapon(player.customMod.cannonWeapon)
+      : getCannonKindForUnit(player.unitType);
     const muzzleVel = kind === 'GAU8' ? 840 : kind === 'GAU12' || kind === 'BK27' || kind === 'GIAT30' ? 810 : 780;
     room.projectiles.push({
       id: uid('prj'),
@@ -2284,7 +2316,7 @@ export function handleRoomMessage(
   }
 
   if (msg.type === 'fire_bomb') {
-    const preset = getLoadoutPreset(player.unitType, player.loadoutId);
+    const preset = getEffectiveLoadoutPreset(player.unitType, player.loadoutId, player.customMod);
     if (!player.alive || !preset.bombKind || player.bombs <= 0 || room.matchWinner) return;
     const bombKind: BombKind = preset.bombKind;
     const standoff = isStandoffBomb(bombKind);
@@ -2307,7 +2339,7 @@ export function handleRoomMessage(
 
   if (msg.type === 'fire_missile') {
     if (!player.alive || room.matchWinner) return;
-    const preset = getLoadoutPreset(player.unitType, player.loadoutId);
+    const preset = getEffectiveLoadoutPreset(player.unitType, player.loadoutId, player.customMod);
     const seeker: MissileSeekerKind = msg.seeker === 'RADAR' ? 'RADAR' : 'IR';
     let fireKind: MissileKind = preset.irMissileKind;
     if (seeker === 'RADAR' && msg.kind !== 'SAM') {
@@ -2494,6 +2526,10 @@ export function joinPlayerToRoom(
     aiCrankDir: 1,
     botSlotIndex: 0,
   };
+
+  if (msg.customMod && msg.customMod.unitType === unitType) {
+    assignPlayerUnitLoadout(player, unitType, msg.loadoutId, msg.customMod);
+  }
 
   room.players.set(player.id, player);
   reconcileRoomBots(room);

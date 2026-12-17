@@ -18,6 +18,7 @@ import {
 import { AerialCombatEngine, type HudTelemetry } from './game/engine';
 import { HudOverlay } from './components/HudOverlay';
 import { TacticalMapModal } from './components/TacticalMapModal';
+import { AircraftModdingModal } from './components/AircraftModdingModal';
 import {
   AIRCRAFT_LOADOUTS,
   ALL_AIRCRAFT_CLASSES,
@@ -35,7 +36,10 @@ import {
   getUnitShortKo,
   getWeaponNameKo,
   getWeaponShortKo,
+  isModActiveForUnit,
+  loadSavedMod,
   type AircraftClassId,
+  type AircraftModConfig,
   type BotAssignmentMode,
   type GameMode,
   type LoadoutId,
@@ -81,6 +85,10 @@ const INITIAL_HUD: HudTelemetry = {
   team: 'BLUE',
   alive: true,
   respawnTimer: 0,
+  killCamActive: false,
+  killerCallsign: null,
+  killerUnitType: null,
+  killerWeapon: null,
   hp: 102,
   maxHp: 102,
   speedKnots: 0,
@@ -294,6 +302,8 @@ export default function App() {
   const [botUnitsRed, setBotUnitsRed] = useState<UnitType[]>(['SU35S', 'MIG31', 'SU34', 'MIG29']);
   const [activeRooms, setActiveRooms] = useState<RoomSummary[]>([]);
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [moddingOpen, setModdingOpen] = useState(false);
+  const [modVersion, setModVersion] = useState(0);
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -350,6 +360,7 @@ export default function App() {
 
   const handleLaunch = () => {
     const preset = getLoadoutPreset(unitChoice, loadoutChoice);
+    const activeMod = isModActiveForUnit(unitChoice) ? loadSavedMod(unitChoice) : null;
     engineRef.current?.startSortie({
       roomId,
       callsign,
@@ -364,14 +375,15 @@ export default function App() {
       botAssignmentMode,
       botUnitsBlue,
       botUnitsRed,
+      customMod: activeMod,
     });
   };
 
   useEffect(() => {
-    if (hud.phase !== 'TITLE') return;
+    if (hud.phase !== 'TITLE' || moddingOpen) return;
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT') {
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
         if (e.code === 'Enter') handleLaunch();
         return;
       }
@@ -419,7 +431,7 @@ export default function App() {
       return `WASD 주행 · 마우스 조준 · Space ${getWeaponShortKo('FLAK_35MM')} · F ${getWeaponShortKo('SAM')} · Shift 줌 · C 조준경`;
     }
     const parts = [
-      'Shift/W 추력·가속',
+      'Shift 추력↑(유지) · Ctrl 추력↓(유지)',
       '마우스/WASD 기동',
       `Space ${getWeaponShortKo(activeLoadout.cannonWeapon)}`,
     ];
@@ -494,7 +506,7 @@ export default function App() {
                 fontSize="10.5"
                 letterSpacing="0.8"
               >
-                현대 공중전 통합 전쟁 시뮬레이션 · 22종 군용 항공기 · 7개 작전 모드 · 7개 전장
+                현대 공중전 통합 전쟁 시뮬레이션 · {FLYABLE_AIRCRAFT.length}종 군용 항공기 · 7개 작전 모드 · 7개 전장
               </text>
             </svg>
           </div>
@@ -571,7 +583,7 @@ export default function App() {
               <div className="border-t border-slate-800 pt-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5 font-mono-hud">
                   <span className="text-[10px] tracking-widest text-slate-400">
-                    출격 기체 / 지원 전력 선택 (23종)
+                    출격 기체 / 지원 전력 선택 ({ALL_UNITS.length}종)
                   </span>
                   <div className="flex flex-wrap gap-1 text-[10px]">
                     {UNIT_TABS.map((t) => (
@@ -679,11 +691,30 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Authentic Real-World Weapon Loadout Selector */}
+              {/* Authentic Real-World Weapon Loadout Selector & 3D Modding Studio */}
               <div>
-                <div className="flex items-center justify-between font-mono-hud text-[10px] tracking-widest text-slate-400 mb-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-mono-hud text-[10px] tracking-widest text-slate-400 mb-1.5">
                   <span>실제 기종별 무장 프리셋 ({getUnitNameKo(unitChoice)})</span>
-                  <span className="text-emerald-300">고정 기관포: {getWeaponNameKo(activeLoadout.cannonWeapon)}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-emerald-300">고정 기관포: {getWeaponNameKo(activeLoadout.cannonWeapon)}</span>
+                    {unitChoice !== 'AA_VEHICLE' && (
+                      <button
+                        type="button"
+                        onClick={() => setModdingOpen(true)}
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded border text-[10px] font-bold cursor-pointer transition-colors ${
+                          modVersion >= 0 && isModActiveForUnit(unitChoice)
+                            ? 'bg-cyan-950/90 border-cyan-400 text-cyan-200 hover:bg-cyan-900'
+                            : 'bg-slate-800 border-sky-500/60 text-sky-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        <Sliders className="w-3 h-3" />
+                        <span>
+                          3D 기체 사양 · 무장 모딩
+                          {modVersion >= 0 && isModActiveForUnit(unitChoice) ? ' [적용중]' : ''}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className={`grid gap-2 font-mono-hud text-xs ${selectedPresets.length === 1 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-3'}`}>
                   {selectedPresets.map((preset) => {
@@ -1094,9 +1125,21 @@ export default function App() {
               </div>
             )}
 
-            {/* Switch Aircraft / AA Vehicle (23 units grouped by airplane type) */}
+            {/* Switch Aircraft / AA Vehicle (grouped by airplane type) */}
             <div>
-              <div className="text-[10px] text-slate-400 mb-1">기종 분류별 기체 변경 및 재출격 (23종)</div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <div className="text-[10px] text-slate-400">기종 분류별 기체 변경 및 재출격 ({ALL_UNITS.length}종)</div>
+                {hud.unitType !== 'AA_VEHICLE' && (
+                  <button
+                    type="button"
+                    onClick={() => setModdingOpen(true)}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/60 text-[10px] text-cyan-200 cursor-pointer"
+                  >
+                    <Sliders className="w-3 h-3" />
+                    <span>3D 기체 사양 · 무장 모딩</span>
+                  </button>
+                )}
+              </div>
               <div className="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1 text-xs">
                 {ALL_AIRCRAFT_CLASSES.map((cls) => {
                   const clsMeta = getAircraftClassMeta(cls);
@@ -1112,9 +1155,10 @@ export default function App() {
                             type="button"
                             onClick={() => {
                               const defLoadout = AIRCRAFT_LOADOUTS[uId][0].id;
+                              const mod = isModActiveForUnit(uId) ? loadSavedMod(uId) : null;
                               setUnitChoice(uId);
                               setLoadoutChoice(defLoadout);
-                              engineRef.current?.switchUnit(uId, runwayChoice, defLoadout);
+                              engineRef.current?.switchUnit(uId, runwayChoice, defLoadout, mod);
                             }}
                             className={`flex flex-col items-center justify-center py-1 px-1 rounded border cursor-pointer ${unitButtonClasses(
                               hud.unitType === uId,
@@ -1177,8 +1221,9 @@ export default function App() {
                     key={preset.id}
                     type="button"
                     onClick={() => {
+                      const mod = isModActiveForUnit(hud.unitType) ? loadSavedMod(hud.unitType) : null;
                       setLoadoutChoice(preset.id);
-                      engineRef.current?.switchUnit(hud.unitType, runwayChoice, preset.id);
+                      engineRef.current?.switchUnit(hud.unitType, runwayChoice, preset.id, mod);
                     }}
                     className={`p-1.5 rounded border text-left cursor-pointer ${
                       hud.loadoutId === preset.id
@@ -1222,6 +1267,37 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {/* 3D Aircraft Modding Studio Modal */}
+      {moddingOpen && (
+        <AircraftModdingModal
+          initialUnitType={
+            hud.phase === 'PAUSED'
+              ? hud.unitType === 'AA_VEHICLE'
+                ? 'F16'
+                : hud.unitType
+              : unitChoice === 'AA_VEHICLE'
+                ? 'F16'
+                : unitChoice
+          }
+          team={hud.phase === 'PAUSED' ? hud.team : previewTeam}
+          onClose={() => {
+            setModdingOpen(false);
+            setModVersion((v) => v + 1);
+          }}
+          onApplySortieMod={(mod: AircraftModConfig) => {
+            setUnitChoice(mod.unitType);
+            setLoadoutChoice(AIRCRAFT_LOADOUTS[mod.unitType][0].id);
+            setModVersion((v) => v + 1);
+            if (hud.phase === 'PAUSED') {
+              engineRef.current?.switchUnit(mod.unitType, runwayChoice, AIRCRAFT_LOADOUTS[mod.unitType][0].id, mod);
+            } else {
+              engineRef.current?.setCustomMod(mod);
+            }
+            setModdingOpen(false);
+          }}
+        />
       )}
     </div>
   );

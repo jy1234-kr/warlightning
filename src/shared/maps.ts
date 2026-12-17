@@ -529,16 +529,20 @@ export function terrainHeightAt(x: number, z: number, mapId: MapId = 'COASTAL'):
     h += rim * rim * (360 + 200 * Math.abs(Math.sin(Math.atan2(z, x) * 5)));
   }
 
-  // Smooth ground runways (skip floating carrier decks!)
+  // Generous flat grading plateau around ground runways (skip floating carrier decks!)
   for (const rw of runways) {
     if (rw.isCarrier) continue;
-    const dx = Math.abs(x - rw.x) - 145;
-    const dz = Math.abs(z - rw.z) - (rw.halfLen + 80);
-    if (dx < 150 && dz < 150) {
+    const padHalfW = 340;
+    const padHalfL = rw.halfLen + 260;
+    const dx = Math.abs(x - rw.x) - padHalfW;
+    const dz = Math.abs(z - rw.z) - padHalfL;
+    const blendDist = 360;
+    if (dx < blendDist && dz < blendDist) {
       const edgeDist = Math.max(0, dx, dz);
-      const blend = Math.max(0, Math.min(1, edgeDist / 150));
+      const blend = Math.max(0, Math.min(1, edgeDist / blendDist));
       const smooth = blend * blend * (3 - 2 * blend);
-      h = rw.y * (1 - smooth) + Math.max(rw.y, h) * smooth;
+      const padHeight = rw.y - 0.55;
+      h = padHeight * (1 - smooth) + h * smooth;
     }
   }
 

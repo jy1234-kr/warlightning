@@ -1,4 +1,5 @@
 export * from './aircraftCatalog';
+export * from './aircraftMods';
 export * from './maps';
 
 import type {
@@ -12,6 +13,7 @@ import type {
   UnitType,
   WeaponName,
 } from './aircraftCatalog';
+import type { AircraftModConfig } from './aircraftMods';
 import { getMapRunways, type FacilityKind, type MapId, type RunwaySpec } from './maps';
 
 export type GameMode =
@@ -233,6 +235,7 @@ export interface PlayerSnapshot {
   heading: number;
   turretYaw: number;
   turretPitch: number;
+  customMod?: AircraftModConfig;
 }
 
 export interface VehicleSnapshot {
@@ -370,12 +373,14 @@ export type ClientMessage =
       botAssignmentMode?: BotAssignmentMode;
       botUnitsBlue?: UnitType[];
       botUnitsRed?: UnitType[];
+      customMod?: AircraftModConfig;
     }
   | {
       type: 'switch_unit';
       unitType: UnitType;
       loadoutId?: LoadoutId;
       runwayIndex?: number;
+      customMod?: AircraftModConfig;
     }
   | {
       type: 'update_bot_config';

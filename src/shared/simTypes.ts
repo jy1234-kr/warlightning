@@ -49,6 +49,8 @@ export type AiCombatState =
   | 'DEFENSIVE_BREAK'
   | 'RTB_REFUEL';
 
+import type { AircraftModConfig } from './aircraftMods';
+
 export interface RoomTransport {
   sendToPlayer: (playerId: string, msg: ServerMessage) => void;
   broadcast: (msg: ServerMessage) => void;
@@ -69,6 +71,7 @@ export interface ServerPlayer extends PlayerSnapshot {
   aiOrbitDir: number;
   aiCrankDir: number;
   botSlotIndex: number;
+  customMod?: AircraftModConfig;
 }
 
 export interface ServerVehicle extends VehicleSnapshot {
@@ -164,8 +167,10 @@ export function getCannonKindForUnit(unitType: UnitType): Exclude<ProjectileKind
     case 'SU30SM':
     case 'SU34':
     case 'SU35S':
+    case 'SU57':
       return 'GSH30';
     case 'MIG31':
+    case 'SU24':
       return 'GSH23';
     case 'TYPHOON':
     case 'GRIPEN':
@@ -173,6 +178,30 @@ export function getCannonKindForUnit(unitType: UnitType): Exclude<ProjectileKind
       return 'BK27';
     case 'RAFALE':
       return 'GIAT30';
+    default:
+      return 'CANNON';
+  }
+}
+
+export function getProjectileKindForWeapon(
+  cannon: import('./protocol').CannonWeaponName,
+): Exclude<ProjectileKind, 'FLAK'> {
+  switch (cannon) {
+    case 'GAU-8':
+      return 'GAU8';
+    case 'GAU-12':
+      return 'GAU12';
+    case 'DEFA-554':
+      return 'DEFA554';
+    case 'GSH-30-1':
+      return 'GSH30';
+    case 'GSH-6-23':
+      return 'GSH23';
+    case 'BK-27':
+      return 'BK27';
+    case 'GIAT-30':
+      return 'GIAT30';
+    case 'CANNON':
     default:
       return 'CANNON';
   }

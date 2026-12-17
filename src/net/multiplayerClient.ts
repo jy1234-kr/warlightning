@@ -15,6 +15,7 @@ import type {
   TeamId,
   UnitType,
   Vec3,
+  AircraftModConfig,
 } from '../shared/protocol';
 
 export interface MultiplayerCallbacks {
@@ -53,6 +54,7 @@ export interface JoinRoomConfig {
   botAssignmentMode?: BotAssignmentMode;
   botUnitsBlue?: UnitType[];
   botUnitsRed?: UnitType[];
+  customMod?: AircraftModConfig;
 }
 
 export class MultiplayerClient {
@@ -112,6 +114,7 @@ export class MultiplayerClient {
           botAssignmentMode: this.joinConfig.botAssignmentMode,
           botUnitsBlue: this.joinConfig.botUnitsBlue,
           botUnitsRed: this.joinConfig.botUnitsRed,
+          customMod: this.joinConfig.customMod,
         });
       }
       this.callbacks.onStatusChange('connected', this.pingMs);
@@ -186,13 +189,19 @@ export class MultiplayerClient {
     };
   }
 
-  public sendSwitchUnit(unitType: UnitType, runwayIndex?: number, loadoutId?: LoadoutId): void {
+  public sendSwitchUnit(
+    unitType: UnitType,
+    runwayIndex?: number,
+    loadoutId?: LoadoutId,
+    customMod?: AircraftModConfig,
+  ): void {
     if (this.joinConfig) {
       this.joinConfig.unitType = unitType;
       if (loadoutId !== undefined) this.joinConfig.loadoutId = loadoutId;
       if (runwayIndex !== undefined) this.joinConfig.runwayIndex = runwayIndex;
+      if (customMod !== undefined) this.joinConfig.customMod = customMod;
     }
-    this.send({ type: 'switch_unit', unitType, loadoutId, runwayIndex });
+    this.send({ type: 'switch_unit', unitType, loadoutId, runwayIndex, customMod });
   }
 
   public sendUpdateBotConfig(

@@ -504,9 +504,17 @@ export function getBombReleaseOffsetLocal(
     const z = -1.5 + (slotIdx % 6) * 0.6;
     return [side, -1.05, z];
   }
-  if (unitType === 'SU34' || unitType === 'TORNADO') {
+  if (unitType === 'F117') {
+    const side = slotIdx % 2 === 0 ? -0.42 : 0.42;
+    return [side, -0.58, -0.3 + (slotIdx % 2) * 0.7];
+  }
+  if (unitType === 'F22' || unitType === 'SU57') {
+    const side = slotIdx % 2 === 0 ? -0.36 : 0.36;
+    return [side, -0.62, 0.2 + (slotIdx % 2) * 0.8];
+  }
+  if (unitType === 'SU34' || unitType === 'TORNADO' || unitType === 'SU24') {
     if (slotIdx < 2) {
-      return [slotIdx === 0 ? -0.42 : 0.42, -0.82, 0.25];
+      return [slotIdx === 0 ? -0.44 : 0.44, -0.82, 0.25];
     }
     const side = slotIdx % 2 === 0 ? -1 : 1;
     const x = side * (1.75 + Math.floor((slotIdx - 2) / 2) * 0.9);

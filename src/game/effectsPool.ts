@@ -9,6 +9,7 @@ interface PooledParticle {
   size: number;
   grow: number;
   drag: number;
+  gravity: number;
   color: THREE.Color;
 }
 
@@ -20,9 +21,9 @@ interface ShockwaveRing {
   maxRadius: number;
 }
 
-const MAX_PARTICLES = 480;
-const MAX_CONTRAILS = 280;
-const MAX_SHOCKWAVES = 24;
+const MAX_PARTICLES = 850;
+const MAX_CONTRAILS = 360;
+const MAX_SHOCKWAVES = 40;
 
 const _dummy = new THREE.Object3D();
 
@@ -52,7 +53,7 @@ export class CombatEffectsPool {
     const contrailMat = new THREE.MeshBasicMaterial({
       color: 0xf1f5f9,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.44,
       depthWrite: false,
     });
     this.contrailMesh = new THREE.InstancedMesh(contrailGeo, contrailMat, MAX_CONTRAILS);
@@ -60,12 +61,12 @@ export class CombatEffectsPool {
     this.contrailMesh.count = 0;
     this.scene.add(this.contrailMesh);
 
-    const shockGeo = new THREE.RingGeometry(0.75, 1.0, 28);
+    const shockGeo = new THREE.RingGeometry(0.75, 1.0, 32);
     shockGeo.rotateX(-Math.PI / 2);
     const shockMat = new THREE.MeshBasicMaterial({
       color: 0xffd166,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.72,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -84,6 +85,7 @@ export class CombatEffectsPool {
         size: 1,
         grow: 1.8,
         drag: 0.96,
+        gravity: 0,
         color: new THREE.Color(0xffffff),
       });
     }
@@ -98,6 +100,7 @@ export class CombatEffectsPool {
         size: 1,
         grow: 2.2,
         drag: 0.985,
+        gravity: 0,
         color: new THREE.Color(0xf8fafc),
       });
     }
@@ -136,7 +139,132 @@ export class CombatEffectsPool {
       p.size = (1.5 + Math.random() * 2.5) * sizeScale;
       p.grow = 1.8;
       p.drag = 0.95;
+      p.gravity = 0;
       p.color.setHex(hexColor);
+    }
+  }
+
+  public spawnBombExplosion(x: number, y: number, z: number, scale = 3.0): void {
+    const s = Math.max(1.5, scale);
+    // 1. White-hot flash core
+    for (let i = 0; i < 12; i++) {
+      const p = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+      p.active = true;
+      p.pos.set(x + (Math.random() - 0.5) * 6, y + 2, z + (Math.random() - 0.5) * 6);
+      p.vel.set((Math.random() - 0.5) * 24, 15 + Math.random() * 35, (Math.random() - 0.5) * 24);
+      p.maxLife = 0.28 + Math.random() * 0.22;
+      p.life = p.maxLife;
+      p.size = (3.5 + Math.random() * 3.0) * (s * 0.55);
+      p.grow = 2.6;
+      p.drag = 0.94;
+      p.gravity = 0;
+      p.color.setHex(0xfff3b0);
+    }
+
+    // 2. Blazing fireball & rising thermal plume
+    for (let i = 0; i < 38; i++) {
+      const p = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+      p.active = true;
+      p.pos.set(x + (Math.random() - 0.5) * 14, y + 3, z + (Math.random() - 0.5) * 14);
+      p.vel.set(
+        (Math.random() - 0.5) * 48 * (s * 0.45),
+        22 + Math.random() * 54 * (s * 0.48),
+        (Math.random() - 0.5) * 48 * (s * 0.45),
+      );
+      p.maxLife = 0.8 + Math.random() * 0.9;
+      p.life = p.maxLife;
+      p.size = (2.8 + Math.random() * 3.6) * (s * 0.48);
+      p.grow = 2.3;
+      p.drag = 0.955;
+      p.gravity = -6; // Buoyant rise
+      p.color.setHex(i % 3 === 0 ? 0xfbbf24 : i % 3 === 1 ? 0xf97316 : 0xea580c);
+    }
+
+    // 3. Heavy dark billowing smoke mushroom column
+    for (let i = 0; i < 28; i++) {
+      const p = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+      p.active = true;
+      p.pos.set(x + (Math.random() - 0.5) * 18, y + 5, z + (Math.random() - 0.5) * 18);
+      p.vel.set(
+        (Math.random() - 0.5) * 32 * (s * 0.4),
+        18 + Math.random() * 44 * (s * 0.42),
+        (Math.random() - 0.5) * 32 * (s * 0.4),
+      );
+      p.maxLife = 1.6 + Math.random() * 1.4;
+      p.life = p.maxLife;
+      p.size = (3.8 + Math.random() * 4.5) * (s * 0.52);
+      p.grow = 2.8;
+      p.drag = 0.968;
+      p.gravity = -4;
+      p.color.setHex(i % 2 === 0 ? 0x1e242b : 0x374151);
+    }
+
+    // 4. Ballistic shrapnel / glowing ground debris arcs
+    for (let i = 0; i < 22; i++) {
+      const p = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+      p.active = true;
+      p.pos.set(x, y + 2.5, z);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (35 + Math.random() * 75) * (s * 0.45);
+      p.vel.set(Math.cos(ang) * spd, 28 + Math.random() * 68, Math.sin(ang) * spd);
+      p.maxLife = 0.9 + Math.random() * 0.75;
+      p.life = p.maxLife;
+      p.size = 1.1 + Math.random() * 1.4;
+      p.grow = 0.5;
+      p.drag = 0.985;
+      p.gravity = 58;
+      p.color.setHex(i % 2 === 0 ? 0xff9f43 : 0x52525b);
+    }
+
+    // Concentric blast shockwave rings
+    this.spawnShockwave(x, y, z, s * 1.15);
+    this.spawnShockwave(x, y + 1.5, z, s * 0.65);
+  }
+
+  public spawnFlakCloud(x: number, y: number, z: number): void {
+    // Dense black/charcoal AA flak burst puff + hot proximity-fuze flash
+    for (let i = 0; i < 16; i++) {
+      const p = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+      p.active = true;
+      p.pos.set(
+        x + (Math.random() - 0.5) * 8,
+        y + (Math.random() - 0.5) * 8,
+        z + (Math.random() - 0.5) * 8,
+      );
+      p.vel.set(
+        (Math.random() - 0.5) * 26,
+        (Math.random() - 0.5) * 22,
+        (Math.random() - 0.5) * 26,
+      );
+      p.maxLife = 1.2 + Math.random() * 0.9;
+      p.life = p.maxLife;
+      p.size = 2.6 + Math.random() * 2.8;
+      p.grow = 2.1;
+      p.drag = 0.95;
+      p.gravity = 0;
+      p.color.setHex(i % 3 === 0 ? 0x111827 : 0x27272a);
+    }
+    for (let i = 0; i < 8; i++) {
+      const p = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+      p.active = true;
+      p.pos.set(x, y, z);
+      p.vel
+        .set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
+        .normalize()
+        .multiplyScalar(22 + Math.random() * 34);
+      p.maxLife = 0.22 + Math.random() * 0.16;
+      p.life = p.maxLife;
+      p.size = 1.8 + Math.random() * 1.4;
+      p.grow = 1.5;
+      p.drag = 0.92;
+      p.gravity = 0;
+      p.color.setHex(i % 2 === 0 ? 0xfbbf24 : 0xff6b2b);
     }
   }
 
@@ -145,9 +273,9 @@ export class CombatEffectsPool {
       if (s.active) continue;
       s.active = true;
       s.pos.set(x, y, z);
-      s.maxLife = 0.48 + scale * 0.14;
+      s.maxLife = 0.48 + scale * 0.16;
       s.life = s.maxLife;
-      s.maxRadius = 42 * scale;
+      s.maxRadius = 46 * scale;
       return;
     }
   }
@@ -173,6 +301,7 @@ export class CombatEffectsPool {
     c.size = size;
     c.grow = 2.6;
     c.drag = 0.985;
+    c.gravity = 0;
     c.color.setHex(hexColor);
   }
 
@@ -200,6 +329,7 @@ export class CombatEffectsPool {
     p.size = size;
     p.grow = 2.4;
     p.drag = 0.97;
+    p.gravity = 0;
     p.color.setHex(dark ? 0x334155 : 0xf97316);
   }
 
@@ -213,6 +343,7 @@ export class CombatEffectsPool {
         p.active = false;
         continue;
       }
+      p.vel.y -= p.gravity * dt;
       p.pos.addScaledVector(p.vel, dt);
       p.vel.multiplyScalar(Math.pow(p.drag, dt * 60));
       const t = p.life / p.maxLife;
