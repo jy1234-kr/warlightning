@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { TeamId } from '../shared/protocol';
+import { createSculptedCanopyGeometry } from './aircraftPartHelpers';
 
 export interface Mig31Rig {
   root: THREE.Group;
@@ -329,25 +330,24 @@ export function createMig31Model(
     missileMeshes.push(m);
   }
 
-  // 8. Tandem Two-Seat Cockpit + Pilot & WSO + Armored Canopy
-  const tub = new THREE.Mesh(track(new THREE.BoxGeometry(0.86, 0.44, 3.2)), darkSteelMat);
-  tub.position.set(0, 0.5, -3.55);
+  // 8. Tandem Two-Seat Cockpit + Pilot & WSO + Flush Armored Canopy
+  const tub = new THREE.Mesh(track(new THREE.BoxGeometry(0.84, 0.36, 3.2)), darkSteelMat);
+  tub.position.set(0, 0.4, -3.55);
   root.add(tub);
 
   const pilotGroup = new THREE.Group();
   const suitMat = track(new THREE.MeshStandardMaterial({ color: 0x3b4450, roughness: 0.65 }));
   const helmetMat = track(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2, metalness: 0.6 }));
   for (const pz of [-4.25, -2.85]) {
-    const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.19, 0.32, 6, 10)), suitMat);
-    torso.position.set(0, 0.78, pz);
-    const helmet = new THREE.Mesh(track(new THREE.SphereGeometry(0.17, 12, 10)), helmetMat);
-    helmet.position.set(0, 1.12, pz);
+    const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.175, 0.28, 6, 10)), suitMat);
+    torso.position.set(0, 0.62, pz);
+    const helmet = new THREE.Mesh(track(new THREE.SphereGeometry(0.15, 12, 10)), helmetMat);
+    helmet.position.set(0, 0.9, pz);
     pilotGroup.add(torso, helmet);
   }
   root.add(pilotGroup);
 
-  const canopyGeo = track(new THREE.CapsuleGeometry(0.45, 2.95, 10, 18));
-  canopyGeo.rotateX(Math.PI / 2);
+  const canopyGeo = createSculptedCanopyGeometry(0.84, 0.52, 3.45, track, true);
   const canopyMat = track(
     new THREE.MeshPhysicalMaterial({
       color: 0xd0e9ff,
@@ -363,7 +363,7 @@ export function createMig31Model(
     }),
   );
   const canopyMesh = new THREE.Mesh(canopyGeo, canopyMat);
-  canopyMesh.position.set(0, 0.82, -3.55);
+  canopyMesh.position.set(0, 0.5, -3.55);
   canopyMesh.renderOrder = 5;
   root.add(canopyMesh);
 

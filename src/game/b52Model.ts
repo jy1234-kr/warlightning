@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { TeamId } from '../shared/protocol';
+import { createFlushBomberDeckGeometry } from './aircraftPartHelpers';
 
 export interface B52Rig {
   root: THREE.Group;
@@ -349,20 +350,20 @@ export function createB52Model(
   rudder.position.set(0, 2.95, 11.5);
   root.add(rudder);
 
-  // 5. Flight Deck Windows, Pilots & Armored Glass
+  // 5. Flight Deck Windows, Pilots & Flush Contoured Glazing
   const pilotGroup = new THREE.Group();
   const suitMat = track(new THREE.MeshStandardMaterial({ color: 0x3a483c, roughness: 0.7 }));
   const helmetMat = track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35 }));
   for (const sx of [-0.26, 0.26]) {
-    const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.15, 0.25, 5, 8)), suitMat);
-    torso.position.set(sx, 0.85, -8.85);
-    const head = new THREE.Mesh(track(new THREE.SphereGeometry(0.13, 10, 8)), helmetMat);
-    head.position.set(sx, 1.12, -8.85);
+    const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.14, 0.24, 5, 8)), suitMat);
+    torso.position.set(sx, 1.02, -9.1);
+    const head = new THREE.Mesh(track(new THREE.SphereGeometry(0.125, 10, 8)), helmetMat);
+    head.position.set(sx, 1.26, -9.1);
     pilotGroup.add(torso, head);
   }
   root.add(pilotGroup);
 
-  const canopyGeo = track(new THREE.BoxGeometry(1.18, 0.46, 1.85));
+  const canopyGeo = createFlushBomberDeckGeometry(1.38, 0.42, 2.15, track);
   const canopyMat = track(
     new THREE.MeshPhysicalMaterial({
       color: 0xbfe7ff,
@@ -378,8 +379,7 @@ export function createB52Model(
     }),
   );
   const canopyMesh = new THREE.Mesh(canopyGeo, canopyMat);
-  canopyMesh.position.set(0, 1.02, -9.05);
-  canopyMesh.rotation.x = 0.26;
+  canopyMesh.position.set(0, 1.18, -9.35);
   canopyMesh.renderOrder = 5;
   root.add(canopyMesh);
 

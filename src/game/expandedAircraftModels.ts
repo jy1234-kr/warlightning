@@ -47,6 +47,7 @@ export interface ExpandedAircraftRig {
   propellers: THREE.Group[];
   leftWingPivot?: THREE.Group;
   rightWingPivot?: THREE.Group;
+  swingTipBaseLocal?: THREE.Vector3;
   afterburnerCones: THREE.Mesh[];
   afterburnerCores: THREE.Mesh[];
   canopyMesh: THREE.Mesh;
@@ -310,9 +311,9 @@ export function createExpandedAircraftModel(
     rightWingtipLocal = new THREE.Vector3(5.35, 0, 0.9);
     muzzleLocal = new THREE.Vector3(-0.78, 0.16, -4.1);
     exhaustLocal = new THREE.Vector3(0, 0, 6.2);
-    canopyPos = new THREE.Vector3(0, 0.68, -4.2);
-    canopyScale = new THREE.Vector3(0.45, 0.4, 1.75);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.06, -4.2);
+    canopyPos = new THREE.Vector3(0, 0.52, -4.2);
+    canopyScale = new THREE.Vector3(0.4, 0.28, 1.4);
+    cockpitEyeLocal = new THREE.Vector3(0, 0.9, -4.2);
     gearPositions = [-2.0, -0.85, -1.6];
 
     for (const x of [-2.4, 2.4, -3.5, 3.5]) {
@@ -420,9 +421,9 @@ export function createExpandedAircraftModel(
     rightWingtipLocal = new THREE.Vector3(6.35, 0, 4.1);
     muzzleLocal = new THREE.Vector3(0.58, -0.1, -6.4);
     exhaustLocal = new THREE.Vector3(0, 0, 7.6);
-    canopyPos = new THREE.Vector3(0, 0.66, -6.1);
-    canopyScale = new THREE.Vector3(0.48, 0.42, 2.0);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.04, -6.0);
+    canopyPos = new THREE.Vector3(0, 0.48, -6.1);
+    canopyScale = new THREE.Vector3(0.4, 0.28, 1.45);
+    cockpitEyeLocal = new THREE.Vector3(0, 0.88, -6.0);
     gearPositions = [-2.2, -0.95, -2.0];
 
     for (const x of [-2.4, 2.4, -3.7, 3.7]) {
@@ -491,9 +492,9 @@ export function createExpandedAircraftModel(
     rightWingtipLocal = new THREE.Vector3(13.8, 0.2, 2.6);
     muzzleLocal = new THREE.Vector3(0, -0.2, -6.5);
     exhaustLocal = new THREE.Vector3(0, 0.4, 4.0);
-    canopyPos = new THREE.Vector3(0, 0.96, -3.5);
-    canopyScale = new THREE.Vector3(1.15, 0.32, 1.35);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.45, -3.4);
+    canopyPos = new THREE.Vector3(0, 0.88, -3.55);
+    canopyScale = new THREE.Vector3(1.05, 0.28, 1.15);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.32, -3.45);
     gearPositions = [-4.2, -1.35, -0.8];
 
     for (const bx of [-1.2, 1.2]) {
@@ -507,79 +508,154 @@ export function createExpandedAircraftModel(
   } else if (unitType === 'B1B' || unitType === 'TU160') {
     // Variable-sweep Strategic Supersonic Heavy Bomber (B-1B Lancer / Tu-160 Blackjack)
     const isWhiteSwan = unitType === 'TU160';
-    const fuseLen = isWhiteSwan ? 22.0 : 20.5;
-    const fuseGeo = track(new THREE.CylinderGeometry(0.95, 1.05, fuseLen, 14).rotateX(Math.PI / 2));
+    const fuseLen = isWhiteSwan ? 23.0 : 21.6;
+    const bomberProfile = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.32, 1.1),
+      new THREE.Vector2(0.76, 3.2),
+      new THREE.Vector2(1.04, 6.2),
+      new THREE.Vector2(1.12, 10.5),
+      new THREE.Vector2(1.08, 16.5),
+      new THREE.Vector2(0.82, 20.4),
+      new THREE.Vector2(0.38, fuseLen),
+    ];
+    const fuseGeo = track(new THREE.LatheGeometry(bomberProfile, 22));
+    fuseGeo.rotateX(Math.PI / 2);
+    fuseGeo.translate(0, 0.0, -fuseLen * 0.56);
+    fuseGeo.scale(1.18, 0.88, 1.0);
+    fuseGeo.computeVertexNormals();
     const fuse = new THREE.Mesh(fuseGeo, hullMat);
-    fuse.scale.set(1.2, 0.95, 1.0);
     shadowMeshes.push(fuse);
 
-    const noseGeo = track(new THREE.ConeGeometry(0.94, 5.4, 12).rotateX(-Math.PI / 2));
-    const nose = new THREE.Mesh(noseGeo, hullMat);
-    nose.scale.set(1.18, 0.85, 1.0);
-    nose.position.set(0, -0.1, -fuseLen * 0.5 - 2.6);
+    // Dorsal blended fuselage spine
+    const spineGeo = track(new THREE.CapsuleGeometry(0.46, fuseLen * 0.48, 6, 12).rotateX(Math.PI / 2));
+    spineGeo.scale(1.1, 0.68, 1.0);
+    const spine = new THREE.Mesh(spineGeo, hullMat);
+    spine.position.set(0, 0.52, -0.4);
+    root.add(spine);
 
-    // Nose eyebrows / trim strakes (B-1B SMCS vanes or Tu-160 blended chine)
-    for (const side of [-1, 1]) {
-      const glove = new THREE.Mesh(track(new THREE.BoxGeometry(2.8, 0.38, 6.2)), hullMat);
-      glove.position.set(side * 2.1, -0.05, -0.8);
-      root.add(glove);
+    // Nose SMCS active ride-control vanes (signature B-1B Lancer nose canards)
+    if (!isWhiteSwan) {
+      const vaneGeo = createExtrudedAirfoil(
+        [
+          [0, 0.25],
+          [0.95, -0.18],
+          [0.95, -0.48],
+          [0, -0.25],
+        ],
+        0.06,
+        track,
+        0.01,
+      );
+      const rVane = new THREE.Mesh(vaneGeo, hullMat);
+      rVane.position.set(0.54, 0.06, -fuseLen * 0.56 + 2.35);
+      const lVane = rVane.clone();
+      lVane.scale.x = -1;
+      lVane.position.x = -0.54;
+      root.add(lVane, rVane);
     }
 
-    // Dual dual-engine boxes beneath wing roots
+    // Tapered Blended Wing-Body Shoulder Gloves (swept strakes flowing from forward hull to wing pivots)
+    const pivX = 2.65;
+    const pivZ = -0.8;
+    const gloveGeo = createExtrudedAirfoil(
+      [
+        [0.72, 6.2],
+        [1.45, 3.4],
+        [pivX + 0.52, 0.75],
+        [pivX + 0.52, -2.0],
+        [0.75, -2.8],
+      ],
+      0.34,
+      track,
+      0.03,
+    );
+    const rGlove = new THREE.Mesh(gloveGeo, hullMat);
+    rGlove.position.set(0, 0.04, pivZ + 0.25);
+    const lGlove = rGlove.clone();
+    lGlove.scale.x = -1;
+    root.add(rGlove, lGlove);
+
+    // Sculpted Twin-Engine Underwing Nacelle Pods with Dark Recessed Inlets & Fan Faces
+    const podGeo = track(new THREE.BoxGeometry(1.72, 0.88, 8.6));
+    const intakeFaceGeo = track(new THREE.BoxGeometry(1.52, 0.72, 0.28));
+    const splitVaneGeo = track(new THREE.BoxGeometry(0.1, 0.76, 0.45));
+    const fanGeo = track(new THREE.CircleGeometry(0.32, 14));
     for (const side of [-1, 1]) {
-      const pod = new THREE.Mesh(track(new THREE.BoxGeometry(1.75, 1.05, 8.8)), hullMat);
-      pod.position.set(side * 2.15, -0.68, 2.2);
-      const intakeFace = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 0.82, 0.28)), intakeInnerMat);
-      intakeFace.position.set(side * 2.15, -0.68, -2.25);
-      root.add(pod, intakeFace);
-      addBurnerPair(side * 1.72, -0.68, 6.65, 0.4);
-      addBurnerPair(side * 2.58, -0.68, 6.65, 0.4);
+      const pod = new THREE.Mesh(podGeo, hullMat);
+      pod.position.set(side * 2.08, -0.56, 2.35);
+      const intakeFace = new THREE.Mesh(intakeFaceGeo, intakeInnerMat);
+      intakeFace.position.set(side * 2.08, -0.56, -2.0);
+      const splitVane = new THREE.Mesh(splitVaneGeo, steelMat);
+      splitVane.position.set(side * 2.08, -0.56, -1.96);
+      const f1 = new THREE.Mesh(fanGeo, fanMat);
+      f1.position.set(side * 1.68, -0.56, -1.85);
+      const f2 = new THREE.Mesh(fanGeo, fanMat);
+      f2.position.set(side * 2.48, -0.56, -1.85);
+      root.add(pod, intakeFace, splitVane, f1, f2);
+      addBurnerPair(side * 1.66, -0.56, 6.72, 0.39);
+      addBurnerPair(side * 2.5, -0.56, 6.72, 0.39);
     }
 
-    // Animated Variable Swing Wings
+    // Animated Variable Swing Wings (15 deg unswept -> 67.5 deg swept aft!)
+    const spanLen = 10.6;
     const wingGeo = createExtrudedAirfoil(
       [
-        [0, 1.1],
-        [10.8, -0.7],
-        [10.8, -1.75],
-        [0, -1.35],
+        [-0.45, 0.92],
+        [spanLen, -1.2],
+        [spanLen, -2.18],
+        [-0.45, -1.25],
       ],
-      0.24,
+      0.2,
       track,
+      0.025,
     );
 
     rightWingPivot = new THREE.Group();
-    rightWingPivot.position.set(2.4, 0.05, -0.8);
+    rightWingPivot.position.set(pivX, 0.04, pivZ);
     const rw = new THREE.Mesh(wingGeo, hullMat);
     rightWingPivot.add(rw);
     leftWingPivot = new THREE.Group();
-    leftWingPivot.position.set(-2.4, 0.05, -0.8);
+    leftWingPivot.position.set(-pivX, 0.04, pivZ);
     const lw = rw.clone();
     lw.scale.x = -1;
     leftWingPivot.add(lw);
     shadowMeshes.push(rw, lw);
 
-    const flpGeo = track(new THREE.BoxGeometry(4.2, 0.12, 0.65));
+    // Trailing-edge Flaperons aligned cleanly on the AFT trailing edge (+Z)
+    const flpGeo = track(new THREE.BoxGeometry(4.4, 0.1, 0.56));
     rightFlaperon = new THREE.Mesh(flpGeo, darkMat);
-    rightFlaperon.position.set(6.2, 0, -1.1);
+    rightFlaperon.position.set(5.1, 0, 1.48);
+    rightFlaperon.rotation.y = -0.11;
     rightWingPivot.add(rightFlaperon);
-    leftFlaperon = rightFlaperon.clone();
-    leftFlaperon.position.x = -6.2;
+    leftFlaperon = new THREE.Mesh(flpGeo, darkMat);
+    leftFlaperon.position.set(-5.1, 0, 1.48);
+    leftFlaperon.rotation.y = 0.11;
     leftWingPivot.add(leftFlaperon);
+
+    // Wingtip nav lights mounted inside wing pivots so they move with wing sweep
+    const navGeo = track(new THREE.SphereGeometry(0.11, 8, 8));
+    const portLight = new THREE.Mesh(navGeo, track(new THREE.MeshBasicMaterial({ color: 0xff3b30 })));
+    portLight.position.set(-spanLen, 0.04, 1.65);
+    leftWingPivot.add(portLight);
+    const stbdLight = new THREE.Mesh(navGeo, track(new THREE.MeshBasicMaterial({ color: 0x22c55e })));
+    stbdLight.position.set(spanLen, 0.04, 1.65);
+    rightWingPivot.add(stbdLight);
 
     // Tall swept vertical fin + cruciform high-set all-moving tailplane
     const finGeo = createExtrudedVerticalFin(
       [
         [0, 0],
-        [3.2, 0],
-        [5.1, 4.4],
-        [3.3, 4.4],
+        [3.3, 0],
+        [5.2, 4.4],
+        [3.4, 4.4],
+        [0.45, 0.55],
       ],
       0.18,
       track,
     );
     const fin = new THREE.Mesh(finGeo, hullMat);
-    fin.position.set(0, 0.85, fuseLen * 0.5 - 3.6);
+    fin.position.set(0, 0.72, fuseLen * 0.44 - 3.6);
     rudders.push(fin);
 
     const hGeo = createExtrudedAirfoil(
@@ -593,19 +669,19 @@ export function createExpandedAircraftModel(
       track,
     );
     rightStab = new THREE.Mesh(hGeo, hullMat);
-    rightStab.position.set(0, isWhiteSwan ? 2.55 : 2.95, fuseLen * 0.5 - 0.8);
+    rightStab.position.set(0, isWhiteSwan ? 2.45 : 2.85, fuseLen * 0.44 - 0.8);
     leftStab = rightStab.clone();
     leftStab.scale.x = -1;
 
-    root.add(fuse, nose, rightWingPivot, leftWingPivot, fin, rightStab, leftStab);
+    root.add(fuse, rightWingPivot, leftWingPivot, fin, rightStab, leftStab);
 
-    leftWingtipLocal = new THREE.Vector3(-12.6, 0.05, 1.0);
-    rightWingtipLocal = new THREE.Vector3(12.6, 0.05, 1.0);
-    muzzleLocal = new THREE.Vector3(0, -0.4, -fuseLen * 0.5 - 2.0);
-    exhaustLocal = new THREE.Vector3(0, -0.68, 7.6);
-    canopyPos = new THREE.Vector3(0, 0.84, -fuseLen * 0.5 - 0.4);
-    canopyScale = new THREE.Vector3(0.88, 0.45, 2.0);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.48, -fuseLen * 0.5 - 0.4);
+    leftWingtipLocal = new THREE.Vector3(-(pivX + spanLen), 0.04, pivZ + 1.65);
+    rightWingtipLocal = new THREE.Vector3(pivX + spanLen, 0.04, pivZ + 1.65);
+    muzzleLocal = new THREE.Vector3(0, -0.4, -fuseLen * 0.56 + 1.0);
+    exhaustLocal = new THREE.Vector3(0, -0.56, 7.6);
+    canopyPos = new THREE.Vector3(0, 0.58, -fuseLen * 0.56 + 3.4);
+    canopyScale = new THREE.Vector3(0.76, 0.34, 1.3);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.15, -fuseLen * 0.56 + 3.35);
     gearPositions = [-3.4, -1.5, -1.2];
 
     for (const bx of [-0.7, 0.7]) {
@@ -720,9 +796,9 @@ export function createExpandedAircraftModel(
     rightWingtipLocal = new THREE.Vector3(12.6, 1.25, -0.8);
     muzzleLocal = new THREE.Vector3(-2.3, -0.4, -2.5);
     exhaustLocal = new THREE.Vector3(0, 0.8, 12.0);
-    canopyPos = new THREE.Vector3(0, 1.15, -7.8);
-    canopyScale = new THREE.Vector3(1.15, 0.65, 1.7);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.85, -7.8);
+    canopyPos = new THREE.Vector3(0, 0.82, -7.85);
+    canopyScale = new THREE.Vector3(0.95, 0.38, 1.15);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.45, -7.85);
     gearPositions = [-2.3, -1.75, -0.2];
 
     for (const bx of [-5.6, 5.6, -9.2, 9.2]) {
@@ -837,9 +913,9 @@ export function createExpandedAircraftModel(
     rightWingtipLocal = new THREE.Vector3(5.8, 0.45, 1.6);
     muzzleLocal = new THREE.Vector3(0, -0.52, -8.3);
     exhaustLocal = new THREE.Vector3(0, -0.08, 6.4);
-    canopyPos = new THREE.Vector3(0, 0.68, -4.1);
-    canopyScale = new THREE.Vector3(0.46, 0.42, 2.25);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.06, -4.3);
+    canopyPos = new THREE.Vector3(0, 0.46, -4.1);
+    canopyScale = new THREE.Vector3(0.4, 0.29, 1.65);
+    cockpitEyeLocal = new THREE.Vector3(0, 0.9, -4.3);
     gearPositions = [-2.4, -0.95, -1.6];
 
     for (const x of [-2.3, 2.3, -3.5, 3.5]) {
@@ -926,9 +1002,9 @@ export function createExpandedAircraftModel(
     rightWingtipLocal = new THREE.Vector3(5.85, 0, 7.2);
     muzzleLocal = new THREE.Vector3(0, -0.35, -10.0);
     exhaustLocal = new THREE.Vector3(0, 0.04, 9.8);
-    canopyPos = new THREE.Vector3(0, 0.58, -7.8);
-    canopyScale = new THREE.Vector3(0.42, 0.36, 2.2);
-    cockpitEyeLocal = new THREE.Vector3(0, 0.96, -7.8);
+    canopyPos = new THREE.Vector3(0, 0.46, -7.8);
+    canopyScale = new THREE.Vector3(0.38, 0.24, 1.4);
+    cockpitEyeLocal = new THREE.Vector3(0, 0.84, -7.8);
     gearPositions = [-2.2, -1.05, -0.5];
 
     for (const x of [-1.4, 1.4]) {
@@ -944,6 +1020,13 @@ export function createExpandedAircraftModel(
     m.receiveShadow = !isSoftwareGl;
   }
 
+  const cockpitStyle: 'BUBBLE' | 'FRAMED' | 'STEALTH' | 'BOMBER_DECK' =
+    unitType === 'B2' || unitType === 'B1B' || unitType === 'TU160' || unitType === 'AC130'
+      ? 'BOMBER_DECK'
+      : unitType === 'F35' || unitType === 'J20' || unitType === 'SR71'
+        ? 'STEALTH'
+        : 'FRAMED';
+
   const cockpit = addDetailedCockpitAssembly(
     {
       root,
@@ -954,17 +1037,20 @@ export function createExpandedAircraftModel(
       tandem: unitType === 'F4E' || unitType === 'SR71',
       sideBySide: unitType === 'B2' || unitType === 'B1B' || unitType === 'TU160' || unitType === 'AC130',
       goldTint: unitType === 'F35' || unitType === 'J20' || unitType === 'B2' || unitType === 'SR71',
+      style: cockpitStyle,
       isSoftwareGl,
     },
     track,
   );
 
-  addWingtipNavLights(
-    root,
-    [leftWingtipLocal.x, leftWingtipLocal.y, leftWingtipLocal.z],
-    [rightWingtipLocal.x, rightWingtipLocal.y, rightWingtipLocal.z],
-    track,
-  );
+  if (unitType !== 'B1B' && unitType !== 'TU160') {
+    addWingtipNavLights(
+      root,
+      [leftWingtipLocal.x, leftWingtipLocal.y, leftWingtipLocal.z],
+      [rightWingtipLocal.x, rightWingtipLocal.y, rightWingtipLocal.z],
+      track,
+    );
+  }
 
   // Landing gear rig
   const gearGroup = new THREE.Group();
@@ -1005,6 +1091,9 @@ export function createExpandedAircraftModel(
     propellers,
     leftWingPivot,
     rightWingPivot,
+    swingTipBaseLocal: rightWingPivot
+      ? rightWingtipLocal.clone().sub(rightWingPivot.position)
+      : undefined,
     afterburnerCones,
     afterburnerCores,
     canopyMesh: cockpit.canopyMesh,
@@ -1060,10 +1149,26 @@ export function updateExpandedAircraftRigAnimation(
     }
   }
 
-  // Variable swing wings for B-1B Lancer & Tu-160M Blackjack
-  const sweepAngle = wingSweep * 0.62;
+  // Variable swing wings for B-1B Lancer & Tu-160M Blackjack (15° -> 67.5°)
+  const sweepAngle = THREE.MathUtils.clamp(wingSweep, 0, 1) * 0.78;
   if (rig.leftWingPivot) rig.leftWingPivot.rotation.y = sweepAngle;
   if (rig.rightWingPivot) rig.rightWingPivot.rotation.y = -sweepAngle;
+  if (rig.leftWingPivot && rig.rightWingPivot && rig.swingTipBaseLocal) {
+    const cosA = Math.cos(sweepAngle);
+    const sinA = Math.sin(sweepAngle);
+    const rx = rig.swingTipBaseLocal.x * cosA - rig.swingTipBaseLocal.z * sinA;
+    const rz = rig.swingTipBaseLocal.x * sinA + rig.swingTipBaseLocal.z * cosA;
+    rig.rightWingtipLocal.set(
+      rig.rightWingPivot.position.x + rx,
+      rig.rightWingPivot.position.y + rig.swingTipBaseLocal.y,
+      rig.rightWingPivot.position.z + rz,
+    );
+    rig.leftWingtipLocal.set(
+      rig.leftWingPivot.position.x - rx,
+      rig.leftWingPivot.position.y + rig.swingTipBaseLocal.y,
+      rig.leftWingPivot.position.z + rz,
+    );
+  }
 
   if (rig.leftFlaperon) rig.leftFlaperon.rotation.x = THREE.MathUtils.clamp(-pitchInput * 0.36 + rollInput * 0.42, -0.5, 0.5);
   if (rig.rightFlaperon) rig.rightFlaperon.rotation.x = THREE.MathUtils.clamp(-pitchInput * 0.36 - rollInput * 0.42, -0.5, 0.5);

@@ -306,7 +306,7 @@ export function createUnifiedAircraftRig(
     rightWingtipLocal = new THREE.Vector3(8.4, 0.2, 1.4);
     muzzleLocal = rig.muzzleLocal;
     exhaustLocal = new THREE.Vector3(0, 0.6, 5.2);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.3, -3.15);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.12, -3.45);
     chaseDistance = 23;
     chaseHeight = 5.8;
     updateFn = (p) =>
@@ -331,7 +331,7 @@ export function createUnifiedAircraftRig(
     rightWingtipLocal = rig.rightWingtipLocal;
     muzzleLocal = rig.muzzleLocal;
     exhaustLocal = new THREE.Vector3(0, -0.5, 8.2);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.25, -8.9);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.34, -9.2);
     chaseDistance = 36;
     chaseHeight = 8.2;
     updateFn = (p) =>
@@ -354,7 +354,7 @@ export function createUnifiedAircraftRig(
     rightWingtipLocal = rig.rightWingtipLocal;
     muzzleLocal = rig.muzzleLocal;
     exhaustLocal = new THREE.Vector3(0, 0.1, 6.8);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.16, -3.55);
+    cockpitEyeLocal = new THREE.Vector3(0, 0.92, -3.55);
     chaseDistance = 24;
     chaseHeight = 5.8;
     updateFn = (p) =>
@@ -378,7 +378,7 @@ export function createUnifiedAircraftRig(
     rightWingtipLocal = rig.rightWingtipLocal;
     muzzleLocal = rig.muzzleLocal;
     exhaustLocal = new THREE.Vector3(0, 0.1, 7.2);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.16, -4.25);
+    cockpitEyeLocal = new THREE.Vector3(0, 0.94, -4.25);
     chaseDistance = 25;
     chaseHeight = 6.0;
     updateFn = (p) =>

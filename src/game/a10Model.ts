@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { TeamId } from '../shared/protocol';
+import { createSculptedCanopyGeometry } from './aircraftPartHelpers';
 
 export interface A10Textures {
   fuseMap: THREE.Texture;
@@ -321,27 +322,26 @@ export function createA10Model(
   const [leftRudder, rightRudder] = rudders;
 
   // 6. Cockpit Instrument Panel, Seat & Pilot (a10_Cpit_2b3a3971.jpg)
-  const tub = new THREE.Mesh(track(new THREE.BoxGeometry(0.9, 0.5, 2.4)), cpitMat);
-  tub.position.set(0, 0.62, -3.55);
-  const dash = new THREE.Mesh(track(new THREE.BoxGeometry(0.84, 0.48, 0.25)), cpitMat);
-  dash.position.set(0, 0.98, -4.55);
+  const tub = new THREE.Mesh(track(new THREE.BoxGeometry(0.86, 0.4, 2.4)), cpitMat);
+  tub.position.set(0, 0.54, -3.55);
+  const dash = new THREE.Mesh(track(new THREE.BoxGeometry(0.8, 0.36, 0.24)), cpitMat);
+  dash.position.set(0, 0.82, -4.55);
   root.add(tub, dash);
 
   const pilotGroup = new THREE.Group();
   const suitMat = track(new THREE.MeshStandardMaterial({ color: 0x3b4d3e, roughness: 0.7 }));
   const visorMat = track(new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.14, metalness: 0.9 }));
-  const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.22, 0.36, 6, 10)), suitMat);
-  torso.position.set(0, 0.92, -3.45);
-  const helmet = new THREE.Mesh(track(new THREE.SphereGeometry(0.18, 12, 10)), suitMat);
-  helmet.position.set(0, 1.28, -3.48);
-  const visor = new THREE.Mesh(track(new THREE.SphereGeometry(0.165, 12, 10)), visorMat);
-  visor.position.set(0, 1.28, -3.54);
+  const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.19, 0.3, 6, 10)), suitMat);
+  torso.position.set(0, 0.76, -3.45);
+  const helmet = new THREE.Mesh(track(new THREE.SphereGeometry(0.16, 12, 10)), suitMat);
+  helmet.position.set(0, 1.06, -3.48);
+  const visor = new THREE.Mesh(track(new THREE.SphereGeometry(0.148, 12, 10)), visorMat);
+  visor.position.set(0, 1.06, -3.54);
   pilotGroup.add(torso, helmet, visor);
   root.add(pilotGroup);
 
-  // 7. Armored Bubble Canopy (A10_glass_f817c10d.jpg)
-  const canopyGeo = track(new THREE.CapsuleGeometry(0.5, 2.15, 10, 18));
-  canopyGeo.rotateX(Math.PI / 2);
+  // 7. Flush Armored Bubble Canopy (A10_glass_f817c10d.jpg)
+  const canopyGeo = createSculptedCanopyGeometry(0.88, 0.56, 2.75, track, false);
   const canopyMat = track(
     new THREE.MeshPhysicalMaterial({
       color: 0xd0e9ff,
@@ -359,7 +359,7 @@ export function createA10Model(
     }),
   );
   const canopyMesh = new THREE.Mesh(canopyGeo, canopyMat);
-  canopyMesh.position.set(0, 1.02, -3.55);
+  canopyMesh.position.set(0, 0.72, -3.55);
   canopyMesh.renderOrder = 5;
   root.add(canopyMesh);
 

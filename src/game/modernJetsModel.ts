@@ -37,6 +37,9 @@ export interface ModernJetRig {
   canards: THREE.Mesh[];
   leftWingPivot?: THREE.Group;
   rightWingPivot?: THREE.Group;
+  swingTipBaseLocal?: THREE.Vector3;
+  leftWingPylons: THREE.Group[];
+  rightWingPylons: THREE.Group[];
   nozzlePivots: THREE.Group[];
   rotodome?: THREE.Group;
   afterburnerCones: THREE.Mesh[];
@@ -361,26 +364,40 @@ export function createModernJetModel(
   if (!isHeavySupport) {
     const isUnderIntake = unitType === 'F14' || unitType === 'MIG29' || isFlankerFamily;
     const isCheekIntake = unitType === 'TORNADO' || unitType === 'GRIPEN' || unitType === 'FA18E' || unitType === 'AV8B' || unitType === 'M2000';
-    const intakeX = unitType === 'F14' ? 1.15 : isFlankerFamily ? 1.1 : unitType === 'MIG29' ? 0.92 : unitType === 'FA18E' ? 0.96 : 0.84;
-    const intakeY = isUnderIntake ? -0.3 : unitType === 'AV8B' ? 0.12 : -0.06;
-    const intakeZ = isCheekIntake ? -1.4 : -0.6;
-    const intakeLen = unitType === 'F14' || isFlankerFamily ? 7.0 : 4.6;
+    const intakeX =
+      unitType === 'F14'
+        ? 1.18
+        : isFlankerFamily
+          ? 1.1
+          : unitType === 'MIG29'
+            ? 0.92
+            : unitType === 'FA18E'
+              ? 1.0
+              : unitType === 'TORNADO'
+                ? 0.92
+                : 0.84;
+    const intakeY = isUnderIntake ? -0.3 : unitType === 'AV8B' ? 0.12 : unitType === 'TORNADO' ? 0.04 : -0.06;
+    const intakeZ = unitType === 'TORNADO' ? -0.85 : isCheekIntake ? -1.4 : -0.6;
+    const intakeLen = unitType === 'F14' || isFlankerFamily ? 7.0 : unitType === 'TORNADO' ? 6.4 : 4.8;
+    const intakeW = unitType === 'TORNADO' ? 0.72 : 0.84 * scaleFactor;
+    const intakeH = unitType === 'TORNADO' ? 0.88 : 0.72 * scaleFactor;
 
-    const nacGeo = track(new THREE.BoxGeometry(0.84 * scaleFactor, 0.72 * scaleFactor, intakeLen));
-    const cowlGeo = track(new THREE.BoxGeometry(0.76 * scaleFactor, 0.64 * scaleFactor, 0.24));
-    const cavityGeo = track(new THREE.BoxGeometry(0.64 * scaleFactor, 0.52 * scaleFactor, 0.3));
+    const nacGeo = track(new THREE.BoxGeometry(intakeW, intakeH, intakeLen));
+    const cowlGeo = track(new THREE.BoxGeometry(intakeW * 0.92, intakeH * 0.9, 0.24));
+    const cavityGeo = track(new THREE.BoxGeometry(intakeW * 0.78, intakeH * 0.76, 0.3));
     const fanGeo = track(new THREE.CircleGeometry(0.24 * scaleFactor, 16));
 
     for (const s of [-1, 1]) {
       const nac = new THREE.Mesh(nacGeo, hullMat);
       nac.position.set(s * intakeX, intakeY, intakeZ + intakeLen * 0.32);
       nac.castShadow = !isSoftwareGl;
-      if (unitType === 'FA18E') nac.rotation.z = s * 0.14;
+      if (unitType === 'FA18E') nac.rotation.z = s * 0.22;
 
       const lip = new THREE.Mesh(cowlGeo, darkMetalMat);
       lip.position.set(s * intakeX, intakeY, intakeZ - intakeLen * 0.18 - 0.12);
-      lip.rotation.x = 0.22;
-      if (unitType === 'FA18E') lip.rotation.z = s * 0.14;
+      lip.rotation.x = unitType === 'TORNADO' ? 0.18 : 0.22;
+      if (unitType === 'FA18E') lip.rotation.z = s * 0.22;
+      if (unitType === 'TORNADO') lip.rotation.y = s * -0.14;
 
       const cavity = new THREE.Mesh(cavityGeo, darkMetalMat);
       cavity.position.set(s * intakeX, intakeY, intakeZ - intakeLen * 0.18 - 0.04);
@@ -388,67 +405,54 @@ export function createModernJetModel(
       const fan = new THREE.Mesh(fanGeo, fanMat);
       fan.position.set(s * intakeX, intakeY, intakeZ - intakeLen * 0.18 + 0.12);
 
-      const splitter = new THREE.Mesh(track(new THREE.BoxGeometry(0.06, 0.58 * scaleFactor, 0.4)), titaniumMat);
-      splitter.position.set(s * (intakeX - 0.36 * scaleFactor), intakeY, intakeZ - intakeLen * 0.18 - 0.15);
+      const splitter = new THREE.Mesh(track(new THREE.BoxGeometry(0.06, intakeH * 0.85, 0.45)), titaniumMat);
+      splitter.position.set(s * (intakeX - intakeW * 0.44), intakeY, intakeZ - intakeLen * 0.18 - 0.15);
 
       root.add(nac, lip, cavity, fan, splitter);
     }
   }
 
-  // 3. Detailed Framed Canopy, HUD Combiner, Pilot(s) & Ejection Seat(s)
-  const cockpitZ = isHeavySupport ? -fuseLen * 0.42 : -fuseLen * 0.27;
-  const cockpitY = isHeavySupport ? fuseRad * 0.72 : fuseRad * 0.85;
-  const { canopyMesh, pilotGroup } = isHeavySupport
-    ? (() => {
-        // Airliner flight deck windows + pilot silhouettes
-        const pGroup = new THREE.Group();
-        const suitMat = track(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 }));
-        const helmMat = track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25 }));
-        for (const sx of [-0.34, 0.34]) {
-          const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.16, 0.26, 5, 8)), suitMat);
-          torso.position.set(sx, cockpitY - 0.05, cockpitZ);
-          const head = new THREE.Mesh(track(new THREE.SphereGeometry(0.14, 10, 8)), helmMat);
-          head.position.set(sx, cockpitY + 0.24, cockpitZ);
-          pGroup.add(torso, head);
-        }
-        root.add(pGroup);
-        const browMat = track(
-          new THREE.MeshPhysicalMaterial({
-            color: 0xbae6fd,
-            roughness: 0.08,
-            metalness: 0.15,
-            clearcoat: 1.0,
-            transmission: isSoftwareGl ? 0 : 0.42,
-            transparent: true,
-            opacity: 0.72,
-            depthWrite: false,
-          }),
-        );
-        const browMesh = new THREE.Mesh(track(new THREE.BoxGeometry(1.52, 0.5, 1.5)), browMat);
-        browMesh.position.set(0, cockpitY + 0.12, cockpitZ - 0.12);
-        browMesh.rotation.x = 0.24;
-        browMesh.renderOrder = 5;
-        root.add(browMesh);
-        return { canopyMesh: browMesh, pilotGroup: pGroup };
-      })()
-    : addDetailedCockpitAssembly(
-        {
+  // 3. Detailed Framed Canopy, HUD Combiner, Pilot(s) & Ejection Seat(s) — seated flush in spine
+  const cockpitZ = isHeavySupport ? -fuseLen * 0.41 : unitType === 'TORNADO' ? -fuseLen * 0.29 : -fuseLen * 0.27;
+  const cockpitY = isHeavySupport
+    ? fuseRad * 0.46
+    : unitType === 'F14'
+      ? 0.44
+      : unitType === 'SU34'
+        ? 0.46
+        : 0.48 * scaleFactor;
+  const { canopyMesh, pilotGroup } = addDetailedCockpitAssembly(
+    isHeavySupport
+      ? {
           root,
           center: [0, cockpitY, cockpitZ],
-          length: unitType === 'F14' || unitType === 'SU30SM' || unitType === 'TORNADO' ? 3.55 : unitType === 'SU34' ? 3.1 : 2.75,
-          width: unitType === 'SU34' ? 1.25 : 0.86,
-          height: 0.68,
+          length: 2.25,
+          width: 1.56,
+          height: 0.62,
+          sideBySide: true,
+          style: 'BOMBER_DECK',
+          isSoftwareGl,
+        }
+      : {
+          root,
+          center: [0, cockpitY, cockpitZ],
+          length: unitType === 'F14' || unitType === 'SU30SM' || unitType === 'TORNADO' ? 3.35 : unitType === 'SU34' ? 2.95 : 2.7,
+          width: unitType === 'SU34' ? 1.18 : 0.8 * (unitType === 'F14' ? 1.06 : 1.0),
+          height: unitType === 'SU34' ? 0.54 : 0.56 * (unitType === 'F14' ? 1.04 : 1.0),
           tandem: unitType === 'F14' || unitType === 'SU30SM' || unitType === 'TORNADO',
           sideBySide: unitType === 'SU34',
           goldTint: unitType === 'FA18E' || unitType === 'GRIPEN',
+          style: unitType === 'GRIPEN' ? 'BUBBLE' : 'FRAMED',
           isSoftwareGl,
         },
-        track,
-      );
+    track,
+  );
 
   // 4. Sculpted Beveled Wings + LERX Strakes + Wingtip Rails & Nav Lights
   let leftWingPivot: THREE.Group | undefined;
   let rightWingPivot: THREE.Group | undefined;
+  const leftWingPylons: THREE.Group[] = [];
+  const rightWingPylons: THREE.Group[] = [];
   let leftFlaperon: THREE.Mesh;
   let rightFlaperon: THREE.Mesh;
   let wingSpan = 5.4 * scaleFactor;
@@ -485,57 +489,92 @@ export function createModernJetModel(
     root.add(leftFlaperon, rightFlaperon);
     leftNavPos = [-16.8, 0.85, 6.2];
     rightNavPos = [16.8, 0.85, 6.2];
+    addWingtipNavLights(root, leftNavPos, rightNavPos, track, 0.12);
   } else if (isSwing) {
-    wingSpan = unitType === 'F14' ? 7.2 : 5.65;
+    wingSpan = unitType === 'F14' ? 7.5 : 5.95;
     leftWingPivot = new THREE.Group();
     rightWingPivot = new THREE.Group();
-    const pivX = unitType === 'F14' ? 1.55 : 1.15;
-    leftWingPivot.position.set(-pivX, 0.16, -0.4);
-    rightWingPivot.position.set(pivX, 0.16, -0.4);
+    const pivX = unitType === 'F14' ? 1.62 : 1.24;
+    const pivY = unitType === 'F14' ? 0.14 : 0.2;
+    const pivZ = unitType === 'F14' ? -0.45 : -0.35;
+    leftWingPivot.position.set(-pivX, pivY, pivZ);
+    rightWingPivot.position.set(pivX, pivY, pivZ);
 
-    // Fixed wing gloves
+    // Thicker fixed wing-glove overwing fairings so swept wing tucks inside without Z-fighting
     const gloveGeo = createExtrudedAirfoil(
-      [
-        [0.5, 3.0],
-        [pivX + 0.35, 0.4],
-        [pivX + 0.35, -2.0],
-        [0.5, -2.2],
-      ],
-      0.16,
+      unitType === 'F14'
+        ? [
+            [0.62, 3.65],
+            [pivX + 0.42, 0.65],
+            [pivX + 0.42, -1.65],
+            [0.62, -2.05],
+          ]
+        : [
+            [0.54, 2.95],
+            [pivX + 0.36, 0.42],
+            [pivX + 0.36, -1.75],
+            [0.54, -1.95],
+          ],
+      0.2,
       track,
+      0.02,
     );
     const rGlove = new THREE.Mesh(gloveGeo, hullMat);
-    rGlove.position.set(0, 0.14, 0.2);
+    rGlove.position.set(0, pivY + 0.01, pivZ + 0.15);
     const lGlove = rGlove.clone();
     lGlove.scale.x = -1;
     root.add(rGlove, lGlove);
 
+    // Sleek variable-sweep outer wing panel (extends slightly inside glove root for seamless pivot)
+    const spanLen = wingSpan - pivX;
     const swingGeo = createExtrudedAirfoil(
-      [
-        [0, 0.85],
-        [wingSpan - pivX, -1.55],
-        [wingSpan - pivX, -2.5],
-        [0, -0.95],
-      ],
-      0.12,
+      unitType === 'F14'
+        ? [
+            [-0.35, 0.72],
+            [spanLen, -1.25],
+            [spanLen, -2.02],
+            [-0.35, -0.82],
+          ]
+        : [
+            [-0.25, 0.78],
+            [spanLen, -1.2],
+            [spanLen, -2.02],
+            [-0.25, -0.88],
+          ],
+      0.11,
       track,
+      0.018,
     );
     const rWing = new THREE.Mesh(swingGeo, hullMat);
     rWing.castShadow = !isSoftwareGl;
     const lWing = rWing.clone();
     lWing.scale.x = -1;
 
-    const flapGeo = track(new THREE.BoxGeometry(2.8, 0.07, 0.44));
+    // Trailing-edge flaperon aligned tightly with swept wing trailing edge
+    const flapLen = unitType === 'F14' ? 3.2 : 2.55;
+    const flapGeo = track(new THREE.BoxGeometry(flapLen, 0.065, 0.4));
     rightFlaperon = new THREE.Mesh(flapGeo, hullMat);
-    rightFlaperon.position.set((wingSpan - pivX) * 0.56, 0, 1.35);
+    rightFlaperon.position.set(spanLen * 0.5, 0, 1.44);
+    rightFlaperon.rotation.y = -0.21;
     leftFlaperon = new THREE.Mesh(flapGeo, hullMat);
-    leftFlaperon.position.set(-(wingSpan - pivX) * 0.56, 0, 1.35);
+    leftFlaperon.position.set(-spanLen * 0.5, 0, 1.44);
+    leftFlaperon.rotation.y = 0.21;
 
     rightWingPivot.add(rWing, rightFlaperon);
     leftWingPivot.add(lWing, leftFlaperon);
+
+    // Nav lights parented inside wing pivots so they sweep with the wingtips!
+    const navGeo = track(new THREE.SphereGeometry(0.075, 8, 8));
+    const portLight = new THREE.Mesh(navGeo, track(new THREE.MeshBasicMaterial({ color: 0xff3b30 })));
+    portLight.position.set(-spanLen, 0.02, 1.62);
+    leftWingPivot.add(portLight);
+    const stbdLight = new THREE.Mesh(navGeo, track(new THREE.MeshBasicMaterial({ color: 0x22c55e })));
+    stbdLight.position.set(spanLen, 0.02, 1.62);
+    rightWingPivot.add(stbdLight);
+
     root.add(leftWingPivot, rightWingPivot);
-    leftNavPos = [-wingSpan, 0.16, 1.5];
-    rightNavPos = [wingSpan, 0.16, 1.5];
+    leftNavPos = [-wingSpan, pivY, pivZ + 1.62];
+    rightNavPos = [wingSpan, pivY, pivZ + 1.62];
   } else if (isDelta) {
     wingSpan = unitType === 'GRIPEN' ? 4.45 : 4.7;
     const deltaGeo = createExtrudedAirfoil(
@@ -571,11 +610,66 @@ export function createModernJetModel(
     root.add(leftFlaperon, rightFlaperon);
     leftNavPos = [-wingSpan, 0.02, 2.75];
     rightNavPos = [wingSpan, 0.02, 2.75];
+    addWingtipNavLights(root, leftNavPos, rightNavPos, track, 0.075);
+  } else if (unitType === 'FA18E') {
+    // Dedicated F/A-18E Super Hornet: broad rounded LERX + moderately-swept trapezoidal wings + true wingtip AIM-9 rails
+    wingSpan = 5.95;
+    const lerxGeo = createExtrudedAirfoil(
+      [
+        [0.48, 4.95],
+        [1.05, 3.1],
+        [1.62, 1.35],
+        [1.62, -1.2],
+        [0.62, -1.2],
+      ],
+      0.14,
+      track,
+      0.02,
+    );
+    const rLerx = new THREE.Mesh(lerxGeo, hullMat);
+    rLerx.position.set(0, 0.06, 0.0);
+    const lLerx = rLerx.clone();
+    lLerx.scale.x = -1;
+    root.add(rLerx, lLerx);
+
+    const hornetWingGeo = createExtrudedAirfoil(
+      [
+        [1.2, 1.45],
+        [wingSpan, -0.45],
+        [wingSpan, -1.68],
+        [1.2, -1.55],
+      ],
+      0.12,
+      track,
+    );
+    const rw = new THREE.Mesh(hornetWingGeo, hullMat);
+    rw.castShadow = !isSoftwareGl;
+    const lw = rw.clone();
+    lw.scale.x = -1;
+    root.add(rw, lw);
+
+    const railGeo = track(new THREE.BoxGeometry(0.12, 0.09, 2.05));
+    const lr = new THREE.Mesh(railGeo, darkMetalMat);
+    lr.position.set(-wingSpan - 0.05, 0.0, 1.05);
+    const rr = new THREE.Mesh(railGeo, darkMetalMat);
+    rr.position.set(wingSpan + 0.05, 0.0, 1.05);
+    root.add(lr, rr);
+
+    const flapGeo = track(new THREE.BoxGeometry(2.6, 0.07, 0.5));
+    leftFlaperon = new THREE.Mesh(flapGeo, hullMat);
+    leftFlaperon.position.set(-3.45, 0, 1.62);
+    rightFlaperon = new THREE.Mesh(flapGeo, hullMat);
+    rightFlaperon.position.set(3.45, 0, 1.62);
+    root.add(leftFlaperon, rightFlaperon);
+
+    leftNavPos = [-wingSpan - 0.05, 0.02, 1.55];
+    rightNavPos = [wingSpan + 0.05, 0.02, 1.55];
+    addWingtipNavLights(root, leftNavPos, rightNavPos, track, 0.075);
   } else {
     wingSpan = unitType === 'AV8B' ? 4.45 : isFlankerFamily ? 6.45 : 5.35 * scaleFactor;
     const sweepBack = unitType === 'AV8B' ? -2.9 : -3.45;
     const wGeo = createExtrudedAirfoil(
-      isFlankerFamily || unitType === 'FA18E' || unitType === 'MIG29'
+      isFlankerFamily || unitType === 'MIG29'
         ? [
             [0.62, 3.8],
             [1.65, 1.4],
@@ -609,7 +703,7 @@ export function createModernJetModel(
       const ro = new THREE.Mesh(outGeo, darkMetalMat);
       ro.position.set(wingSpan - 0.15, -0.22, 2.35);
       root.add(lo, ro);
-    } else if (unitType === 'FA18E' || isFlankerFamily) {
+    } else if (isFlankerFamily) {
       // Wingtip launch rails / Sorbtsiya ECM pods
       const railGeo = track(new THREE.CylinderGeometry(0.085, 0.085, 2.0, 10).rotateX(Math.PI / 2));
       const lr = new THREE.Mesh(railGeo, darkMetalMat);
@@ -628,9 +722,8 @@ export function createModernJetModel(
     root.add(leftFlaperon, rightFlaperon);
     leftNavPos = [-wingSpan, unitType === 'AV8B' ? -0.12 : 0.02, 2.95];
     rightNavPos = [wingSpan, unitType === 'AV8B' ? -0.12 : 0.02, 2.95];
+    addWingtipNavLights(root, leftNavPos, rightNavPos, track, 0.075);
   }
-
-  addWingtipNavLights(root, leftNavPos, rightNavPos, track, isHeavySupport ? 0.12 : 0.075);
 
   // 5. Swept Beveled Canards (Su-30SM, Su-34, Gripen)
   const canards: THREE.Mesh[] = [];
@@ -681,8 +774,8 @@ export function createModernJetModel(
 
   // 7. Swept Beveled Vertical Tail Fins + Fin-Tip EW Pods + Animated Rudders
   const rudders: THREE.Mesh[] = [];
-  const finH = isHeavySupport ? 4.8 : unitType === 'TORNADO' ? 2.85 : 2.35 * scaleFactor;
-  const finBase = isHeavySupport ? 3.2 : 2.1 * scaleFactor;
+  const finH = isHeavySupport ? 4.8 : unitType === 'TORNADO' ? 2.95 : 2.35 * scaleFactor;
+  const finBase = isHeavySupport ? 3.2 : unitType === 'TORNADO' ? 2.6 : 2.1 * scaleFactor;
   const finGeo = createExtrudedVerticalFin(
     [
       [0, 0],
@@ -900,58 +993,137 @@ export function createModernJetModel(
   gearGroup.add(noseGearPivot, leftMainGearPivot, rightMainGearPivot);
   root.add(gearGroup);
 
-  // 10. Underwing Missiles + Dedicated Underwing / Belly Bomb Racks
+  // 10. Underwing Missiles + Dedicated Underwing / Belly Bomb Racks (Swiveling Pylons on Tornado!)
   const ordnanceMeshes: THREE.Group[] = [];
   const bombMeshes: THREE.Group[] = [];
   if (!isHeavySupport) {
-    const missileCoords: Array<{ pos: [number, number, number]; long: boolean }> =
-      isSwing
-        ? [
-            { pos: [-1.75, -0.18, -0.15], long: false },
-            { pos: [1.75, -0.18, -0.15], long: false },
-            { pos: [-1.5, -0.22, 1.1], long: true },
-            { pos: [1.5, -0.22, 1.1], long: true },
-            { pos: [-0.55, -0.58, 0.6], long: true },
-            { pos: [0.55, -0.58, 0.6], long: true },
-          ]
-        : [
-            { pos: [-wingSpan - 0.04, unitType === 'AV8B' ? -0.15 : 0.0, 2.75], long: false },
-            { pos: [wingSpan + 0.04, unitType === 'AV8B' ? -0.15 : 0.0, 2.75], long: false },
-            { pos: [-2.15, -0.34, 0.75], long: true },
-            { pos: [2.15, -0.34, 0.75], long: true },
-            { pos: [-3.2, -0.34, 1.4], long: false },
-            { pos: [3.2, -0.34, 1.4], long: false },
-          ];
-    for (const mc of missileCoords) {
-      const m = createDetailedMissileMesh(mc.long, team, track);
-      m.position.set(...mc.pos);
-      root.add(m);
-      ordnanceMeshes.push(m);
-    }
+    if (unitType === 'TORNADO' && leftWingPivot && rightWingPivot) {
+      // Tornado underwing AIM-9 / Storm Shadow stations ride on counter-rotating wing pylons
+      const mInner: Array<{ side: -1 | 1; pos: [number, number, number]; long: boolean }> = [
+        { side: -1, pos: [-1.45, -0.3, 0.35], long: false },
+        { side: 1, pos: [1.45, -0.3, 0.35], long: false },
+        { side: -1, pos: [-2.6, -0.32, 0.72], long: true },
+        { side: 1, pos: [2.6, -0.32, 0.72], long: true },
+      ];
+      for (const mc of mInner) {
+        const pylonGrp = new THREE.Group();
+        pylonGrp.position.set(...mc.pos);
+        const pylonStub = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 0.24, 0.85)), darkMetalMat);
+        pylonStub.position.set(0, 0.14, 0);
+        const m = createDetailedMissileMesh(mc.long, team, track);
+        pylonGrp.add(pylonStub, m);
+        if (mc.side === -1) {
+          leftWingPivot.add(pylonGrp);
+          leftWingPylons.push(pylonGrp);
+        } else {
+          rightWingPivot.add(pylonGrp);
+          rightWingPylons.push(pylonGrp);
+        }
+        ordnanceMeshes.push(m);
+      }
+      // 2 belly Sparrow/AIM-9 missiles on fuselage tunnel
+      for (const bx of [-0.48, 0.48]) {
+        const m = createDetailedMissileMesh(true, team, track);
+        m.position.set(bx, -0.58, 0.45);
+        root.add(m);
+        ordnanceMeshes.push(m);
+      }
+      // Belly tandem Storm Shadow / Paveway + 2 swiveling outer wing pylon bombs
+      for (const [bx, by, bz] of [
+        [-0.42, -0.68, 0.1],
+        [0.42, -0.68, 0.1],
+      ] as Array<[number, number, number]>) {
+        const b = createDetailedBombMesh('AGM', team, track);
+        b.position.set(bx, by, bz);
+        root.add(b);
+        bombMeshes.push(b);
+      }
+      for (const bp of [
+        { side: -1 as const, pos: [-1.95, -0.44, 0.48] as [number, number, number] },
+        { side: 1 as const, pos: [1.95, -0.44, 0.48] as [number, number, number] },
+        { side: -1 as const, pos: [-3.15, -0.44, 0.92] as [number, number, number] },
+        { side: 1 as const, pos: [3.15, -0.44, 0.92] as [number, number, number] },
+      ]) {
+        const pylonGrp = new THREE.Group();
+        pylonGrp.position.set(...bp.pos);
+        const b = createDetailedBombMesh('AGM', team, track);
+        pylonGrp.add(b);
+        if (bp.side === -1) {
+          leftWingPivot.add(pylonGrp);
+          leftWingPylons.push(pylonGrp);
+        } else {
+          rightWingPivot.add(pylonGrp);
+          rightWingPylons.push(pylonGrp);
+        }
+        bombMeshes.push(b);
+      }
+    } else {
+      const missileCoords: Array<{ pos: [number, number, number]; long: boolean }> =
+        unitType === 'F14'
+          ? [
+              // Fixed F-14 wing-glove shoulder rails + belly tunnel Phoenix/Sparrow stations
+              { pos: [-1.45, -0.18, -0.15], long: false },
+              { pos: [1.45, -0.18, -0.15], long: false },
+              { pos: [-1.35, -0.32, 0.75], long: true },
+              { pos: [1.35, -0.32, 0.75], long: true },
+              { pos: [-0.55, -0.58, 0.6], long: true },
+              { pos: [0.55, -0.58, 0.6], long: true },
+            ]
+          : unitType === 'FA18E'
+            ? [
+                { pos: [-wingSpan - 0.05, 0.0, 1.0], long: false },
+                { pos: [wingSpan + 0.05, 0.0, 1.0], long: false },
+                { pos: [-2.45, -0.32, 0.55], long: true },
+                { pos: [2.45, -0.32, 0.55], long: true },
+                { pos: [-3.65, -0.32, 0.9], long: false },
+                { pos: [3.65, -0.32, 0.9], long: false },
+              ]
+            : [
+                { pos: [-wingSpan - 0.04, unitType === 'AV8B' ? -0.15 : 0.0, 2.75], long: false },
+                { pos: [wingSpan + 0.04, unitType === 'AV8B' ? -0.15 : 0.0, 2.75], long: false },
+                { pos: [-2.15, -0.34, 0.75], long: true },
+                { pos: [2.15, -0.34, 0.75], long: true },
+                { pos: [-3.2, -0.34, 1.4], long: false },
+                { pos: [3.2, -0.34, 1.4], long: false },
+              ];
+      for (const mc of missileCoords) {
+        const m = createDetailedMissileMesh(mc.long, team, track);
+        m.position.set(...mc.pos);
+        root.add(m);
+        ordnanceMeshes.push(m);
+      }
 
-    const bombKind: 'GBU' | 'MK82' | 'AGM' =
-      unitType === 'TORNADO' || unitType === 'SU34' || unitType === 'FA18E' ? 'AGM' : 'GBU';
-    const bombCoords: Array<[number, number, number]> =
-      unitType === 'SU34' || unitType === 'TORNADO'
-        ? [
-            [-0.42, -0.68, 0.1],
-            [0.42, -0.68, 0.1],
-            [-1.75, -0.44, 0.45],
-            [1.75, -0.44, 0.45],
-            [-2.65, -0.44, 1.05],
-            [2.65, -0.44, 1.05],
-          ]
-        : [
-            [-1.8, -0.42, 0.6],
-            [1.8, -0.42, 0.6],
-            [-2.75, -0.42, 1.15],
-            [2.75, -0.42, 1.15],
-          ];
-    for (const [bx, by, bz] of bombCoords) {
-      const b = createDetailedBombMesh(bombKind, team, track);
-      b.position.set(bx, by, bz);
-      root.add(b);
-      bombMeshes.push(b);
+      const bombKind: 'GBU' | 'MK82' | 'AGM' =
+        unitType === 'SU34' || unitType === 'FA18E' ? 'AGM' : 'GBU';
+      const bombCoords: Array<[number, number, number]> =
+        unitType === 'SU34'
+          ? [
+              [-0.42, -0.68, 0.1],
+              [0.42, -0.68, 0.1],
+              [-1.75, -0.44, 0.45],
+              [1.75, -0.44, 0.45],
+              [-2.65, -0.44, 1.05],
+              [2.65, -0.44, 1.05],
+            ]
+          : unitType === 'F14'
+            ? [
+                [-0.55, -0.58, -1.0],
+                [0.55, -0.58, -1.0],
+                [-1.32, -0.38, -0.25],
+                [1.32, -0.38, -0.25],
+              ]
+            : [
+                [-1.8, -0.42, 0.6],
+                [1.8, -0.42, 0.6],
+                [-2.75, -0.42, 1.15],
+                [2.75, -0.42, 1.15],
+              ];
+      for (const [bx, by, bz] of bombCoords) {
+        const b = createDetailedBombMesh(bombKind, team, track);
+        b.position.set(bx, by, bz);
+        root.add(b);
+        bombMeshes.push(b);
+      }
     }
   }
 
@@ -966,6 +1138,11 @@ export function createModernJetModel(
     canards,
     leftWingPivot,
     rightWingPivot,
+    swingTipBaseLocal: rightWingPivot
+      ? new THREE.Vector3(...rightNavPos).sub(rightWingPivot.position)
+      : undefined,
+    leftWingPylons,
+    rightWingPylons,
     nozzlePivots,
     rotodome,
     afterburnerCones,
@@ -982,7 +1159,7 @@ export function createModernJetModel(
     rightWingtipLocal: new THREE.Vector3(...rightNavPos),
     muzzleLocal: new THREE.Vector3(0.35, -0.25, -fuseLen * 0.5 - 1.2),
     exhaustLocal: new THREE.Vector3(0, 0.02, fuseLen * 0.5 + 0.8),
-    cockpitEyeLocal: new THREE.Vector3(0, cockpitY + 0.42, cockpitZ - 0.15),
+    cockpitEyeLocal: new THREE.Vector3(0, cockpitY + 0.34, cockpitZ - 0.15),
     dispose: () => {
       for (const d of disposables) d.dispose();
     },
@@ -1015,9 +1192,30 @@ export function updateModernJetRigAnimation(
 
   if (rig.leftWingPivot && rig.rightWingPivot) {
     const s = THREE.MathUtils.clamp(wingSweep, 0, 1);
-    const maxSweep = rig.unitType === 'F14' ? 0.68 : 0.58;
-    rig.leftWingPivot.rotation.y = -s * maxSweep;
-    rig.rightWingPivot.rotation.y = s * maxSweep;
+    const maxSweep = rig.unitType === 'F14' ? 0.82 : 0.72;
+    const sweepAngle = s * maxSweep;
+    // Left (-X) rotates +Y to sweep aft (+Z); Right (+X) rotates -Y to sweep aft (+Z)
+    rig.leftWingPivot.rotation.y = sweepAngle;
+    rig.rightWingPivot.rotation.y = -sweepAngle;
+    // Counter-rotate underwing pylons so Tornado weapons sweep with wings while staying aligned -Z forward
+    for (const p of rig.leftWingPylons) p.rotation.y = -sweepAngle;
+    for (const p of rig.rightWingPylons) p.rotation.y = sweepAngle;
+    if (rig.swingTipBaseLocal) {
+      const cosA = Math.cos(sweepAngle);
+      const sinA = Math.sin(sweepAngle);
+      const rx = rig.swingTipBaseLocal.x * cosA - rig.swingTipBaseLocal.z * sinA;
+      const rz = rig.swingTipBaseLocal.x * sinA + rig.swingTipBaseLocal.z * cosA;
+      rig.rightWingtipLocal.set(
+        rig.rightWingPivot.position.x + rx,
+        rig.rightWingPivot.position.y + rig.swingTipBaseLocal.y,
+        rig.rightWingPivot.position.z + rz,
+      );
+      rig.leftWingtipLocal.set(
+        rig.leftWingPivot.position.x - rx,
+        rig.leftWingPivot.position.y + rig.swingTipBaseLocal.y,
+        rig.leftWingPivot.position.z + rz,
+      );
+    }
   }
 
   if (rig.nozzlePivots.length > 0) {
