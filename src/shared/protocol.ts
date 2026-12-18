@@ -1,6 +1,7 @@
 export * from './aircraftCatalog';
 export * from './aircraftMods';
 export * from './maps';
+export * from './pilotEconomy';
 
 import type {
   AiRole,
@@ -23,7 +24,8 @@ export type GameMode =
   | 'BOMBER_ESCORT'
   | 'INTERCEPTION'
   | 'CARRIER_WARFARE'
-  | 'TOTAL_WAR';
+  | 'TOTAL_WAR'
+  | 'SURVIVAL';
 
 export const ALL_GAME_MODES: GameMode[] = [
   'AIR_SUPERIORITY',
@@ -33,7 +35,27 @@ export const ALL_GAME_MODES: GameMode[] = [
   'INTERCEPTION',
   'CARRIER_WARFARE',
   'TOTAL_WAR',
+  'SURVIVAL',
 ];
+
+export type AircraftPartName = 'wing' | 'tail' | 'engine' | 'controls' | 'fuelTank' | 'gear';
+export type AircraftPartHealth = Record<AircraftPartName, number>;
+export type AiDifficulty = 'RECRUIT' | 'VETERAN' | 'ACE';
+export type WingmanOrder = 'FOLLOW' | 'ATTACK_TARGET' | 'GROUND_STRIKE' | 'COVER_ME' | 'RTB';
+export type WeatherMode = 'CLEAR' | 'OVERCAST' | 'STORM';
+export type TimeOfDay = 'DAY' | 'DAWN' | 'NIGHT';
+export type RwrWarningKind = 'SCAN' | 'TRACK' | 'LAUNCH';
+export type GroundUnitKind = 'SPAAG' | 'TANK' | 'APC';
+
+export interface CampaignTheaterState {
+  sortiesPlayed: number;
+  wins: number;
+  winStreak: number;
+  airSuperiorityBonus: number;
+  logisticsBonus: number;
+  radarSuppression: number;
+  lastOutcome: 'WIN' | 'LOSS' | null;
+}
 
 export interface GameModeMeta {
   id: GameMode;
@@ -56,24 +78,24 @@ export function getGameModeMeta(mode: GameMode): GameModeMeta {
     case 'TEAM_DEATHMATCH':
       return {
         id: 'TEAM_DEATHMATCH',
-        labelKo: 'Team Deathmatch · 팀 데스매치',
-        shortKo: '팀 데스매치',
+        labelKo: 'Team Deathmatch · 공중 섬멸전',
+        shortKo: '공중 섬멸',
         descKo: '기지 타격 없이 오직 적 항공기를 격추하여 목표 격추 점수에 먼저 도달하는 팀이 승리합니다.',
         defaultMapId: 'MOUNTAIN',
       };
     case 'STRATEGIC_BOMBING':
       return {
         id: 'STRATEGIC_BOMBING',
-        labelKo: 'Strategic Bombing · 전략 폭격전',
-        shortKo: '전략 폭격',
+        labelKo: 'Strategic Bombing · 전략 폭격 임무',
+        shortKo: '폭격 임무',
         descKo: '폭격기와 공격기로 적 지휘소·활주로·연료고·격납고를 파괴해 전쟁 기여도를 완수하세요.',
         defaultMapId: 'DESERT',
       };
     case 'BOMBER_ESCORT':
       return {
         id: 'BOMBER_ESCORT',
-        labelKo: 'Bomber Escort · 폭격기 호위전',
-        shortKo: '폭격기 호위',
+        labelKo: 'Bomber Escort · 항공기 호위 임무',
+        shortKo: '호위 임무',
         descKo: '아군 전략 폭격기 편대(B-52/Su-34)를 목표 지점까지 엄호하고 적 편대의 공격을 차단하세요.',
         defaultMapId: 'URBAN',
       };
@@ -93,13 +115,21 @@ export function getGameModeMeta(mode: GameMode): GameModeMeta {
         descKo: '해상 항공모함과 호위 구축함단을 중심으로 함재기 출격, 대함 타격, 항모 격침을 벌이세요.',
         defaultMapId: 'NAVAL',
       };
+    case 'SURVIVAL':
+      return {
+        id: 'SURVIVAL',
+        labelKo: 'Survival Defense · 생존 방어전',
+        shortKo: '생존전',
+        descKo: '아군 편대와 함께 점차 강력해지는 적 AI 공습 웨이브를 버텨내며 기지를 사수하세요.',
+        defaultMapId: 'AIRBASE',
+      };
     case 'TOTAL_WAR':
     default:
       return {
         id: 'TOTAL_WAR',
-        labelKo: 'Total War · 대규모 전면전',
+        labelKo: 'Total War · AI 혼합 대규모 전면전',
         shortKo: '전면전',
-        descKo: '공중 거점, 전략 시설, 항공모함·함대, 지상 방공망, 조기경보·급유 지원이 모두 맞물린 총력전입니다.',
+        descKo: '공중 거점, 지상군 기갑·방공, 항공모함·함대, 조기경보·급유 지원이 모두 맞물린 총력전입니다.',
         defaultMapId: 'ISLAND',
       };
   }
@@ -207,9 +237,19 @@ export interface PlayerSnapshot {
   respawnTimer: number;
   hp: number;
   maxHp: number;
+  parts: AircraftPartHealth;
   fuel: number;
   maxFuel: number;
   gLoad: number;
+  gStamina: number;
+  engineTemp: number;
+  fuelLeaking: boolean;
+  ecmActive: boolean;
+  radarEmitting: boolean;
+  flapsLevel: 0 | 1 | 2;
+  airbrake: boolean;
+  isWingman?: boolean;
+  wingmanOrder?: WingmanOrder;
   pos: Vec3;
   quat: Quat;
   vel: Vec3;
@@ -243,6 +283,7 @@ export interface VehicleSnapshot {
   team: TeamId;
   controllerId: string | null;
   callsign: string;
+  unitKind?: GroundUnitKind;
   alive: boolean;
   respawnTimer: number;
   hp: number;
@@ -330,6 +371,9 @@ export interface RoomSummary {
   redScore: number;
   warProgress: number;
   botAssignmentMode?: BotAssignmentMode;
+  aiDifficulty?: AiDifficulty;
+  weather?: WeatherMode;
+  timeOfDay?: TimeOfDay;
 }
 
 export interface RoomStatePayload {
@@ -337,6 +381,14 @@ export interface RoomStatePayload {
   mode: GameMode;
   mapId: MapId;
   botAssignmentMode: BotAssignmentMode;
+  aiDifficulty: AiDifficulty;
+  weather: WeatherMode;
+  timeOfDay: TimeOfDay;
+  survivalWave: number;
+  survivalEnemiesLeft: number;
+  wingmanOrder: WingmanOrder;
+  wingmanCount: number;
+  campaignTheater: CampaignTheaterState;
   scoreLimit: number;
   serverTime: number;
   blueScore: number;
@@ -374,6 +426,10 @@ export type ClientMessage =
       botUnitsBlue?: UnitType[];
       botUnitsRed?: UnitType[];
       customMod?: AircraftModConfig;
+      aiDifficulty?: AiDifficulty;
+      weather?: WeatherMode;
+      timeOfDay?: TimeOfDay;
+      campaignTheater?: CampaignTheaterState;
     }
   | {
       type: 'switch_unit';
@@ -388,6 +444,29 @@ export type ClientMessage =
       botAssignmentMode: BotAssignmentMode;
       botUnitsBlue?: UnitType[];
       botUnitsRed?: UnitType[];
+      aiDifficulty?: AiDifficulty;
+    }
+  | {
+      type: 'wingman_command';
+      order: WingmanOrder;
+      targetId?: string | null;
+    }
+  | {
+      type: 'toggle_ew';
+      ecmActive?: boolean;
+      radarEmitting?: boolean;
+    }
+  | {
+      type: 'set_environment';
+      weather?: WeatherMode;
+      timeOfDay?: TimeOfDay;
+      aiDifficulty?: AiDifficulty;
+    }
+  | {
+      type: 'structural_damage';
+      part: AircraftPartName;
+      damage: number;
+      reason: 'OVER_G' | 'HARD_LANDING';
     }
   | {
       type: 'restart_match';
@@ -404,6 +483,12 @@ export type ClientMessage =
       gearDown: boolean;
       vtolHover?: boolean;
       wingSweep?: number;
+      flapsLevel?: 0 | 1 | 2;
+      airbrake?: boolean;
+      ecmActive?: boolean;
+      radarEmitting?: boolean;
+      gStamina?: number;
+      engineTemp?: number;
       fuel: number;
       gLoad: number;
       pitchInput: number;
@@ -489,6 +574,7 @@ export type ServerMessage =
       damage: number;
       weapon: Exclude<WeaponName, 'TERRAIN'>;
       pos: Vec3;
+      damagedPart?: AircraftPartName;
     }
   | {
       type: 'explosion';
@@ -508,7 +594,13 @@ export type ServerMessage =
       type: 'match_over';
       winner: TeamId;
       killerCallsign: string;
-      reason: 'BASE_DESTROYED' | 'AIR_SUPERIORITY' | 'WAR_VICTORY' | 'CARRIER_SUNK';
+      reason:
+        | 'BASE_DESTROYED'
+        | 'AIR_SUPERIORITY'
+        | 'WAR_VICTORY'
+        | 'CARRIER_SUNK'
+        | 'SURVIVAL_VICTORY'
+        | 'SURVIVAL_DEFEAT';
     }
   | {
       type: 'lock_warning';
@@ -517,6 +609,7 @@ export type ServerMessage =
       attackerPos: Vec3;
       seeker: MissileSeekerKind;
       missileIncoming: boolean;
+      warningKind?: RwrWarningKind;
     }
   | {
       type: 'pong';

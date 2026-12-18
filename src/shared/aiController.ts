@@ -18,6 +18,7 @@ import {
   vecDot,
   vecNorm,
 } from './simMath';
+import { derivePartFlightEffects, repairPartsStep } from './damageModel';
 import {
   getCannonKindForUnit,
   getMissileBallistics,
@@ -46,18 +47,28 @@ export function updateAiPilot(
   bot.aiChaffCooldown -= dt;
   bot.aiStateTimer = Math.max(0, bot.aiStateTimer - dt);
 
+  const difficulty = room.aiDifficulty || 'VETERAN';
+  const diffTurnMult = difficulty === 'ACE' ? 1.12 : difficulty === 'RECRUIT' ? 0.72 : 0.96;
+  const diffSpread = difficulty === 'ACE' ? 0.011 : difficulty === 'RECRUIT' ? 0.044 : 0.022;
+  const diffMissileCdMult = difficulty === 'ACE' ? 0.72 : difficulty === 'RECRUIT' ? 1.48 : 1.0;
+  const diffCmCooldown = difficulty === 'ACE' ? 1.35 : difficulty === 'RECRUIT' ? 3.5 : 2.1;
+
   const flightSpec = getAircraftFlightSpecs(bot.unitType);
   const preset = getLoadoutPreset(bot.unitType, bot.loadoutId);
+  const partEffects = derivePartFlightEffects(bot.parts);
   const groundH = Math.max(WATER_LEVEL, terrainHeightAt(bot.pos.x, bot.pos.z, room.mapId));
   const agl = bot.pos.y - groundH;
   bot.stealthLowAlt = !bot.onGround && agl <= LOW_ALT_STEALTH_AGL;
+  bot.fuelLeaking = partEffects.fuelLeakKgPerSec > 0;
 
   const burnRate = bot.afterburner
     ? flightSpec.abFuelBurnPerSec
     : flightSpec.milFuelBurnPerSec * Math.max(0.25, bot.throttle);
   if (!bot.onGround) {
-    bot.fuel = Math.max(0, bot.fuel - burnRate * dt);
+    bot.fuel = Math.max(0, bot.fuel - (burnRate + partEffects.fuelLeakKgPerSec) * dt);
   }
+  bot.engineTemp =
+    420 + bot.throttle * 340 + (bot.afterburner ? 220 : 0) + partEffects.overheatTempBias;
 
   const rwChoice = pickIntactRunway(
     bot.team,
@@ -88,11 +99,14 @@ export function updateAiPilot(
     bot.throttle = 0;
     bot.afterburner = false;
     bot.gearDown = true;
+    bot.ecmActive = false;
     bot.vtolHover = flightSpec.vtolCapable;
 
     if (rwAlive || canLaunchOffDestroyed) {
       bot.fuel = Math.min(bot.maxFuel, bot.fuel + bot.maxFuel * fuelRate * dt);
       bot.hp = Math.min(bot.maxHp, bot.hp + repairRate * dt);
+      bot.parts = repairPartsStep(bot.parts, repairRate * 0.55 * dt);
+      bot.fuelLeaking = derivePartFlightEffects(bot.parts).fuelLeakKgPerSec > 0;
       bot.missiles = bot.maxMissiles;
       bot.radarMissiles = bot.maxRadarMissiles;
       bot.bombs = bot.maxBombs;
@@ -117,7 +131,7 @@ export function updateAiPilot(
 
   // Check incoming missile threat
   let incoming: ServerMissile | null = null;
-  let incomingDist = 2800;
+  let incomingDist = 2900;
   for (const m of room.missiles) {
     if (m.targetId !== bot.id || m.team === bot.team) continue;
     const d = Math.hypot(m.pos.x - bot.pos.x, m.pos.y - bot.pos.y, m.pos.z - bot.pos.z);
@@ -127,10 +141,31 @@ export function updateAiPilot(
     }
   }
 
-  const teamAwacs = hasActiveTeamAwacsOrRadar(room, bot.team);
-  const effectiveDetectionMult = teamAwacs.awacs ? 1.55 : teamAwacs.radar ? 1.2 : 1.0;
+  // EW Pod usage on radar lock
+  bot.ecmActive =
+    Boolean(incoming && incoming.seeker === 'RADAR' && difficulty !== 'RECRUIT') &&
+    (flightSpec.ecmPower ?? 0.4) > 0.25;
+  bot.radarEmitting = bot.aiState !== 'DEFENSIVE_NOTCH';
 
-  // Select prioritized enemy aircraft target based on AI role
+  const teamAwacs = hasActiveTeamAwacsOrRadar(room, bot.team);
+  const weatherDetectMult =
+    room.weather === 'STORM' ? 0.8 : room.weather === 'OVERCAST' ? 0.92 : 1.0;
+  const effectiveDetectionMult =
+    (teamAwacs.awacs ? 1.55 : teamAwacs.radar ? 1.2 : 1.0) * weatherDetectMult;
+
+  // Find human squadron leader if this bot is a wingman
+  let wingmanLeader: ServerPlayer | null = null;
+  if (bot.isWingman) {
+    for (const p of room.players.values()) {
+      if (!p.isBot && p.alive && p.team === bot.team && p.unitType !== 'AA_VEHICLE') {
+        wingmanLeader = p;
+        break;
+      }
+    }
+  }
+  const activeWingmanOrder = bot.isWingman ? room.wingmanOrder : undefined;
+
+  // Select prioritized enemy aircraft target based on AI role + wingman order
   let airTarget: ServerPlayer | null = null;
   let airScore = Infinity;
   let airDist = Infinity;
@@ -138,12 +173,22 @@ export function updateAiPilot(
     if (!other.alive || other.team === bot.team || other.unitType === 'AA_VEHICLE') continue;
     const d = Math.hypot(other.pos.x - bot.pos.x, other.pos.y - bot.pos.y, other.pos.z - bot.pos.z);
     const otherSpec = getAircraftFlightSpecs(other.unitType);
-    const detectLimit = flightSpec.radarRange * effectiveDetectionMult * otherSpec.rcs;
+    const ecmAtten = other.ecmActive ? 1 - (otherSpec.ecmPower ?? 0.4) * 0.35 : 1.0;
+    const detectLimit = flightSpec.radarRange * effectiveDetectionMult * otherSpec.rcs * ecmAtten;
     if (other.stealthLowAlt && d > (teamAwacs.awacs ? 1600 : 950)) continue;
     if (d > Math.max(detectLimit, 4200)) continue;
 
     let priorityWeight = d;
-    if (bot.aiRole === 'INTERCEPTOR') {
+    if (bot.isWingman && activeWingmanOrder === 'ATTACK_TARGET' && room.wingmanTargetId === other.id) {
+      priorityWeight *= 0.12;
+    } else if (bot.isWingman && activeWingmanOrder === 'COVER_ME' && wingmanLeader) {
+      const distToLeader = Math.hypot(
+        other.pos.x - wingmanLeader.pos.x,
+        other.pos.y - wingmanLeader.pos.y,
+        other.pos.z - wingmanLeader.pos.z,
+      );
+      if (distToLeader < 3200) priorityWeight *= 0.32;
+    } else if (bot.aiRole === 'INTERCEPTOR') {
       if (otherSpec.role === 'BOMBER' || otherSpec.role === 'AWACS' || otherSpec.role === 'TANKER') {
         priorityWeight *= 0.42;
       }
@@ -167,7 +212,9 @@ export function updateAiPilot(
       if (fac.destroyed || fac.team === bot.team) continue;
       const d = Math.hypot(fac.x - bot.pos.x, fac.y - bot.pos.y, fac.z - bot.pos.z);
       let weight = d;
-      if (bot.aiRole === 'BOMBER') {
+      if (bot.isWingman && activeWingmanOrder === 'ATTACK_TARGET' && room.wingmanTargetId === fac.id) {
+        weight *= 0.1;
+      } else if (bot.aiRole === 'BOMBER') {
         if (fac.kind === 'COMMAND' || fac.kind === 'CARRIER' || fac.kind === 'RUNWAY' || fac.kind === 'AIRBASE') {
           weight *= 0.45;
         } else if (fac.kind === 'FUEL_DEPOT' || fac.kind === 'HANGAR') {
@@ -188,7 +235,7 @@ export function updateAiPilot(
     }
   }
 
-  // Select hostile AA vehicle target
+  // Select hostile ground vehicle target
   let groundVehicleTarget: ServerVehicle | null = null;
   let groundVehDist = Infinity;
   if (room.mode !== 'TEAM_DEATHMATCH') {
@@ -227,9 +274,13 @@ export function updateAiPilot(
   if (incoming) {
     if (incoming.seeker === 'RADAR') {
       bot.aiState = 'DEFENSIVE_NOTCH';
-      if (incomingDist < 1700 && bot.chaff > 0 && bot.aiChaffCooldown <= 0) {
+      if (
+        incomingDist < (difficulty === 'ACE' ? 2100 : 1700) &&
+        bot.chaff > 0 &&
+        bot.aiChaffCooldown <= 0
+      ) {
         bot.chaff -= 1;
-        bot.aiChaffCooldown = 2.2;
+        bot.aiChaffCooldown = diffCmCooldown;
         const back = rotateVecByQuat({ x: 0, y: -0.2, z: 1 }, bot.quat);
         room.chaff.push({
           id: uid('chf'),
@@ -245,9 +296,13 @@ export function updateAiPilot(
       }
     } else {
       bot.aiState = 'DEFENSIVE_BREAK';
-      if (incomingDist < 1200 && bot.flares > 0 && bot.aiFlareCooldown <= 0) {
+      if (
+        incomingDist < (difficulty === 'ACE' ? 1450 : 1200) &&
+        bot.flares > 0 &&
+        bot.aiFlareCooldown <= 0
+      ) {
         bot.flares -= 1;
-        bot.aiFlareCooldown = 2.0;
+        bot.aiFlareCooldown = diffCmCooldown;
         const back = rotateVecByQuat({ x: 0, y: -0.35, z: 1 }, bot.quat);
         room.flares.push({
           id: uid('flr'),
@@ -268,10 +323,26 @@ export function updateAiPilot(
     bot.aiState = 'TANKER_ORBIT';
   } else if (
     (!rwChoice.allDestroyed || canLaunchOffDestroyed) &&
-    (fuelRatio < 0.17 ||
+    (activeWingmanOrder === 'RTB' ||
+      fuelRatio < 0.17 ||
+      bot.hp < bot.maxHp * 0.25 ||
       (bot.missiles === 0 && bot.radarMissiles === 0 && bot.bombs === 0 && bot.aiRole === 'BOMBER'))
   ) {
     bot.aiState = 'RTB_REFUEL';
+  } else if (
+    bot.isWingman &&
+    activeWingmanOrder === 'GROUND_STRIKE' &&
+    canStrike &&
+    (facilityTarget || groundVehicleTarget)
+  ) {
+    bot.aiState = 'GROUND_STRIKE';
+  } else if (
+    bot.isWingman &&
+    activeWingmanOrder === 'FOLLOW' &&
+    wingmanLeader &&
+    (!airTarget || airDist > 1950)
+  ) {
+    bot.aiState = 'BOMBER_ESCORT';
   } else if (
     (bot.aiRole === 'BOMBER' || bot.aiRole === 'ATTACKER') &&
     canStrike &&
@@ -294,7 +365,7 @@ export function updateAiPilot(
     room.sectors.length > 0
   ) {
     bot.aiState = 'SECTOR_CONTEST';
-  } else if (room.mode === 'BOMBER_ESCORT') {
+  } else if (room.mode === 'BOMBER_ESCORT' || (bot.isWingman && wingmanLeader)) {
     bot.aiState = 'BOMBER_ESCORT';
   } else {
     bot.aiState = 'CAP_PATROL';
@@ -321,7 +392,6 @@ export function updateAiPilot(
     wantThrottle = 0.82;
   } else if (bot.aiState === 'RTB_REFUEL') {
     if (alliedTanker) {
-      // Rendezvous behind allied KC-135 tanker first!
       const tFwd = vecNorm(alliedTanker.vel);
       const rdv = {
         x: alliedTanker.pos.x - tFwd.x * 90,
@@ -400,7 +470,7 @@ export function updateAiPilot(
     forceRollBias = Math.sin(bot.aiManeuverPhase * 5.5) * 0.9;
   } else if (bot.aiState === 'GROUND_STRIKE') {
     const strikePt: Vec3 =
-      bot.aiRole === 'ATTACKER' && groundVehicleTarget
+      (bot.aiRole === 'ATTACKER' || activeWingmanOrder === 'GROUND_STRIKE') && groundVehicleTarget
         ? { x: groundVehicleTarget.pos.x, y: groundVehicleTarget.pos.y + 2, z: groundVehicleTarget.pos.z }
         : facilityTarget
           ? { x: facilityTarget.x, y: facilityTarget.y + 8, z: facilityTarget.z }
@@ -523,28 +593,57 @@ export function updateAiPilot(
     });
     wantThrottle = 0.78;
   } else if (bot.aiState === 'BOMBER_ESCORT') {
-    const friendlyBomber = Array.from(room.players.values()).find(
-      (p) => p.alive && p.team === bot.team && p.aiRole === 'BOMBER',
-    );
-    if (friendlyBomber) {
-      const escortPt = {
-        x: friendlyBomber.pos.x + Math.cos(bot.aiManeuverPhase * 0.4) * 320,
-        y: friendlyBomber.pos.y + 120,
-        z: friendlyBomber.pos.z + Math.sin(bot.aiManeuverPhase * 0.4) * 320,
+    if (bot.isWingman && wingmanLeader) {
+      const leaderFwd = vecNorm(rotateVecByQuat({ x: 0, y: 0, z: -1 }, wingmanLeader.quat));
+      const leaderRight = vecNorm(rotateVecByQuat({ x: 1, y: 0, z: 0 }, wingmanLeader.quat));
+      const sideSign = bot.botSlotIndex % 2 === 0 ? 1 : -1;
+      const slotTier = Math.floor(bot.botSlotIndex / 2) + 1;
+      const formPt = {
+        x: wingmanLeader.pos.x + leaderRight.x * sideSign * 145 * slotTier - leaderFwd.x * 115 * slotTier,
+        y: Math.max(groundH + 140, wingmanLeader.pos.y + 24 * slotTier),
+        z: wingmanLeader.pos.z + leaderRight.z * sideSign * 145 * slotTier - leaderFwd.z * 115 * slotTier,
       };
-      desiredDir = vecNorm({
-        x: escortPt.x - bot.pos.x,
-        y: clamp((escortPt.y - bot.pos.y) * 0.008, -0.3, 0.3),
-        z: escortPt.z - bot.pos.z,
-      });
+      const formDist = Math.hypot(formPt.x - bot.pos.x, formPt.y - bot.pos.y, formPt.z - bot.pos.z);
+      if (formDist < 190 && !wingmanLeader.onGround) {
+        desiredDir = vecNorm({
+          x: leaderFwd.x * 0.7 + ((formPt.x - bot.pos.x) / 190) * 0.3,
+          y: leaderFwd.y * 0.7 + clamp((formPt.y - bot.pos.y) / 190, -0.3, 0.3) * 0.3,
+          z: leaderFwd.z * 0.7 + ((formPt.z - bot.pos.z) / 190) * 0.3,
+        });
+        wantThrottle = clamp((wingmanLeader.speed / Math.max(80, flightSpec.cruiseSpeed)) * 0.78, 0.45, 0.95);
+      } else {
+        desiredDir = vecNorm({
+          x: formPt.x - bot.pos.x,
+          y: clamp((formPt.y - bot.pos.y) * 0.015, -0.45, 0.45),
+          z: formPt.z - bot.pos.z,
+        });
+        wantAfterburner = formDist > 1200;
+        wantThrottle = wantAfterburner ? 1.0 : 0.88;
+      }
     } else {
-      desiredDir = vecNorm({
-        x: Math.cos(bot.aiManeuverPhase * 0.22) * 3400 - bot.pos.x,
-        y: clamp((1050 - bot.pos.y) * 0.008, -0.3, 0.3),
-        z: Math.sin(bot.aiManeuverPhase * 0.35) * 2000 - bot.pos.z,
-      });
+      const friendlyBomber = Array.from(room.players.values()).find(
+        (p) => p.alive && p.team === bot.team && p.aiRole === 'BOMBER',
+      );
+      if (friendlyBomber) {
+        const escortPt = {
+          x: friendlyBomber.pos.x + Math.cos(bot.aiManeuverPhase * 0.4) * 320,
+          y: friendlyBomber.pos.y + 120,
+          z: friendlyBomber.pos.z + Math.sin(bot.aiManeuverPhase * 0.4) * 320,
+        };
+        desiredDir = vecNorm({
+          x: escortPt.x - bot.pos.x,
+          y: clamp((escortPt.y - bot.pos.y) * 0.008, -0.3, 0.3),
+          z: escortPt.z - bot.pos.z,
+        });
+      } else {
+        desiredDir = vecNorm({
+          x: Math.cos(bot.aiManeuverPhase * 0.22) * 3400 - bot.pos.x,
+          y: clamp((1050 - bot.pos.y) * 0.008, -0.3, 0.3),
+          z: Math.sin(bot.aiManeuverPhase * 0.35) * 2000 - bot.pos.z,
+        });
+      }
+      wantThrottle = 0.76;
     }
-    wantThrottle = 0.76;
   } else {
     const patrolCenterZ = bot.team === 'BLUE' ? 1400 : -1800;
     const patrolAlt =
@@ -566,7 +665,7 @@ export function updateAiPilot(
     const ay = bot.pos.y - ally.pos.y;
     const az = bot.pos.z - ally.pos.z;
     const aDist = Math.hypot(ax, ay, az);
-    const minSep = ally.isBot ? 240 : 320;
+    const minSep = ally.isBot ? 220 : 175;
     if (aDist > 1 && aDist < minSep) {
       const weight = ((minSep - aDist) / minSep) * 1.4;
       const away = vecNorm({ x: ax, y: ay + 24, z: az });
@@ -579,7 +678,14 @@ export function updateAiPilot(
   }
 
   const turnAngle = Math.acos(clamp(vecDot(currentForward, desiredDir), -1, 1));
-  const maxTurnRadPerSec = clamp((flightSpec.maxPosG * 9.81) / Math.max(85, bot.speed), 0.35, flightSpec.pitchRate);
+  const maxTurnRadPerSec = clamp(
+    ((flightSpec.maxPosG * 9.81) / Math.max(85, bot.speed)) *
+      diffTurnMult *
+      partEffects.pitchAuthority *
+      partEffects.liftMult,
+    0.28,
+    flightSpec.pitchRate * diffTurnMult * partEffects.pitchAuthority,
+  );
   const stepAngle = Math.min(turnAngle, maxTurnRadPerSec * dt);
   let steeredForward = currentForward;
   if (turnAngle > 1e-4) {
@@ -592,7 +698,11 @@ export function updateAiPilot(
   }
 
   const lateralTurn = currentForward.x * desiredDir.z - currentForward.z * desiredDir.x;
-  const bankAmount = clamp(lateralTurn * 2.6 + forceRollBias, -1.25, 1.25);
+  const bankAmount = clamp(
+    lateralTurn * 2.6 + forceRollBias + partEffects.rollAsymmetry * 0.45,
+    -1.25,
+    1.25,
+  );
   const rightVec = vecNorm(vecCross(steeredForward, { x: 0, y: 1, z: 0 }));
   const bankedUp = vecNorm({
     x: rightVec.x * Math.sin(bankAmount),
@@ -601,7 +711,7 @@ export function updateAiPilot(
   });
 
   const targetQuat = quatFromForwardAndUp(steeredForward, bankedUp);
-  bot.quat = slerpQuat(bot.quat, targetQuat, clamp(dt * 4.2, 0, 1));
+  bot.quat = slerpQuat(bot.quat, targetQuat, clamp(dt * 4.2 * partEffects.rollAuthority, 0, 1));
   bot.rollInput = clamp(bankAmount * 0.75, -1, 1);
   bot.pitchInput = clamp(stepAngle / Math.max(0.01, maxTurnRadPerSec * dt), 0, 1);
 
@@ -614,19 +724,24 @@ export function updateAiPilot(
   bot.gLoad = Number(effectiveG.toFixed(1));
   const hasAb = flightSpec.abFuelBurnPerSec > flightSpec.milFuelBurnPerSec * 1.15;
   bot.afterburner = wantAfterburner && hasAb && bot.fuel > bot.maxFuel * 0.04;
-  bot.throttle = bot.afterburner ? 1.0 : wantThrottle;
+  bot.throttle = bot.fuel > 0.1 ? (bot.afterburner ? 1.0 : wantThrottle) : 0;
 
-  const targetSpeed = bot.afterburner
+  const densityRatio = clamp(Math.exp(-clamp(bot.pos.y, 0, 26000) / 8400), 0.18, 1.0);
+  const baseTargetSpeed = bot.afterburner
     ? flightSpec.burnerSpeed
     : Math.max(flightSpec.minSpeed, 55) +
       (flightSpec.cruiseSpeed - Math.max(flightSpec.minSpeed, 55)) * (bot.throttle / 0.78);
+  const targetSpeed =
+    bot.fuel > 0.1
+      ? baseTargetSpeed * (0.42 + 0.58 * partEffects.thrustMult)
+      : Math.max(flightSpec.minSpeed, 55);
   const inducedDrag = Math.max(0, effectiveG - 1.5) * 4.2 * dt;
   const gravityDelta = -forward.y * 24 * dt;
-  const accelBlend = Math.min(1, dt * 1.45 * flightSpec.accelRate);
+  const accelBlend = Math.min(1, dt * 1.45 * flightSpec.accelRate * partEffects.thrustMult * densityRatio);
   bot.speed = clamp(
     bot.speed + (targetSpeed - bot.speed) * accelBlend + gravityDelta - inducedDrag,
     Math.max(flightSpec.minSpeed, 55),
-    flightSpec.maxSpeed,
+    flightSpec.maxSpeed * (0.45 + 0.55 * partEffects.thrustMult),
   );
 
   if (flightSpec.swingWing) {
@@ -647,7 +762,7 @@ export function updateAiPilot(
   // Ground / Facility Bombing & Standoff Engagement
   if (bot.aiState === 'GROUND_STRIKE' && canStrike && bot.bombs > 0 && bot.aiBombCooldown <= 0) {
     const strikePt: Vec3 =
-      bot.aiRole === 'ATTACKER' && groundVehicleTarget
+      (bot.aiRole === 'ATTACKER' || activeWingmanOrder === 'GROUND_STRIKE') && groundVehicleTarget
         ? { x: groundVehicleTarget.pos.x, y: groundVehicleTarget.pos.y + 1.8, z: groundVehicleTarget.pos.z }
         : facilityTarget
           ? { x: facilityTarget.x, y: facilityTarget.y + 4, z: facilityTarget.z }
@@ -763,17 +878,16 @@ export function updateAiPilot(
     const align = vecDot(forward, toEnemy);
 
     if (align > 0.94 && airDist < 1050 && bot.aiFireCooldown <= 0) {
-      bot.aiFireCooldown = 0.14;
+      bot.aiFireCooldown = difficulty === 'ACE' ? 0.11 : difficulty === 'RECRUIT' ? 0.2 : 0.14;
       const muzzlePos = {
         x: bot.pos.x + forward.x * 9,
         y: bot.pos.y + forward.y * 9,
         z: bot.pos.z + forward.z * 9,
       };
-      const spread = 0.022;
       const shotDir = vecNorm({
-        x: toEnemy.x + (Math.random() - 0.5) * spread,
-        y: toEnemy.y + (Math.random() - 0.5) * spread,
-        z: toEnemy.z + (Math.random() - 0.5) * spread,
+        x: toEnemy.x + (Math.random() - 0.5) * diffSpread,
+        y: toEnemy.y + (Math.random() - 0.5) * diffSpread,
+        z: toEnemy.z + (Math.random() - 0.5) * diffSpread,
       });
       room.projectiles.push({
         id: uid('prj'),
@@ -801,7 +915,7 @@ export function updateAiPilot(
       bot.aiMissileCooldown <= 0
     ) {
       bot.radarMissiles -= 1;
-      bot.aiMissileCooldown = 8.5 + Math.random() * 4;
+      bot.aiMissileCooldown = (8.5 + Math.random() * 4) * diffMissileCdMult;
       bot.aiState = 'BVR_CRANK';
       bot.aiStateTimer = 4.8;
       bot.aiCrankDir = -bot.aiCrankDir;
@@ -842,6 +956,7 @@ export function updateAiPilot(
           attackerPos: { ...bot.pos },
           seeker: 'RADAR',
           missileIncoming: true,
+          warningKind: 'LAUNCH',
         });
       }
     } else if (
@@ -853,7 +968,7 @@ export function updateAiPilot(
       bot.aiMissileCooldown <= 0
     ) {
       bot.missiles -= 1;
-      bot.aiMissileCooldown = 7.5 + Math.random() * 4;
+      bot.aiMissileCooldown = (7.5 + Math.random() * 4) * diffMissileCdMult;
       const irKind = preset.irMissileKind;
       const bal = getMissileBallistics(irKind, 'IR');
       const launchPos = {
@@ -891,6 +1006,7 @@ export function updateAiPilot(
           attackerPos: { ...bot.pos },
           seeker: 'IR',
           missileIncoming: true,
+          warningKind: 'LAUNCH',
         });
       }
     }

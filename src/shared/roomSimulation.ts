@@ -17,11 +17,15 @@ import {
   getMapRunways,
   isOverRunway,
   terrainHeightAt,
+  type AiDifficulty,
+  type AircraftModConfig,
   type BombKind,
   type BotAssignmentMode,
+  type CampaignTheaterState,
   type ClientMessage,
   type FacilitySnapshot,
   type GameMode,
+  type GroundUnitKind,
   type KillFeedItem,
   type LoadoutId,
   type MapId,
@@ -33,12 +37,13 @@ import {
   type RoomSummary,
   type RunwayStatusSnapshot,
   type TeamId,
+  type TimeOfDay,
   type UnitType,
   type Vec3,
   type VehicleSnapshot,
   type WarStatusSnapshot,
   type WeaponName,
-  type AircraftModConfig,
+  type WeatherMode,
 } from './protocol';
 import {
   clamp,
@@ -50,6 +55,14 @@ import {
   vecLen,
   vecNorm,
 } from './simMath';
+import {
+  applyComponentDamage,
+  clonePartHealth,
+  computePartHitFromWorldPos,
+  createFullPartHealth,
+  derivePartFlightEffects,
+  repairPartsStep,
+} from './damageModel';
 import {
   getAaSpawnPose,
   getAirSpawnPose,
@@ -76,6 +89,16 @@ import { updateAiPilot } from './aiController';
 export type { RoomState, RoomTransport, ServerPlayer, ServerVehicle, ServerFacility } from './simTypes';
 export { getRunwaySpawnPose, getAirSpawnPose, getAaSpawnPose, pickIntactRunway } from './simTypes';
 
+export const DEFAULT_CAMPAIGN_THEATER: CampaignTheaterState = {
+  sortiesPlayed: 0,
+  wins: 0,
+  winStreak: 0,
+  airSuperiorityBonus: 0,
+  logisticsBonus: 0,
+  radarSuppression: 0,
+  lastOutcome: null,
+};
+
 export interface PersistedRoomMeta {
   roomId: string;
   mode: GameMode;
@@ -84,6 +107,9 @@ export interface PersistedRoomMeta {
   botAssignmentMode: BotAssignmentMode;
   botUnitsBlue: UnitType[];
   botUnitsRed: UnitType[];
+  aiDifficulty?: AiDifficulty;
+  weather?: WeatherMode;
+  timeOfDay?: TimeOfDay;
   blueScore: number;
   redScore: number;
   blueWarPoints: number;
@@ -125,8 +151,11 @@ export function normalizeGameMode(m?: string): GameMode {
 }
 
 export function normalizeMapId(id?: string, fallbackMode: GameMode = 'TOTAL_WAR'): MapId {
-  if (ALL_MAP_IDS.includes(id as MapId)) return id as MapId;
-  return getGameModeMeta(fallbackMode).defaultMapId;
+  const resolved = ALL_MAP_IDS.includes(id as MapId) ? (id as MapId) : getGameModeMeta(fallbackMode).defaultMapId;
+  if (fallbackMode === 'CARRIER_WARFARE' && resolved !== 'NAVAL' && resolved !== 'ISLAND') {
+    return 'NAVAL';
+  }
+  return resolved;
 }
 
 export function normalizeUnitType(u?: string): UnitType {
@@ -167,25 +196,7 @@ function seedFacilitiesAndSectors(room: RoomState): void {
     room.facilities.set(fac.id, fac);
   }
 
-  // Ensure CARRIER_WARFARE always has carrier task groups even on non-NAVAL maps
-  if (room.mode === 'CARRIER_WARFARE') {
-    const hasCarrier = Array.from(room.facilities.values()).some((f) => f.kind === 'CARRIER');
-    if (!hasCarrier) {
-      const fallbackNavy = createInitialFacilities('NAVAL').filter(
-        (f) => f.kind === 'CARRIER' || f.kind === 'FLEET',
-      );
-      for (const spec of fallbackNavy) {
-        room.facilities.set(spec.id, {
-          ...spec,
-          hp: spec.maxHp,
-          destroyed: false,
-          aiFireCooldown: 1.5,
-          aiMissileCooldown: 8,
-          patrolPhase: Math.random() * Math.PI * 2,
-        });
-      }
-    }
-  }
+  // In CARRIER_WARFARE, normalized mapId guarantees open-water carriers (NAVAL or ISLAND)
 
   room.sectors =
     room.mode === 'AIR_SUPERIORITY' || room.mode === 'TOTAL_WAR'
@@ -204,7 +215,16 @@ export function seedRoomVehicles(room: RoomState): void {
   if (room.mode === 'TEAM_DEATHMATCH' || room.mode === 'CARRIER_WARFARE') return;
 
   const runways = getMapRunways(room.mapId).filter((r) => !r.isCarrier);
-  const specs: Array<{ team: TeamId; x: number; z: number; callsign: string }> = [];
+  const specs: Array<{
+    team: TeamId;
+    x: number;
+    z: number;
+    callsign: string;
+    unitKind: GroundUnitKind;
+    advanceX?: number;
+    advanceZ?: number;
+  }> = [];
+
   for (const rw of runways) {
     const side = rw.team === 'BLUE' ? -1 : 1;
     specs.push({
@@ -212,35 +232,51 @@ export function seedRoomVehicles(room: RoomState): void {
       x: rw.x + 170 * side,
       z: rw.z + (rw.team === 'BLUE' ? -360 : 360),
       callsign: rw.team === 'BLUE' ? (rw.isMain ? 'BIHO-B1' : 'CHUNMA-B2') : rw.isMain ? 'SHILKA-R1' : 'PANTSIR-R2',
+      unitKind: 'SPAAG',
     });
   }
-  if (room.mode === 'TOTAL_WAR' || room.mode === 'STRATEGIC_BOMBING') {
+
+  if (
+    room.mode === 'TOTAL_WAR' ||
+    room.mode === 'STRATEGIC_BOMBING' ||
+    room.mode === 'SURVIVAL' ||
+    room.mode === 'BOMBER_ESCORT'
+  ) {
     specs.push(
-      { team: 'BLUE', x: -1200, z: 1250, callsign: 'AEGIS-B3' },
-      { team: 'RED', x: 1200, z: -1250, callsign: 'TUNGUSKA-R3' },
+      { team: 'BLUE', x: -1200, z: 1250, callsign: 'AEGIS-B3', unitKind: 'SPAAG' },
+      { team: 'RED', x: 1200, z: -1250, callsign: 'TUNGUSKA-R3', unitKind: 'SPAAG' },
+      // Advancing armored combat columns (AI ground army!)
+      { team: 'BLUE', x: -620, z: 2200, callsign: 'K2-PLATOON-1', unitKind: 'TANK', advanceX: -320, advanceZ: 280 },
+      { team: 'BLUE', x: 520, z: 2100, callsign: 'K21-IFV-2', unitKind: 'APC', advanceX: 350, advanceZ: 240 },
+      { team: 'RED', x: -580, z: -2200, callsign: 'T90-ARMOR-1', unitKind: 'TANK', advanceX: -280, advanceZ: -280 },
+      { team: 'RED', x: 560, z: -2100, callsign: 'BMP3-CONVOY-2', unitKind: 'APC', advanceX: 320, advanceZ: -240 },
     );
   }
 
   for (const s of specs) {
     const h = terrainHeightAt(s.x, s.z, room.mapId);
     if (h < WATER_LEVEL + 0.5) continue;
+    const maxHp = s.unitKind === 'TANK' ? 240 : s.unitKind === 'APC' ? 140 : 165;
     const v: ServerVehicle = {
-      id: uid('spaag'),
+      id: uid(s.unitKind.toLowerCase()),
       team: s.team,
       controllerId: null,
       callsign: s.callsign,
+      unitKind: s.unitKind,
       alive: true,
       respawnTimer: 0,
-      hp: 165,
-      maxHp: 165,
+      hp: maxHp,
+      maxHp,
       pos: { x: s.x, y: h, z: s.z },
       heading: s.team === 'BLUE' ? 0 : Math.PI,
       turretYaw: 0,
-      turretPitch: 0.25,
+      turretPitch: s.unitKind === 'SPAAG' ? 0.25 : 0.04,
       speed: 0,
-      missiles: 4,
+      missiles: s.unitKind === 'SPAAG' ? 4 : 0,
       homeX: s.x,
       homeZ: s.z,
+      advanceTargetX: s.advanceX,
+      advanceTargetZ: s.advanceZ,
       patrolPhase: Math.random() * Math.PI * 2,
       aiFireCooldown: 0.8 + Math.random(),
       aiMissileCooldown: 5 + Math.random() * 4,
@@ -258,6 +294,9 @@ export function createRoomState(
   botAssignmentMode: BotAssignmentMode = 'RANDOM',
   botUnitsBlue?: UnitType[],
   botUnitsRed?: UnitType[],
+  aiDifficulty: AiDifficulty = 'VETERAN',
+  weather: WeatherMode = 'CLEAR',
+  timeOfDay: TimeOfDay = 'DAY',
 ): RoomState {
   const normalized = roomId.trim().toUpperCase().slice(0, 16) || 'ALPHA-1';
   const mode = normalizeGameMode(requestedMode);
@@ -269,7 +308,9 @@ export function createRoomState(
         ? 65
         : mode === 'CARRIER_WARFARE'
           ? 70
-          : 75;
+          : mode === 'SURVIVAL'
+            ? 120
+            : 75;
   const warTargetPoints =
     mode === 'TOTAL_WAR'
       ? 1200
@@ -293,6 +334,15 @@ export function createRoomState(
     botUnitsRed: (botUnitsRed && botUnitsRed.length > 0 ? botUnitsRed : DEFAULT_RED_BOTS)
       .slice(0, 6)
       .map((u) => normalizeFlyableUnitType(u)),
+    aiDifficulty: aiDifficulty === 'RECRUIT' || aiDifficulty === 'ACE' ? aiDifficulty : 'VETERAN',
+    weather: weather === 'OVERCAST' || weather === 'STORM' ? weather : 'CLEAR',
+    timeOfDay: timeOfDay === 'DAWN' || timeOfDay === 'NIGHT' ? timeOfDay : 'DAY',
+    survivalWave: mode === 'SURVIVAL' ? 1 : 0,
+    survivalWaveTimer: 0,
+    wingmanOrder: 'FOLLOW',
+    wingmanTargetId: null,
+    campaignTheater: { ...DEFAULT_CAMPAIGN_THEATER },
+    rwrScanAccum: 0,
     blueScore: 0,
     redScore: 0,
     blueWarPoints: 0,
@@ -330,6 +380,9 @@ export function serializePersistedRoomMeta(room: RoomState): PersistedRoomMeta {
     botAssignmentMode: room.botAssignmentMode,
     botUnitsBlue: room.botUnitsBlue,
     botUnitsRed: room.botUnitsRed,
+    aiDifficulty: room.aiDifficulty,
+    weather: room.weather,
+    timeOfDay: room.timeOfDay,
     blueScore: room.blueScore,
     redScore: room.redScore,
     blueWarPoints: room.blueWarPoints,
@@ -354,6 +407,9 @@ export function restoreRoomFromMeta(meta: PersistedRoomMeta): RoomState {
     meta.botAssignmentMode,
     meta.botUnitsBlue,
     meta.botUnitsRed,
+    meta.aiDifficulty,
+    meta.weather,
+    meta.timeOfDay,
   );
   room.blueScore = meta.blueScore ?? 0;
   room.redScore = meta.redScore ?? 0;
@@ -410,33 +466,140 @@ export function pickBotUnit(room: RoomState, team: TeamId, slotIdx: number): Uni
   }
   if (room.mode === 'INTERCEPTION') {
     const roster: UnitType[] =
-      team === 'BLUE' ? ['F14', 'F15C', 'B52', 'E3'] : ['MIG31', 'SU35S', 'SU34', 'B52'];
+      team === 'BLUE' ? ['F14', 'F15C', 'SR71', 'B1B', 'E3'] : ['MIG31', 'SU35S', 'TU160', 'SU34'];
     return roster[slotIdx % roster.length];
   }
   if (room.mode === 'CARRIER_WARFARE') {
     const roster: UnitType[] =
-      team === 'BLUE' ? ['FA18E', 'F14', 'AV8B', 'FA18'] : ['RAFALE', 'SU30SM', 'FA18', 'AV8B'];
+      team === 'BLUE' ? ['FA18E', 'F35', 'F14', 'AV8B'] : ['RAFALE', 'SU30SM', 'FA18', 'AV8B'];
     return roster[slotIdx % roster.length];
   }
   if (room.mode === 'STRATEGIC_BOMBING') {
     const roster: UnitType[] =
-      team === 'BLUE' ? ['B52', 'F117', 'A10', 'TORNADO'] : ['SU24', 'SU34', 'SU30SM', 'MIG29'];
+      team === 'BLUE' ? ['B2', 'B1B', 'F117', 'AC130', 'A10'] : ['TU160', 'SU24', 'SU34', 'J20'];
     return roster[slotIdx % roster.length];
   }
   if (room.mode === 'TEAM_DEATHMATCH') {
-    const pool: UnitType[] = ['F22', 'F16', 'F15C', 'RAFALE', 'TYPHOON', 'GRIPEN', 'M2000', 'KF21', 'MIG29', 'SU27', 'SU35S', 'SU57'];
+    const pool: UnitType[] = [
+      'F22', 'F35', 'F16', 'F15C', 'F4E', 'RAFALE', 'TYPHOON', 'GRIPEN', 'M2000', 'KF21',
+      'MIG29', 'SU27', 'SU35S', 'SU57', 'J20',
+    ];
     return pool[Math.floor(Math.random() * pool.length)] || 'F16';
+  }
+  if (room.mode === 'SURVIVAL') {
+    if (team === 'BLUE') {
+      const blueRoster: UnitType[] = ['F16', 'F15C', 'FA18E', 'F22'];
+      return blueRoster[slotIdx % blueRoster.length];
+    }
+    const wave = Math.max(1, room.survivalWave);
+    const wavePools: UnitType[][] = [
+      ['MIG29', 'SU24', 'MIG29', 'SU27'],
+      ['MIG29', 'SU27', 'SU34', 'SU30SM'],
+      ['SU30SM', 'SU35S', 'TU160', 'MIG31'],
+      ['SU35S', 'MIG31', 'SU57', 'TU160', 'J20'],
+      ['SU57', 'J20', 'MIG31', 'TU160', 'SU35S'],
+    ];
+    const pool = wavePools[Math.min(wave - 1, wavePools.length - 1)];
+    return pool[slotIdx % pool.length];
   }
   if (room.mode === 'AIR_SUPERIORITY') {
     const roster: UnitType[] =
-      team === 'BLUE' ? ['F22', 'F15C', 'TYPHOON', 'E3'] : ['SU57', 'SU35S', 'MIG29', 'SU30SM'];
+      team === 'BLUE' ? ['F22', 'F35', 'F15C', 'TYPHOON', 'E3'] : ['J20', 'SU57', 'SU35S', 'MIG29'];
     return roster[slotIdx % roster.length];
   }
-  // TOTAL_WAR: full spectrum including AWACS / Tanker / Bomber / Fighter
-  const blueTotal: UnitType[] = ['F22', 'F16', 'F117', 'E3', 'KC135'];
-  const redTotal: UnitType[] = ['SU57', 'SU35S', 'SU24', 'MIG31', 'KC135'];
+  // TOTAL_WAR: full spectrum including AWACS / Tanker / Strategic Bomber / Stealth / Gunship / Fighter
+  const blueTotal: UnitType[] = ['F22', 'F35', 'B2', 'AC130', 'E3'];
+  const redTotal: UnitType[] = ['J20', 'SU57', 'TU160', 'SU35S', 'KC135'];
   const list = team === 'BLUE' ? blueTotal : redTotal;
   return list[slotIdx % list.length];
+}
+
+function createBotEntity(room: RoomState, team: TeamId, slotIdx: number, forceWingman = false): ServerPlayer {
+  const names = team === 'RED' ? BOT_CALLSIGNS_RED : BOT_CALLSIGNS_BLUE;
+  const used = new Set(Array.from(room.players.values()).map((p) => p.callsign));
+  const callsign = names.find((n) => !used.has(n)) || `${team}-AI-${slotIdx + 1}`;
+  const unitType = pickBotUnit(room, team, slotIdx);
+  const botLoadout = getDefaultBotLoadout(unitType, room.mode);
+  const summary = getUnitLoadoutSummary(unitType, botLoadout);
+  const flightSpec = getAircraftFlightSpecs(unitType);
+  const rwCheck = pickIntactRunway(team, slotIdx, room.runwayHp, room.mapId, unitType);
+  const pose = getAirSpawnPose(team, unitType, slotIdx + 1, room.runwayHp, room.mapId);
+  const canLaunch = !rwCheck.allDestroyed || flightSpec.vtolCapable;
+
+  return {
+    id: uid('bot'),
+    callsign,
+    team,
+    unitType,
+    loadoutId: summary.loadoutId,
+    aiRole: summary.aiRole,
+    isBot: true,
+    alive: canLaunch,
+    onGround: false,
+    gearDown: false,
+    vtolHover: false,
+    wingSweep: 0.25,
+    stealthLowAlt: false,
+    refueling: false,
+    awacsLinked: false,
+    carrierArrested: false,
+    groundedByRunway: !canLaunch,
+    respawnTimer: canLaunch ? 0 : 2.5,
+    hp: summary.maxHp,
+    maxHp: summary.maxHp,
+    parts: createFullPartHealth(),
+    fuel: summary.maxFuel,
+    maxFuel: summary.maxFuel,
+    gLoad: 1.0,
+    gStamina: 100,
+    engineTemp: 520,
+    fuelLeaking: false,
+    ecmActive: false,
+    radarEmitting: true,
+    flapsLevel: 0,
+    airbrake: false,
+    isWingman: forceWingman,
+    wingmanOrder: forceWingman ? room.wingmanOrder : undefined,
+    pos: pose.pos,
+    quat: pose.quat,
+    vel: pose.vel,
+    speed: summary.cruiseSpeed,
+    throttle: 0.78,
+    afterburner: false,
+    missiles: summary.maxMissiles,
+    maxMissiles: summary.maxMissiles,
+    radarMissiles: summary.maxRadarMissiles,
+    maxRadarMissiles: summary.maxRadarMissiles,
+    bombs: summary.maxBombs,
+    maxBombs: summary.maxBombs,
+    flares: summary.maxFlares,
+    maxFlares: summary.maxFlares,
+    chaff: summary.maxChaff,
+    maxChaff: summary.maxChaff,
+    kills: 0,
+    deaths: 0,
+    score: 0,
+    pitchInput: 0,
+    rollInput: 0,
+    yawInput: 0,
+    heading: 0,
+    turretYaw: 0,
+    turretPitch: 0,
+    runwayIndex: slotIdx % 2,
+    lastUpdateAt: Date.now(),
+    serviceTimer: 0,
+    aiFireCooldown: 1 + Math.random() * 1.5,
+    aiMissileCooldown: 3 + Math.random() * 4,
+    aiBombCooldown: 2 + Math.random() * 3,
+    aiFlareCooldown: 0,
+    aiChaffCooldown: 0,
+    aiManeuverPhase: Math.random() * Math.PI * 2,
+    aiState: 'CAP_PATROL',
+    aiStateTimer: 0,
+    aiOrbitDir: slotIdx % 2 === 0 ? 1 : -1,
+    aiCrankDir: slotIdx % 2 === 0 ? 1 : -1,
+    botSlotIndex: slotIdx,
+  };
 }
 
 export function reconcileRoomBots(room: RoomState): void {
@@ -450,114 +613,59 @@ export function reconcileRoomBots(room: RoomState): void {
   const humans = Array.from(room.players.values()).filter((p) => !p.isBot);
   if (humans.length === 0) return;
 
-  const targetTotalPerTeam = room.mode === 'TOTAL_WAR' ? 5 : 4;
+  const leaderTeam: TeamId = humans[0]?.team || 'BLUE';
+  const targetBlue = room.mode === 'TOTAL_WAR' ? 5 : 4;
+  const targetRed =
+    room.mode === 'SURVIVAL'
+      ? Math.min(7, 3 + Math.max(1, room.survivalWave))
+      : room.mode === 'TOTAL_WAR'
+        ? 5
+        : 4;
+
   const bluePlayers = Array.from(room.players.values()).filter((p) => p.team === 'BLUE');
   const redPlayers = Array.from(room.players.values()).filter((p) => p.team === 'RED');
 
-  let blueBotsNeeded = Math.max(0, targetTotalPerTeam - bluePlayers.length);
-  let redBotsNeeded = Math.max(0, targetTotalPerTeam - redPlayers.length);
+  let blueBotsNeeded = Math.max(0, targetBlue - bluePlayers.length);
+  let redBotsNeeded = Math.max(0, targetRed - redPlayers.length);
 
-  if (bluePlayers.length > targetTotalPerTeam) {
+  if (bluePlayers.length > targetBlue) {
     const bots = bluePlayers.filter((p) => p.isBot);
-    for (let i = 0; i < Math.min(bots.length, bluePlayers.length - targetTotalPerTeam); i++) {
+    for (let i = 0; i < Math.min(bots.length, bluePlayers.length - targetBlue); i++) {
       room.players.delete(bots[i].id);
     }
   }
-  if (redPlayers.length > targetTotalPerTeam) {
+  if (redPlayers.length > targetRed) {
     const bots = redPlayers.filter((p) => p.isBot);
-    for (let i = 0; i < Math.min(bots.length, redPlayers.length - targetTotalPerTeam); i++) {
+    for (let i = 0; i < Math.min(bots.length, redPlayers.length - targetRed); i++) {
       room.players.delete(bots[i].id);
     }
   }
-
-  const spawnBot = (team: TeamId, slotIdx: number) => {
-    const names = team === 'RED' ? BOT_CALLSIGNS_RED : BOT_CALLSIGNS_BLUE;
-    const used = new Set(Array.from(room.players.values()).map((p) => p.callsign));
-    const callsign = names.find((n) => !used.has(n)) || `${team}-AI-${slotIdx + 1}`;
-    const unitType = pickBotUnit(room, team, slotIdx);
-    const botLoadout = getDefaultBotLoadout(unitType, room.mode);
-    const summary = getUnitLoadoutSummary(unitType, botLoadout);
-    const flightSpec = getAircraftFlightSpecs(unitType);
-    const rwCheck = pickIntactRunway(team, slotIdx, room.runwayHp, room.mapId, unitType);
-    const pose = getAirSpawnPose(team, unitType, slotIdx + 1, room.runwayHp, room.mapId);
-    const canLaunch = !rwCheck.allDestroyed || flightSpec.vtolCapable;
-
-    const bot: ServerPlayer = {
-      id: uid('bot'),
-      callsign,
-      team,
-      unitType,
-      loadoutId: summary.loadoutId,
-      aiRole: summary.aiRole,
-      isBot: true,
-      alive: canLaunch,
-      onGround: false,
-      gearDown: false,
-      vtolHover: false,
-      wingSweep: 0.25,
-      stealthLowAlt: false,
-      refueling: false,
-      awacsLinked: false,
-      carrierArrested: false,
-      groundedByRunway: !canLaunch,
-      respawnTimer: canLaunch ? 0 : 2.5,
-      hp: summary.maxHp,
-      maxHp: summary.maxHp,
-      fuel: summary.maxFuel,
-      maxFuel: summary.maxFuel,
-      gLoad: 1.0,
-      pos: pose.pos,
-      quat: pose.quat,
-      vel: pose.vel,
-      speed: summary.cruiseSpeed,
-      throttle: 0.78,
-      afterburner: false,
-      missiles: summary.maxMissiles,
-      maxMissiles: summary.maxMissiles,
-      radarMissiles: summary.maxRadarMissiles,
-      maxRadarMissiles: summary.maxRadarMissiles,
-      bombs: summary.maxBombs,
-      maxBombs: summary.maxBombs,
-      flares: summary.maxFlares,
-      maxFlares: summary.maxFlares,
-      chaff: summary.maxChaff,
-      maxChaff: summary.maxChaff,
-      kills: 0,
-      deaths: 0,
-      score: 0,
-      pitchInput: 0,
-      rollInput: 0,
-      yawInput: 0,
-      heading: 0,
-      turretYaw: 0,
-      turretPitch: 0,
-      runwayIndex: slotIdx % 2,
-      lastUpdateAt: Date.now(),
-      serviceTimer: 0,
-      aiFireCooldown: 1 + Math.random() * 1.5,
-      aiMissileCooldown: 3 + Math.random() * 4,
-      aiBombCooldown: 2 + Math.random() * 3,
-      aiFlareCooldown: 0,
-      aiChaffCooldown: 0,
-      aiManeuverPhase: Math.random() * Math.PI * 2,
-      aiState: 'CAP_PATROL',
-      aiStateTimer: 0,
-      aiOrbitDir: slotIdx % 2 === 0 ? 1 : -1,
-      aiCrankDir: slotIdx % 2 === 0 ? 1 : -1,
-      botSlotIndex: slotIdx,
-    };
-    room.players.set(bot.id, bot);
-  };
 
   let blueIdx = bluePlayers.filter((p) => p.isBot).length;
   while (blueBotsNeeded > 0) {
-    spawnBot('BLUE', blueIdx++);
+    const bot = createBotEntity(room, 'BLUE', blueIdx++, leaderTeam === 'BLUE');
+    room.players.set(bot.id, bot);
     blueBotsNeeded--;
   }
   let redIdx = redPlayers.filter((p) => p.isBot).length;
   while (redBotsNeeded > 0) {
-    spawnBot('RED', redIdx++);
+    const bot = createBotEntity(room, 'RED', redIdx++, leaderTeam === 'RED');
+    room.players.set(bot.id, bot);
     redBotsNeeded--;
+  }
+
+  // Ensure up to 2 allied bots serve as responsive squadron wingmen
+  let assignedWingmen = 0;
+  for (const p of room.players.values()) {
+    if (!p.isBot) continue;
+    if (p.team === leaderTeam && p.aiRole !== 'AWACS' && p.aiRole !== 'TANKER' && assignedWingmen < 2) {
+      p.isWingman = true;
+      p.wingmanOrder = room.wingmanOrder;
+      assignedWingmen++;
+    } else {
+      p.isWingman = false;
+      p.wingmanOrder = undefined;
+    }
   }
 }
 
@@ -583,9 +691,19 @@ function serializePlayer(p: ServerPlayer): PlayerSnapshot {
     respawnTimer: p.respawnTimer,
     hp: p.hp,
     maxHp: p.maxHp,
+    parts: p.parts,
     fuel: p.fuel,
     maxFuel: p.maxFuel,
     gLoad: p.gLoad,
+    gStamina: p.gStamina,
+    engineTemp: p.engineTemp,
+    fuelLeaking: p.fuelLeaking,
+    ecmActive: p.ecmActive,
+    radarEmitting: p.radarEmitting,
+    flapsLevel: p.flapsLevel,
+    airbrake: p.airbrake,
+    isWingman: p.isWingman,
+    wingmanOrder: p.isWingman ? p.wingmanOrder : undefined,
     pos: p.pos,
     quat: p.quat,
     vel: p.vel,
@@ -621,6 +739,7 @@ function serializeVehicle(v: ServerVehicle): VehicleSnapshot {
     team: v.team,
     controllerId: v.controllerId,
     callsign: v.callsign,
+    unitKind: v.unitKind,
     alive: v.alive,
     respawnTimer: v.respawnTimer,
     hp: v.hp,
@@ -701,11 +820,26 @@ function buildWarStatus(room: RoomState): WarStatusSnapshot {
 }
 
 export function buildStatePayload(room: RoomState): RoomStatePayload {
+  const playersArr = Array.from(room.players.values());
+  const survivalEnemiesLeft =
+    room.mode === 'SURVIVAL'
+      ? playersArr.filter((p) => p.team === 'RED' && p.alive).length
+      : 0;
+  const wingmanCount = playersArr.filter((p) => p.isWingman && p.alive).length;
+
   return {
     roomId: room.roomId,
     mode: room.mode,
     mapId: room.mapId,
     botAssignmentMode: room.botAssignmentMode,
+    aiDifficulty: room.aiDifficulty,
+    weather: room.weather,
+    timeOfDay: room.timeOfDay,
+    survivalWave: room.survivalWave,
+    survivalEnemiesLeft,
+    wingmanOrder: room.wingmanOrder,
+    wingmanCount,
+    campaignTheater: room.campaignTheater,
     scoreLimit: room.scoreLimit,
     serverTime: Date.now(),
     blueScore: room.blueScore,
@@ -720,7 +854,7 @@ export function buildStatePayload(room: RoomState): RoomStatePayload {
     sectors: room.sectors,
     warStatus: buildWarStatus(room),
     matchWinner: room.matchWinner,
-    players: Array.from(room.players.values()).map(serializePlayer),
+    players: playersArr.map(serializePlayer),
     vehicles: Array.from(room.vehicles.values()).map(serializeVehicle),
     projectiles: room.projectiles.map(({ id, ownerId, team, kind, pos, vel }) => ({
       id,
@@ -774,6 +908,9 @@ export function getRoomSummary(room: RoomState): RoomSummary {
     redScore: room.redScore,
     warProgress,
     botAssignmentMode: room.botAssignmentMode,
+    aiDifficulty: room.aiDifficulty,
+    weather: room.weather,
+    timeOfDay: room.timeOfDay,
   };
 }
 
@@ -841,22 +978,49 @@ function applyPlayerDamage(
   hitPos: Vec3,
 ): void {
   if (!victim.alive || room.matchWinner) return;
-  victim.hp = Math.max(0, victim.hp - damage);
+
+  let effectiveHpLoss = damage;
+  let primaryPart: import('./protocol').AircraftPartName | undefined;
+
+  if (victim.unitType !== 'AA_VEHICLE' && weapon !== 'TERRAIN') {
+    primaryPart = computePartHitFromWorldPos(
+      hitPos,
+      victim.pos,
+      victim.quat,
+      victim.gearDown,
+      weapon,
+      victim.hp + hitPos.x + hitPos.z,
+    );
+    const compResult = applyComponentDamage(victim.parts, primaryPart, damage, victim.maxHp);
+    victim.parts = compResult.updated;
+    effectiveHpLoss = compResult.hpLoss;
+    victim.fuelLeaking = derivePartFlightEffects(victim.parts).fuelLeakKgPerSec > 0;
+  }
+
+  victim.hp = Math.max(0, victim.hp - effectiveHpLoss);
 
   if (attackerId && weapon !== 'TERRAIN') {
     transport.broadcast({
       type: 'hit',
       attackerId,
       victimId: victim.id,
-      damage,
+      damage: Math.round(effectiveHpLoss),
       weapon: weapon as Exclude<WeaponName, 'TERRAIN'>,
       pos: hitPos,
+      damagedPart: primaryPart,
     });
   }
 
   if (victim.hp <= 0) {
     victim.alive = false;
-    victim.respawnTimer = getTeamRespawnTime(room, victim.team);
+    const airSupReduction = clamp(room.campaignTheater.airSuperiorityBonus || 0, 0, 0.25);
+    const baseRespawn = getTeamRespawnTime(room, victim.team);
+    victim.respawnTimer =
+      victim.isBot && room.mode === 'SURVIVAL' && victim.team === 'RED'
+        ? 9999 // Wave enemies stay down until the next wave spawns
+        : victim.team === 'BLUE'
+          ? Math.max(2.0, baseRespawn * (1 - airSupReduction))
+          : baseRespawn;
     victim.deaths += 1;
 
     const attackerPlayer = attackerId ? room.players.get(attackerId) : null;
@@ -1083,7 +1247,7 @@ function applyFacilityDamage(
           type: 'match_over',
           winner: attackerTeam,
           killerCallsign,
-          reason: 'BASE_DESTROYED',
+          reason: room.mode === 'SURVIVAL' && fac.team === 'BLUE' ? 'SURVIVAL_DEFEAT' : 'BASE_DESTROYED',
         });
       }
     }
@@ -1182,7 +1346,7 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
     if (v.respawnTimer <= 0) {
       v.alive = true;
       v.hp = v.maxHp;
-      v.missiles = 4;
+      v.missiles = v.unitKind === 'SPAAG' ? 4 : 0;
       v.pos = {
         x: v.homeX,
         y: Math.max(WATER_LEVEL + 1, terrainHeightAt(v.homeX, v.homeZ, room.mapId)),
@@ -1193,20 +1357,33 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
   }
 
   v.patrolPhase += dt * 0.22;
-  const targetX = v.homeX + Math.sin(v.patrolPhase) * 48;
-  const targetZ = v.homeZ + Math.cos(v.patrolPhase * 0.7) * 55;
+  const isArmoredAdvance = (v.unitKind === 'TANK' || v.unitKind === 'APC') && v.advanceTargetX !== undefined && v.advanceTargetZ !== undefined;
+  const targetX = isArmoredAdvance ? (v.advanceTargetX ?? v.homeX) : v.homeX + Math.sin(v.patrolPhase) * 48;
+  const targetZ = isArmoredAdvance ? (v.advanceTargetZ ?? v.homeZ) : v.homeZ + Math.cos(v.patrolPhase * 0.7) * 55;
   const dx = targetX - v.pos.x;
   const dz = targetZ - v.pos.z;
   const distToTarget = Math.hypot(dx, dz);
-  if (distToTarget > 1) {
-    v.speed = 9;
-    v.pos.x += (dx / distToTarget) * v.speed * dt;
-    v.pos.z += (dz / distToTarget) * v.speed * dt;
+  if (distToTarget > (isArmoredAdvance ? 24 : 1)) {
+    v.speed = v.unitKind === 'APC' ? 14 : v.unitKind === 'TANK' ? 10 : 9;
+    const nextX = v.pos.x + (dx / distToTarget) * v.speed * dt;
+    const nextZ = v.pos.z + (dz / distToTarget) * v.speed * dt;
+    if (terrainHeightAt(nextX, nextZ, room.mapId) >= WATER_LEVEL + 0.5) {
+      v.pos.x = nextX;
+      v.pos.z = nextZ;
+    }
     v.heading = Math.atan2(-dx, -dz);
+  } else if (isArmoredAdvance) {
+    // Flip advance route smoothly to patrol frontline sector
+    const tmpX = v.advanceTargetX;
+    const tmpZ = v.advanceTargetZ;
+    v.advanceTargetX = v.homeX;
+    v.advanceTargetZ = v.homeZ;
+    v.homeX = tmpX!;
+    v.homeZ = tmpZ!;
   }
   v.pos.y = Math.max(WATER_LEVEL + 0.8, terrainHeightAt(v.pos.x, v.pos.z, room.mapId));
 
-  if (v.missiles < 4) {
+  if (v.unitKind === 'SPAAG' && v.missiles < 4) {
     v.missileReloadTimer += dt;
     if (v.missileReloadTimer >= 12) {
       v.missileReloadTimer = 0;
@@ -1217,8 +1394,43 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
   v.aiFireCooldown -= dt;
   v.aiMissileCooldown -= dt;
 
+  // Tanks & APCs also engage hostile ground vehicles!
+  if (v.unitKind === 'TANK' || v.unitKind === 'APC') {
+    let groundEnemy: ServerVehicle | null = null;
+    let bestGroundDist = 1400;
+    for (const other of room.vehicles.values()) {
+      if (!other.alive || other.team === v.team) continue;
+      const gd = Math.hypot(other.pos.x - v.pos.x, other.pos.z - v.pos.z);
+      if (gd < bestGroundDist) {
+        bestGroundDist = gd;
+        groundEnemy = other;
+      }
+    }
+    if (groundEnemy) {
+      const gx = groundEnemy.pos.x - v.pos.x;
+      const gy = groundEnemy.pos.y + 1.5 - (v.pos.y + 2.5);
+      const gz = groundEnemy.pos.z - v.pos.z;
+      v.turretYaw = Math.atan2(-gx, -gz) - v.heading;
+      v.turretPitch = clamp(Math.atan2(gy, Math.hypot(gx, gz)), -0.1, 0.45);
+      if (v.aiFireCooldown <= 0) {
+        v.aiFireCooldown = v.unitKind === 'TANK' ? 2.4 : 0.45;
+        const dir = vecNorm({ x: gx, y: gy, z: gz });
+        room.projectiles.push({
+          id: uid('prj'),
+          ownerId: v.id,
+          team: v.team,
+          kind: v.unitKind === 'TANK' ? 'GAU8' : 'CANNON',
+          pos: { x: v.pos.x + dir.x * 4, y: v.pos.y + 2.5 + dir.y * 4, z: v.pos.z + dir.z * 4 },
+          vel: { x: dir.x * 620, y: dir.y * 620, z: dir.z * 620 },
+          ttl: 2.2,
+        });
+      }
+      return;
+    }
+  }
+
   let target: ServerPlayer | null = null;
-  let bestDist = 2300;
+  let bestDist = v.unitKind === 'SPAAG' ? 2300 : 1200;
   for (const p of room.players.values()) {
     if (!p.alive || p.team === v.team || p.unitType === 'AA_VEHICLE' || p.onGround) continue;
     const d = Math.hypot(p.pos.x - v.pos.x, p.pos.y - v.pos.y, p.pos.z - v.pos.z);
@@ -1231,7 +1443,7 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
 
   if (!target) {
     v.turretYaw += dt * 0.55;
-    v.turretPitch = 0.22;
+    v.turretPitch = v.unitKind === 'SPAAG' ? 0.22 : 0.04;
     return;
   }
 
@@ -1243,8 +1455,8 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
   v.turretYaw = worldYaw - v.heading;
   v.turretPitch = clamp(Math.atan2(aimY, Math.hypot(aimX, aimZ)), 0.05, 1.38);
 
-  if (v.aiFireCooldown <= 0 && bestDist < 1350) {
-    v.aiFireCooldown = 0.28;
+  if (v.aiFireCooldown <= 0 && bestDist < (v.unitKind === 'SPAAG' ? 1350 : 950)) {
+    v.aiFireCooldown = v.unitKind === 'SPAAG' ? 0.28 : 0.48;
     const dir = vecNorm({
       x: aimX + (Math.random() - 0.5) * 45,
       y: aimY + (Math.random() - 0.5) * 45,
@@ -1261,7 +1473,14 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
     });
   }
 
-  if (v.aiMissileCooldown <= 0 && v.missiles > 0 && !target.stealthLowAlt && bestDist > 420 && bestDist < 2200) {
+  if (
+    v.unitKind === 'SPAAG' &&
+    v.aiMissileCooldown <= 0 &&
+    v.missiles > 0 &&
+    !target.stealthLowAlt &&
+    bestDist > 420 &&
+    bestDist < 2200
+  ) {
     v.missiles -= 1;
     v.aiMissileCooldown = 14 + Math.random() * 5;
     const dir = vecNorm({ x: aimX, y: aimY, z: aimZ });
@@ -1291,6 +1510,7 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
         attackerPos: { ...v.pos },
         seeker: 'RADAR',
         missileIncoming: true,
+        warningKind: 'LAUNCH',
       });
     }
   }
@@ -1381,7 +1601,15 @@ function assignPlayerUnitLoadout(
     player.chaff = summary.maxChaff;
     player.maxChaff = summary.maxChaff;
   }
+  player.parts = createFullPartHealth();
   player.gLoad = 1.0;
+  player.gStamina = 100;
+  player.engineTemp = 480;
+  player.fuelLeaking = false;
+  player.ecmActive = false;
+  player.radarEmitting = true;
+  player.flapsLevel = 0;
+  player.airbrake = false;
   player.refueling = false;
   player.vtolHover = false;
   player.wingSweep = 0;
@@ -1407,6 +1635,9 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
 
   for (const player of room.players.values()) {
     if (!player.alive) {
+      if (room.mode === 'SURVIVAL' && player.isBot && player.team === 'RED') {
+        continue;
+      }
       player.respawnTimer -= dt;
       if (player.respawnTimer <= 0) {
         if (player.unitType === 'AA_VEHICLE') {
@@ -1536,13 +1767,16 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
         const hasHangar = Array.from(room.facilities.values()).some(
           (f) => f.team === player.team && f.kind === 'HANGAR' && !f.destroyed,
         );
-        const fuelMult = hasFuelDepot || room.mode === 'TEAM_DEATHMATCH' ? 0.25 : 0.08;
-        const repairRate = hasHangar || room.mode === 'TEAM_DEATHMATCH' ? 22 : 8;
+        const campaignLogiBoost = player.team === 'BLUE' ? 1 + (room.campaignTheater.logisticsBonus || 0) : 1;
+        const fuelMult = (hasFuelDepot || room.mode === 'TEAM_DEATHMATCH' ? 0.25 : 0.08) * campaignLogiBoost;
+        const repairRate = (hasHangar || room.mode === 'TEAM_DEATHMATCH' ? 22 : 8) * campaignLogiBoost;
         player.refueling = true;
         player.fuel = Math.min(player.maxFuel, player.fuel + player.maxFuel * fuelMult * dt);
         player.hp = Math.min(player.maxHp, player.hp + repairRate * dt);
+        player.parts = repairPartsStep(player.parts, repairRate * 0.58 * dt);
+        player.fuelLeaking = derivePartFlightEffects(player.parts).fuelLeakKgPerSec > 0;
         player.serviceTimer += dt;
-        if (player.serviceTimer >= 0.7) {
+        if (player.serviceTimer >= 0.7 / campaignLogiBoost) {
           player.serviceTimer = 0;
           if (player.missiles < player.maxMissiles) player.missiles += 1;
           else if (player.radarMissiles < player.maxRadarMissiles) player.radarMissiles += 1;
@@ -1577,6 +1811,82 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     updateAiVehicle(room, transport, vehicle, dt);
   }
   updateSectors(room, transport, dt);
+
+  // SURVIVAL wave progression & victory/defeat checks
+  if (room.mode === 'SURVIVAL' && !room.matchWinner) {
+    const aliveEnemies = Array.from(room.players.values()).filter(
+      (p) => p.team === 'RED' && p.alive,
+    ).length;
+    if (aliveEnemies === 0) {
+      room.survivalWaveTimer += dt;
+      if (room.survivalWaveTimer >= 2.2) {
+        room.survivalWaveTimer = 0;
+        if (room.survivalWave >= 5) {
+          room.matchWinner = 'BLUE';
+          transport.broadcast({
+            type: 'match_over',
+            winner: 'BLUE',
+            killerCallsign: 'DEFENSE SQUADRON',
+            reason: 'SURVIVAL_VICTORY',
+          });
+        } else {
+          room.survivalWave += 1;
+          for (const p of room.players.values()) {
+            if (p.team === 'BLUE' && !p.isBot) {
+              p.score += 250 * room.survivalWave;
+            }
+          }
+          // Remove old downed wave bots and spawn escalated wave
+          for (const [id, p] of room.players) {
+            if (p.isBot && p.team === 'RED') room.players.delete(id);
+          }
+          const redWaveCount = Math.min(7, 3 + room.survivalWave);
+          for (let wi = 0; wi < redWaveCount; wi++) {
+            const waveBot = createBotEntity(room, 'RED', wi, false);
+            room.players.set(waveBot.id, waveBot);
+          }
+        }
+      }
+    } else {
+      room.survivalWaveTimer = 0;
+    }
+  }
+
+  // RWR Radar Scan & Track detection emitter loop for human players
+  room.rwrScanAccum += dt;
+  if (room.rwrScanAccum >= 0.72) {
+    room.rwrScanAccum = 0;
+    for (const target of room.players.values()) {
+      if (target.isBot || !target.alive || target.onGround || target.unitType === 'AA_VEHICLE') continue;
+      const tSpec = getAircraftFlightSpecs(target.unitType);
+      const ecmAtten = target.ecmActive ? 1 - (tSpec.ecmPower ?? 0.4) * 0.42 : 1.0;
+
+      for (const emitter of room.players.values()) {
+        if (!emitter.alive || emitter.team === target.team || emitter.onGround || !emitter.radarEmitting) continue;
+        const eSpec = getAircraftFlightSpecs(emitter.unitType);
+        const effRange = eSpec.radarRange * tSpec.rcs * ecmAtten;
+        const dx = target.pos.x - emitter.pos.x;
+        const dy = target.pos.y - emitter.pos.y;
+        const dz = target.pos.z - emitter.pos.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist > effRange || dist < 10) continue;
+        const eFwd = rotateVecByQuat({ x: 0, y: 0, z: -1 }, emitter.quat);
+        const cosAng = vecDot(eFwd, { x: dx / dist, y: dy / dist, z: dz / dist });
+        if (cosAng < eSpec.radarFovCos) continue;
+        const isTrack = cosAng > 0.88 && dist < effRange * 0.78;
+        transport.sendToPlayer(target.id, {
+          type: 'lock_warning',
+          targetId: target.id,
+          attackerId: emitter.id,
+          attackerPos: { ...emitter.pos },
+          seeker: 'RADAR',
+          missileIncoming: false,
+          warningKind: isTrack ? 'TRACK' : 'SCAN',
+        });
+        break; // Send strongest emitter per tick
+      }
+    }
+  }
 
   for (let i = room.flares.length - 1; i >= 0; i--) {
     const f = room.flares[i];
@@ -1744,16 +2054,21 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
         if (vecDot(currentDir, losDir) < gimbalCos) {
           m.targetId = null;
         } else if (m.seeker === 'IR') {
-          const flareRange = targetPlayer.afterburner ? 210 : 350;
+          const weatherIrMult = room.weather === 'STORM' ? 0.78 : room.weather === 'OVERCAST' ? 0.9 : 1.0;
+          const flareRange = (targetPlayer.afterburner ? 210 : 350) * (room.weather === 'STORM' ? 1.2 : 1.0);
           const decoyFlare = room.flares.find(
             (f) =>
               f.ownerId === targetPlayer.id &&
               Math.hypot(f.pos.x - m.pos.x, f.pos.y - m.pos.y, f.pos.z - m.pos.z) < flareRange,
           );
+          if (weatherIrMult < 0.85 && dist > 2300) {
+            m.targetId = null;
+          }
           targetPos = decoyFlare ? decoyFlare.pos : targetPlayer.pos;
           targetVel = decoyFlare ? decoyFlare.vel : targetPlayer.vel;
         } else {
           const tSpd = vecLen(targetPlayer.vel);
+          const tSpec = getAircraftFlightSpecs(targetPlayer.unitType);
           const tVelDir =
             tSpd > 5
               ? { x: targetPlayer.vel.x / tSpd, y: targetPlayer.vel.y / tSpd, z: targetPlayer.vel.z / tSpd }
@@ -1762,7 +2077,11 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
           const targetGroundH = Math.max(WATER_LEVEL, terrainHeightAt(targetPlayer.pos.x, targetPlayer.pos.z, room.mapId));
           const targetAgl = targetPlayer.pos.y - targetGroundH;
           const isNotching = radialAlignment < 0.27 && targetAgl < 450;
-          if (targetPlayer.stealthLowAlt || isNotching) {
+          const ecmJamBreak =
+            targetPlayer.ecmActive &&
+            dist > 900 &&
+            Math.random() < (tSpec.ecmPower ?? 0.4) * 0.045;
+          if (targetPlayer.stealthLowAlt || isNotching || ecmJamBreak) {
             m.targetId = null;
           } else {
             const decoyChaff = room.chaff.find(
@@ -1771,7 +2090,8 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
                 Math.hypot(c.pos.x - targetPlayer.pos.x, c.pos.y - targetPlayer.pos.y, c.pos.z - targetPlayer.pos.z) < 420 &&
                 Math.hypot(c.pos.x - m.pos.x, c.pos.y - m.pos.y, c.pos.z - m.pos.z) < 1100,
             );
-            if (decoyChaff && (radialAlignment < 0.48 || Math.random() < 0.35)) {
+            const chaffProb = targetPlayer.ecmActive ? 0.65 : 0.35;
+            if (decoyChaff && (radialAlignment < 0.48 || Math.random() < chaffProb)) {
               targetPos = decoyChaff.pos;
               targetVel = decoyChaff.vel;
             } else {
@@ -2066,6 +2386,9 @@ export function handleRoomMessage(
   if (msg.type === 'update_bot_config') {
     if (msg.fillBots !== undefined) room.fillBots = Boolean(msg.fillBots);
     room.botAssignmentMode = msg.botAssignmentMode === 'MANUAL' ? 'MANUAL' : 'RANDOM';
+    if (msg.aiDifficulty === 'RECRUIT' || msg.aiDifficulty === 'VETERAN' || msg.aiDifficulty === 'ACE') {
+      room.aiDifficulty = msg.aiDifficulty;
+    }
     if (Array.isArray(msg.botUnitsBlue) && msg.botUnitsBlue.length > 0) {
       room.botUnitsBlue = msg.botUnitsBlue.slice(0, 6).map((u) => normalizeFlyableUnitType(u));
     }
@@ -2076,6 +2399,51 @@ export function handleRoomMessage(
       if (p.isBot) room.players.delete(id);
     }
     reconcileRoomBots(room);
+    return;
+  }
+
+  if (msg.type === 'wingman_command') {
+    const validOrders = ['FOLLOW', 'ATTACK_TARGET', 'GROUND_STRIKE', 'COVER_ME', 'RTB'] as const;
+    if (validOrders.includes(msg.order)) {
+      room.wingmanOrder = msg.order;
+      room.wingmanTargetId = msg.targetId ?? null;
+      for (const p of room.players.values()) {
+        if (p.isBot && p.team === player.team && p.isWingman) {
+          p.wingmanOrder = msg.order;
+        }
+      }
+    }
+    return;
+  }
+
+  if (msg.type === 'toggle_ew') {
+    if (msg.ecmActive !== undefined) player.ecmActive = Boolean(msg.ecmActive);
+    if (msg.radarEmitting !== undefined) player.radarEmitting = Boolean(msg.radarEmitting);
+    return;
+  }
+
+  if (msg.type === 'set_environment') {
+    if (msg.weather === 'CLEAR' || msg.weather === 'OVERCAST' || msg.weather === 'STORM') {
+      room.weather = msg.weather;
+    }
+    if (msg.timeOfDay === 'DAY' || msg.timeOfDay === 'DAWN' || msg.timeOfDay === 'NIGHT') {
+      room.timeOfDay = msg.timeOfDay;
+    }
+    if (msg.aiDifficulty === 'RECRUIT' || msg.aiDifficulty === 'VETERAN' || msg.aiDifficulty === 'ACE') {
+      room.aiDifficulty = msg.aiDifficulty;
+    }
+    return;
+  }
+
+  if (msg.type === 'structural_damage') {
+    if (!player.alive || player.unitType === 'AA_VEHICLE') return;
+    const validParts = ['wing', 'tail', 'engine', 'controls', 'fuelTank', 'gear'] as const;
+    if (!validParts.includes(msg.part)) return;
+    const dmg = clamp(Number(msg.damage) || 0, 1, 80);
+    const res = applyComponentDamage(player.parts, msg.part, dmg, player.maxHp, 0.12);
+    player.parts = res.updated;
+    player.fuelLeaking = derivePartFlightEffects(player.parts).fuelLeakKgPerSec > 0;
+    player.hp = Math.max(2, player.hp - res.hpLoss * 0.45);
     return;
   }
 
@@ -2135,6 +2503,10 @@ export function handleRoomMessage(
     room.runwayHp = createInitialRunwayHp(room.mapId);
     room.blueWarPoints = 0;
     room.redWarPoints = 0;
+    room.survivalWave = room.mode === 'SURVIVAL' ? 1 : 0;
+    room.survivalWaveTimer = 0;
+    room.wingmanOrder = 'FOLLOW';
+    room.wingmanTargetId = null;
     room.matchWinner = null;
     room.blueScore = 0;
     room.redScore = 0;
@@ -2147,6 +2519,7 @@ export function handleRoomMessage(
     room.shootdownLog = [];
     seedFacilitiesAndSectors(room);
     seedRoomVehicles(room);
+    reconcileRoomBots(room);
 
     let idx = 0;
     for (const p of room.players.values()) {
@@ -2245,6 +2618,15 @@ export function handleRoomMessage(
     if (Number.isFinite(msg.wingSweep)) {
       player.wingSweep = clamp(Number(msg.wingSweep), 0, 1);
     }
+    if (msg.flapsLevel === 0 || msg.flapsLevel === 1 || msg.flapsLevel === 2) {
+      player.flapsLevel = msg.flapsLevel;
+    }
+    if (msg.airbrake !== undefined) player.airbrake = Boolean(msg.airbrake);
+    if (msg.ecmActive !== undefined) player.ecmActive = Boolean(msg.ecmActive);
+    if (msg.radarEmitting !== undefined) player.radarEmitting = Boolean(msg.radarEmitting);
+    if (Number.isFinite(msg.gStamina)) player.gStamina = clamp(Number(msg.gStamina), 0, 100);
+    if (Number.isFinite(msg.engineTemp)) player.engineTemp = clamp(Number(msg.engineTemp), 60, 1300);
+
     if (!player.refueling && Number.isFinite(msg.fuel)) {
       player.fuel = clamp(Number(msg.fuel), 0, player.maxFuel);
     }
@@ -2385,6 +2767,7 @@ export function handleRoomMessage(
           attackerPos: { ...player.pos },
           seeker,
           missileIncoming: true,
+          warningKind: 'LAUNCH',
         });
       }
     }
@@ -2430,6 +2813,29 @@ export function joinPlayerToRoom(
   if (msg.botAssignmentMode) {
     room.botAssignmentMode = msg.botAssignmentMode === 'MANUAL' ? 'MANUAL' : 'RANDOM';
   }
+  if (msg.aiDifficulty === 'RECRUIT' || msg.aiDifficulty === 'VETERAN' || msg.aiDifficulty === 'ACE') {
+    room.aiDifficulty = msg.aiDifficulty;
+  }
+  if (msg.weather === 'CLEAR' || msg.weather === 'OVERCAST' || msg.weather === 'STORM') {
+    room.weather = msg.weather;
+  }
+  if (msg.timeOfDay === 'DAY' || msg.timeOfDay === 'DAWN' || msg.timeOfDay === 'NIGHT') {
+    room.timeOfDay = msg.timeOfDay;
+  }
+  if (msg.campaignTheater) {
+    room.campaignTheater = {
+      sortiesPlayed: Math.max(0, Number(msg.campaignTheater.sortiesPlayed) || 0),
+      wins: Math.max(0, Number(msg.campaignTheater.wins) || 0),
+      winStreak: Math.max(0, Number(msg.campaignTheater.winStreak) || 0),
+      airSuperiorityBonus: clamp(Number(msg.campaignTheater.airSuperiorityBonus) || 0, 0, 0.25),
+      logisticsBonus: clamp(Number(msg.campaignTheater.logisticsBonus) || 0, 0, 0.25),
+      radarSuppression: clamp(Number(msg.campaignTheater.radarSuppression) || 0, 0, 0.25),
+      lastOutcome:
+        msg.campaignTheater.lastOutcome === 'WIN' || msg.campaignTheater.lastOutcome === 'LOSS'
+          ? msg.campaignTheater.lastOutcome
+          : null,
+    };
+  }
   if (Array.isArray(msg.botUnitsBlue) && msg.botUnitsBlue.length > 0) {
     room.botUnitsBlue = msg.botUnitsBlue.slice(0, 6).map((u) => normalizeFlyableUnitType(u));
   }
@@ -2440,7 +2846,8 @@ export function joinPlayerToRoom(
   const playersList = Array.from(room.players.values()).filter((p) => !p.isBot);
   const blueCount = playersList.filter((p) => p.team === 'BLUE').length;
   const redCount = playersList.filter((p) => p.team === 'RED').length;
-  const assignedTeam: TeamId = msg.team || (blueCount <= redCount ? 'BLUE' : 'RED');
+  const assignedTeam: TeamId =
+    room.mode === 'SURVIVAL' ? 'BLUE' : msg.team || (blueCount <= redCount ? 'BLUE' : 'RED');
   const unitType = normalizeUnitType(msg.unitType);
   const runwayIndex = Number.isFinite(msg.runwayIndex) ? Number(msg.runwayIndex) : 0;
 
@@ -2483,9 +2890,17 @@ export function joinPlayerToRoom(
     respawnTimer: 0,
     hp: summary.maxHp,
     maxHp: summary.maxHp,
+    parts: createFullPartHealth(),
     fuel: summary.maxFuel,
     maxFuel: summary.maxFuel,
     gLoad: 1.0,
+    gStamina: 100,
+    engineTemp: 480,
+    fuelLeaking: false,
+    ecmActive: false,
+    radarEmitting: true,
+    flapsLevel: 0,
+    airbrake: false,
     pos: unitType === 'AA_VEHICLE' ? aaPose.pos : airPose.pos,
     quat: airPose.quat,
     vel: { x: 0, y: 0, z: 0 },

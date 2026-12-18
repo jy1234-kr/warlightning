@@ -8,6 +8,8 @@ import {
   type MapId,
   type RunwayStatusSnapshot,
   type SectorSnapshot,
+  type TimeOfDay,
+  type WeatherMode,
 } from '../shared/protocol';
 
 export interface WorldHandles {
@@ -19,6 +21,7 @@ export interface WorldHandles {
   setRunwayHealth: (runways: RunwayStatusSnapshot[]) => void;
   setFacilities: (facilities: FacilitySnapshot[]) => void;
   setSectors: (sectors: SectorSnapshot[]) => void;
+  setEnvironment: (weather: WeatherMode, timeOfDay: TimeOfDay) => void;
   update: (elapsed: number, playerPos: THREE.Vector3) => void;
   dispose: () => void;
 }
@@ -941,6 +944,93 @@ export function createWorld(
   clouds.computeBoundingSphere();
   group.add(clouds);
 
+  // 7. Pooled Storm Rain Streaks (zero per-frame allocations)
+  const rainCount = 260;
+  const rainOffsets = new Float32Array(rainCount * 3);
+  for (let i = 0; i < rainCount; i++) {
+    rainOffsets[i * 3] = (Math.random() - 0.5) * 140;
+    rainOffsets[i * 3 + 1] = (Math.random() - 0.5) * 90;
+    rainOffsets[i * 3 + 2] = (Math.random() - 0.5) * 140;
+  }
+  const rainPositions = new Float32Array(rainCount * 6);
+  const rainGeo = track(new THREE.BufferGeometry());
+  const rainPosAttr = new THREE.BufferAttribute(rainPositions, 3);
+  rainPosAttr.setUsage(THREE.DynamicDrawUsage);
+  rainGeo.setAttribute('position', rainPosAttr);
+  const rainMat = track(
+    new THREE.LineBasicMaterial({
+      color: 0xbfe0ff,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    }),
+  );
+  const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+  rainLines.frustumCulled = false;
+  rainLines.visible = false;
+  group.add(rainLines);
+
+  let activeWeather: WeatherMode = 'CLEAR';
+  let activeTimeOfDay: TimeOfDay = 'DAY';
+
+  const applyEnvironment = (weather: WeatherMode, timeOfDay: TimeOfDay) => {
+    activeWeather = weather;
+    activeTimeOfDay = timeOfDay;
+
+    let topHex = mapId === 'DESERT' ? 0x3b5978 : 0x143662;
+    let midHex = mapSpec.skyColor;
+    let botHex = mapSpec.fogColor;
+    let fogDensity = mapId === 'DESERT' ? 0.000046 : 0.000036;
+    let cloudHex = 0xf4f8fc;
+    let cloudOpacity = 0.74;
+    let waterHex = mapId === 'ISLAND' ? 0x166985 : 0x154b70;
+
+    if (timeOfDay === 'DAWN') {
+      topHex = 0x1e293b;
+      midHex = 0x9a5b4a;
+      botHex = 0xc97b58;
+      cloudHex = 0xf0c2a8;
+      waterHex = 0x1e3f58;
+    } else if (timeOfDay === 'NIGHT') {
+      topHex = 0x040710;
+      midHex = 0x0b1526;
+      botHex = 0x132036;
+      cloudHex = 0x334155;
+      cloudOpacity = 0.56;
+      waterHex = 0x091a2e;
+      fogDensity *= 1.15;
+    }
+
+    if (weather === 'OVERCAST') {
+      midHex = timeOfDay === 'NIGHT' ? 0x101827 : timeOfDay === 'DAWN' ? 0x6b5658 : 0x748596;
+      botHex = timeOfDay === 'NIGHT' ? 0x172133 : timeOfDay === 'DAWN' ? 0x826c6b : 0x8fa0b2;
+      cloudHex = timeOfDay === 'NIGHT' ? 0x2a3547 : 0xb8c4d1;
+      cloudOpacity = 0.88;
+      fogDensity = 0.000085;
+    } else if (weather === 'STORM') {
+      topHex = timeOfDay === 'NIGHT' ? 0x03050a : 0x1b2636;
+      midHex = timeOfDay === 'NIGHT' ? 0x0a111c : 0x3a4859;
+      botHex = timeOfDay === 'NIGHT' ? 0x111a28 : 0x4b5a6b;
+      cloudHex = timeOfDay === 'NIGHT' ? 0x1e293b : 0x566475;
+      cloudOpacity = 0.94;
+      fogDensity = 0.000135;
+      waterHex = timeOfDay === 'NIGHT' ? 0x071321 : 0x10334a;
+    }
+
+    (skyMat.uniforms.topColor.value as THREE.Color).setHex(topHex);
+    (skyMat.uniforms.midColor.value as THREE.Color).setHex(midHex);
+    (skyMat.uniforms.bottomColor.value as THREE.Color).setHex(botHex);
+    (scene.background as THREE.Color).setHex(midHex);
+    if (scene.fog instanceof THREE.FogExp2) {
+      scene.fog.color.setHex(botHex);
+      scene.fog.density = fogDensity;
+    }
+    cloudMat.color.setHex(cloudHex);
+    cloudMat.opacity = cloudOpacity;
+    waterMat.color.setHex(waterHex);
+    rainLines.visible = weather === 'STORM';
+  };
+
   scene.add(group);
 
   return {
@@ -1005,9 +1095,31 @@ export function createWorld(
         }
       }
     },
+    setEnvironment: (weather: WeatherMode, timeOfDay: TimeOfDay) => {
+      if (weather === activeWeather && timeOfDay === activeTimeOfDay) return;
+      applyEnvironment(weather, timeOfDay);
+    },
     update: (elapsed: number, playerPos: THREE.Vector3) => {
       waterNorm.offset.set(elapsed * 0.015, elapsed * 0.01);
       skyDome.position.set(playerPos.x, 0, playerPos.z);
+      if (rainLines.visible) {
+        const fallOffset = (elapsed * 68) % 90;
+        for (let i = 0; i < rainCount; i++) {
+          const rx = playerPos.x + rainOffsets[i * 3];
+          let ry = rainOffsets[i * 3 + 1] - fallOffset;
+          if (ry < -45) ry += 90;
+          const wy = playerPos.y + ry;
+          const rz = playerPos.z + rainOffsets[i * 3 + 2];
+          const base = i * 6;
+          rainPositions[base] = rx;
+          rainPositions[base + 1] = wy;
+          rainPositions[base + 2] = rz;
+          rainPositions[base + 3] = rx - 0.7;
+          rainPositions[base + 4] = wy - 4.5;
+          rainPositions[base + 5] = rz - 0.4;
+        }
+        rainPosAttr.needsUpdate = true;
+      }
       for (const r of rotatingRadars) {
         r.rotation.y = elapsed * 1.4;
       }

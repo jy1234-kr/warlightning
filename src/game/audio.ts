@@ -1,3 +1,5 @@
+import type { RwrWarningKind } from '../shared/protocol';
+
 export class FlightAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -107,6 +109,7 @@ export class FlightAudioEngine {
     isLocked: boolean,
     incomingWarning: boolean,
     incomingSeeker: 'IR' | 'RADAR' = 'IR',
+    warningKind: RwrWarningKind = 'LAUNCH',
   ): void {
     if (!this.initialized || !this.ctx || !this.jetGain || !this.jetFilter || !this.burnerGain || !this.lockGain || !this.lockOsc) {
       return;
@@ -130,10 +133,26 @@ export class FlightAudioEngine {
     this.burnerGain.gain.setTargetAtTime(afterburner ? 0.24 : 0.02, now, 0.08);
 
     if (incomingWarning) {
-      const interval = incomingSeeker === 'RADAR' ? 0.17 : 0.24;
+      const interval =
+        warningKind === 'SCAN'
+          ? 1.1
+          : warningKind === 'TRACK'
+            ? 0.42
+            : incomingSeeker === 'RADAR'
+              ? 0.17
+              : 0.24;
       if (now - this.lastLockBeepAt > interval) {
         this.lastLockBeepAt = now;
-        this.playWarningBeep(incomingSeeker === 'RADAR' ? 1320 : 940, 0.08);
+        const freq =
+          warningKind === 'SCAN'
+            ? 680
+            : warningKind === 'TRACK'
+              ? 1040
+              : incomingSeeker === 'RADAR'
+                ? 1320
+                : 940;
+        const dur = warningKind === 'SCAN' ? 0.045 : warningKind === 'TRACK' ? 0.065 : 0.08;
+        this.playWarningBeep(freq, dur);
       }
     }
 
@@ -366,6 +385,38 @@ export class FlightAudioEngine {
   public playStallWarning(): void {
     if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
     this.playWarningBeep(460, 0.09);
+  }
+
+  public playEwToggle(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(920, now);
+    osc.frequency.setValueAtTime(1240, now + 0.04);
+    gain.gain.setValueAtTime(0.075, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  public playFlapToggle(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.linearRampToValueAtTime(165, now + 0.12);
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.14);
   }
 
   private playWarningBeep(freq: number, dur: number): void {

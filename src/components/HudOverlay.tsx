@@ -13,6 +13,7 @@ import {
   Map as MapIcon,
   Radar,
   AlertTriangle,
+  Coins,
 } from 'lucide-react';
 import type { CameraMode, HudTelemetry } from '../game/engine';
 import { Minimap } from './Minimap';
@@ -23,10 +24,16 @@ import {
   getUnitNameKo,
   getUnitShortKo,
   getWeaponShortKo,
+  type AiDifficulty,
   type AiRole,
   type HudMasterMode,
+  type RwrWarningKind,
+  type TimeOfDay,
   type UnitType,
+  type WeatherMode,
+  type WingmanOrder,
 } from '../shared/protocol';
+import { ALL_AIRCRAFT_PARTS, PART_LABELS_KO } from '../shared/damageModel';
 
 interface HudOverlayProps {
   hud: HudTelemetry;
@@ -34,6 +41,15 @@ interface HudOverlayProps {
   onToggleMute: () => void;
   onOpenMap: () => void;
   onPause: () => void;
+  onCycleRadarMode: () => void;
+  onToggleRadarDisplay: () => void;
+  onAdjustRadarRange: (delta: number) => void;
+  onSelectRadarTarget: (id: string) => void;
+  onToggleEcm: () => void;
+  onToggleRadarEmitting: () => void;
+  onCycleFlaps: () => void;
+  onToggleAirbrake: () => void;
+  onIssueWingmanCommand: (order: WingmanOrder) => void;
 }
 
 function masterModeLabel(mode: HudMasterMode): string {
@@ -66,12 +82,95 @@ function aiRoleLabelKo(role: AiRole): string {
   }
 }
 
+function weatherLabelKo(weather: WeatherMode): string {
+  switch (weather) {
+    case 'STORM':
+      return '폭풍';
+    case 'OVERCAST':
+      return '흐림';
+    case 'CLEAR':
+    default:
+      return '맑음';
+  }
+}
+
+function timeOfDayLabelKo(timeOfDay: TimeOfDay): string {
+  switch (timeOfDay) {
+    case 'NIGHT':
+      return '야간';
+    case 'DAWN':
+      return '여명';
+    case 'DAY':
+    default:
+      return '주간';
+  }
+}
+
+function aiDifficultyLabelKo(diff: AiDifficulty): string {
+  switch (diff) {
+    case 'ACE':
+      return '에이스';
+    case 'RECRUIT':
+      return '신병';
+    case 'VETERAN':
+    default:
+      return '베테랑';
+  }
+}
+
+function partStatusColor(pct: number): string {
+  if (pct > 70) return '#34d399';
+  if (pct > 35) return '#fbbf24';
+  return '#f43f5e';
+}
+
+function rwrKindBadge(kind: RwrWarningKind): { label: string; borderClass: string; textClass: string } {
+  switch (kind) {
+    case 'LAUNCH':
+      return {
+        label: 'MSL LAUNCH',
+        borderClass: 'border-rose-500/80',
+        textClass: 'text-rose-300',
+      };
+    case 'TRACK':
+      return {
+        label: 'STT TRACK',
+        borderClass: 'border-amber-400/80',
+        textClass: 'text-amber-300',
+      };
+    case 'SCAN':
+    default:
+      return {
+        label: 'RDR SCAN',
+        borderClass: 'border-cyan-400/60',
+        textClass: 'text-cyan-300',
+      };
+  }
+}
+
+const WINGMAN_BUTTONS: Array<{ order: WingmanOrder; keyLabel: string; label: string }> = [
+  { order: 'FOLLOW', keyLabel: '1', label: '편대' },
+  { order: 'ATTACK_TARGET', keyLabel: '2', label: '표적공격' },
+  { order: 'GROUND_STRIKE', keyLabel: '3', label: '지상타격' },
+  { order: 'COVER_ME', keyLabel: '4', label: '엄호' },
+  { order: 'RTB', keyLabel: '5', label: '귀환' },
+];
+
 export const HudOverlay: React.FC<HudOverlayProps> = ({
   hud,
   onCycleCamera,
   onToggleMute,
   onOpenMap,
   onPause,
+  onCycleRadarMode,
+  onToggleRadarDisplay,
+  onAdjustRadarRange,
+  onSelectRadarTarget,
+  onToggleEcm,
+  onToggleRadarEmitting,
+  onCycleFlaps,
+  onToggleAirbrake,
+  onIssueWingmanCommand,
 }) => {
   const [tabHeld, setTabHeld] = useState(false);
   const [rosterPinned, setRosterPinned] = useState(false);
@@ -207,8 +306,36 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const showBaseObjective =
     hud.gameMode !== 'TEAM_DEATHMATCH' && hud.gameMode !== 'AIR_SUPERIORITY';
 
+  const blackoutAlpha =
+    !isAa && hud.alive && hud.gStamina < 65
+      ? Math.min(0.86, ((65 - hud.gStamina) / 65) * 0.86)
+      : 0;
+  const redoutAlpha =
+    !isAa && hud.alive && hud.gLoad < -1.5
+      ? Math.min(0.52, (Math.abs(hud.gLoad + 1.5) / 3.0) * 0.52)
+      : 0;
+  const rwrState = rwrKindBadge(hud.rwrWarningKind);
+
   return (
     <div className="fixed inset-0 pointer-events-none select-none overflow-hidden text-[#39ff88]">
+      {/* Physiological G-LOC Blackout & Redout Screen-Edge Vignette */}
+      {blackoutAlpha > 0.01 && (
+        <div
+          className="fixed inset-0 pointer-events-none z-10"
+          style={{
+            background: `radial-gradient(circle at center, rgba(3,6,12,0) 24%, rgba(3,6,12,${blackoutAlpha.toFixed(3)}) 86%)`,
+          }}
+        />
+      )}
+      {redoutAlpha > 0.01 && (
+        <div
+          className="fixed inset-0 pointer-events-none z-10"
+          style={{
+            background: `radial-gradient(circle at center, rgba(127,29,29,0) 32%, rgba(153,27,27,${redoutAlpha.toFixed(3)}) 92%)`,
+          }}
+        />
+      )}
+
       {/* Friendly Runway / Carrier ILS Approach Marker */}
       {!isAa && hud.friendlyRunway && (
         <div
@@ -860,7 +987,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             {hud.callsign}
           </span>
           <span className="text-slate-100 font-semibold">[{getUnitNameKo(hud.unitType)}]</span>
-          <span className="text-cyan-300 text-[10px] font-bold">· {specs.classLabelKo}</span>
+          <span className="text-cyan-300 text-[10px] font-bold">
+            · {hud.tacticalRoleKo || specs.classLabelKo}
+          </span>
           <span className="text-slate-300 text-[11px]">격추:{hud.kills} 피격:{hud.deaths}</span>
         </div>
 
@@ -877,12 +1006,103 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                       ? 'WEP (애프터버너)'
                       : `${thrPct}%`}
               </span>
+              <span className="text-slate-400 text-[10px] ml-2">
+                EGT {Math.round(hud.engineTemp)}°C
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-300 mr-2">대기속</span>
+              <span className="text-cyan-300">
+                IAS {hud.iasSpeedKnots} KTS ({hud.iasSpeedKmh} km/h)
+              </span>
+              <span className={`ml-2 text-[10px] ${hud.gStamina < 35 ? 'text-rose-400' : hud.gStamina < 65 ? 'text-amber-300' : 'text-emerald-300'}`}>
+                G-체력 {Math.round(hud.gStamina)}%
+              </span>
             </div>
             <div>
               <span className="text-slate-300 mr-2">연료</span>
               <span className={hud.bingoFuel ? 'text-rose-400' : hud.fuelPct <= 40 ? 'text-amber-300' : 'text-[#39ff88]'}>
                 {hud.fuelPct}% ({hud.fuelKg}/{hud.maxFuelKg} kg)
               </span>
+              {hud.fuelLeaking && (
+                <span className="ml-2 text-rose-400 text-[10px]">연료 누출!</span>
+              )}
+            </div>
+
+            {/* Subsystem Component Integrity SVG & Part Percentages */}
+            <div className="mt-1 flex items-center gap-2 bg-[#09111a]/75 border border-slate-700/70 rounded px-2 py-1 w-fit">
+              <svg width="64" height="52" viewBox="0 0 64 52" className="shrink-0">
+                {/* Fuselage / Fuel Tank */}
+                <polygon
+                  points="32,3 36,15 36,41 32,46 28,41 28,15"
+                  fill={partStatusColor(hud.parts.fuelTank)}
+                  fillOpacity="0.26"
+                  stroke={partStatusColor(hud.parts.fuelTank)}
+                  strokeWidth="1.3"
+                />
+                {/* Main Wings */}
+                <polygon
+                  points="28,18 4,31 4,35 28,29"
+                  fill={partStatusColor(hud.parts.wing)}
+                  fillOpacity="0.32"
+                  stroke={partStatusColor(hud.parts.wing)}
+                  strokeWidth="1.3"
+                />
+                <polygon
+                  points="36,18 60,31 60,35 36,29"
+                  fill={partStatusColor(hud.parts.wing)}
+                  fillOpacity="0.32"
+                  stroke={partStatusColor(hud.parts.wing)}
+                  strokeWidth="1.3"
+                />
+                {/* Control Surfaces (Ailerons / Elevons highlight) */}
+                <line x1="8" y1="34" x2="25" y2="30" stroke={partStatusColor(hud.parts.controls)} strokeWidth="2.1" />
+                <line x1="56" y1="34" x2="39" y2="30" stroke={partStatusColor(hud.parts.controls)} strokeWidth="2.1" />
+                {/* Tailplanes */}
+                <polygon
+                  points="29,39 17,48 17,50 29,45"
+                  fill={partStatusColor(hud.parts.tail)}
+                  fillOpacity="0.32"
+                  stroke={partStatusColor(hud.parts.tail)}
+                  strokeWidth="1.2"
+                />
+                <polygon
+                  points="35,39 47,48 47,50 35,45"
+                  fill={partStatusColor(hud.parts.tail)}
+                  fillOpacity="0.32"
+                  stroke={partStatusColor(hud.parts.tail)}
+                  strokeWidth="1.2"
+                />
+                {/* Engine Exhaust Core */}
+                <rect
+                  x="29"
+                  y="43"
+                  width="6"
+                  height="6"
+                  rx="1"
+                  fill={partStatusColor(hud.parts.engine)}
+                />
+                {/* Landing Gear Nodes */}
+                <circle cx="32" cy="11" r="2" fill={partStatusColor(hud.parts.gear)} />
+                <circle cx="23" cy="29" r="2" fill={partStatusColor(hud.parts.gear)} />
+                <circle cx="41" cy="29" r="2" fill={partStatusColor(hud.parts.gear)} />
+              </svg>
+              <div className="grid grid-cols-2 gap-x-2.5 gap-y-0.5 text-[9.5px] leading-tight">
+                {ALL_AIRCRAFT_PARTS.map((part) => {
+                  const val = Math.round(hud.parts[part] ?? 100);
+                  return (
+                    <div key={part} className="flex items-center justify-between gap-1.5">
+                      <span className="text-slate-400">{PART_LABELS_KO[part]}</span>
+                      <span
+                        className="font-bold"
+                        style={{ color: partStatusColor(val) }}
+                      >
+                        {val}%
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="flex flex-col text-[10.5px] mt-0.5">
@@ -937,7 +1157,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </div>
             )}
             {hud.stealthLowAlt && (
-              <div className="text-[10.5px] text-cyan-300 tracking-wider mt-0.5">
+              <div className="text-[10px] text-cyan-300 tracking-wider mt-0.5">
                 [초저고도 레이더 스텔스 활성]
               </div>
             )}
@@ -961,6 +1181,18 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </div>
           </div>
         )}
+
+        <div className="mt-0.5 flex items-center gap-2 text-[10px] tracking-wider">
+          <span className="flex items-center gap-1 text-amber-300 font-bold">
+            <Coins className="w-3 h-3" />
+            <span>{hud.pilotCredits.toLocaleString()} CR</span>
+          </span>
+          {hud.sessionCreditsEarned > 0 && (
+            <span className="text-emerald-300 font-bold">
+              (+{hud.sessionCreditsEarned.toLocaleString()})
+            </span>
+          )}
+        </div>
 
         <div className={`mt-0.5 text-[10px] tracking-wider ${hud.pointerLocked ? 'text-emerald-300' : 'text-amber-300'}`}>
           {hud.pointerLocked ? '마우스 고정됨 · ESC 해제' : '화면 클릭 시 마우스 조종 잠금'}
@@ -990,19 +1222,26 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
 
         {/* Score & War Progress Tug-of-War Bar */}
-        <div className="bg-[#09111a]/86 border border-slate-700/75 px-3 py-1 rounded flex flex-col gap-1 w-full min-w-[360px] tabular-nums">
+        <div className="bg-[#09111a]/86 border border-slate-700/75 px-3 py-1 rounded flex flex-col gap-1 w-full min-w-[380px] tabular-nums">
           <div className="flex items-center justify-between gap-3 text-[11px] whitespace-nowrap">
             <span className="text-sky-400 font-bold">
               BLUE {hud.blueScore}/{hud.scoreLimit}
             </span>
             <span className="text-slate-200 tracking-wider text-[10px]">
-              {modeMeta.shortKo} · {mapSpec.nameKo} · {hud.roomId} ·{' '}
+              {modeMeta.shortKo} · {mapSpec.nameKo} · {weatherLabelKo(hud.weather)}/{timeOfDayLabelKo(hud.timeOfDay)} · AI:{aiDifficultyLabelKo(hud.aiDifficulty)} ·{' '}
               {hud.connectionStatus === 'connected' ? `${hud.pingMs}MS` : hud.connectionStatus.toUpperCase()}
             </span>
             <span className="text-rose-400 font-bold">
               RED {hud.redScore}/{hud.scoreLimit}
             </span>
           </div>
+          {hud.gameMode === 'SURVIVAL' && (
+            <div className="flex items-center justify-center gap-2 text-[10px] bg-amber-950/75 border border-amber-500/50 text-amber-200 px-2 py-0.5 rounded font-bold">
+              <span>SURVIVAL · WAVE {Math.max(1, hud.survivalWave)} / 5</span>
+              <span>·</span>
+              <span>잔여 적기 {hud.survivalEnemiesLeft}기</span>
+            </div>
+          )}
           <div className="flex items-center gap-2 text-[9.5px]">
             <span className="text-sky-300 font-bold w-12 text-right">{hud.warStatus.blueWarPoints}</span>
             <div className="flex-1 h-1.5 bg-rose-900/70 rounded overflow-hidden border border-slate-700/60">
@@ -1128,12 +1367,18 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
         )}
 
-        {!isAa && hud.alive && hud.stallWarning && (
+        {!isAa && hud.alive && (hud.stallWarning || hud.stalled) && (
           <div className="flex items-center gap-1.5 bg-rose-950/95 border border-rose-400 text-rose-100 px-3.5 py-1 rounded text-xs font-bold tracking-widest">
             <AlertTriangle className="w-3.5 h-3.5 text-rose-300" />
             <span>
               STALL · 실속 경보 — 추력 유지 증가(Shift) / 기수 하강{hud.vtolCapable ? ' · [H] VTOL' : ''}
             </span>
+          </div>
+        )}
+
+        {!isAa && hud.alive && hud.gStamina < 25 && (
+          <div className="bg-rose-950/95 border border-rose-500 text-rose-100 px-3.5 py-1 rounded text-xs font-bold tracking-widest">
+            G-LOC 임박 (고중력 기동 한계) — 조종간 완화 필요
           </div>
         )}
 
@@ -1168,7 +1413,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
         )}
 
-        {hud.missileWarning && (
+        {hud.missileWarning ? (
           <div
             className={`flex items-center gap-1.5 px-3.5 py-1 rounded text-xs font-bold tracking-widest border ${
               hud.incomingSeeker === 'RADAR'
@@ -1178,10 +1423,20 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           >
             <ShieldAlert className="w-4 h-4 text-rose-400" />
             {hud.incomingSeeker === 'RADAR'
-              ? '레이더 미사일 접근 — [Z] 채프 투하 · 급기동 회피'
-              : '적외선 미사일 접근 — [X] 플레어 투하 · 급기동 회피'}
+              ? 'RWR [LAUNCH] 레이더 미사일 접근 — [Z] 채프 · [J] ECM · 급기동 회피'
+              : 'MWS [LAUNCH] 적외선 미사일 접근 — [X] 플레어 투하 · 급기동 회피'}
           </div>
-        )}
+        ) : hud.rwrThreats.length > 0 && hud.rwrWarningKind === 'TRACK' ? (
+          <div className="flex items-center gap-1.5 px-3.5 py-1 rounded text-xs font-bold tracking-widest border bg-amber-950/90 border-amber-400 text-amber-100">
+            <Radio className="w-3.5 h-3.5 text-amber-300" />
+            RWR [TRACK] 적 화력관제 레이더 조준 추적 중 — [J] ECM 재밍 / 빔 기동 권장
+          </div>
+        ) : hud.rwrThreats.length > 0 && hud.rwrWarningKind === 'SCAN' ? (
+          <div className="flex items-center gap-1.5 px-3 py-0.5 rounded text-[11px] font-bold tracking-wider border bg-cyan-950/85 border-cyan-500/70 text-cyan-200">
+            <Radar className="w-3.5 h-3.5 text-cyan-300" />
+            RWR [SCAN] 원거리 적 탐색 레이더 조사 감지
+          </div>
+        ) : null}
 
         {hud.terrainWarning && (
           <div className="bg-amber-950/90 border border-amber-500 text-amber-200 px-3 py-1 rounded text-xs font-bold tracking-widest">
@@ -1213,7 +1468,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           <div className="absolute bottom-24 left-1/2 -translate-x-1/2 pointer-events-none z-20">
             <div className="bg-[#09111a]/88 border border-rose-500/80 px-5 py-2.5 rounded text-center font-mono-hud shadow-lg">
               <div className="flex items-center justify-center gap-2 text-rose-400 text-xs font-bold tracking-widest">
-                <span className="inline-block w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                <span className="inline-block w-2 h-2 rounded-full bg-rose-500" />
                 <span>KILL CAM · 격추 전력 추적 중</span>
               </div>
               <div className="text-slate-100 text-sm font-bold mt-1">
@@ -1250,145 +1505,491 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         )
       )}
 
-      {/* Bottom-Left Tactical Radar + Circular RWR */}
+      {/* Bottom-Left Realistic AN/APG Fire-Control Radar MFD + Circular RWR */}
       <div className="absolute bottom-4 left-4 flex items-end gap-3">
-        <div className="w-32 h-32 rounded-full bg-[#09111a]/84 border border-[#39ff88]/45 relative overflow-hidden">
-          <svg viewBox="-100 -100 200 200" className="w-full h-full">
-            <circle cx="0" cy="0" r="98" fill="none" stroke="#39ff88" strokeOpacity="0.25" strokeWidth="1" />
-            <circle cx="0" cy="0" r="62" fill="none" stroke="#39ff88" strokeOpacity="0.2" strokeWidth="1" />
-            <circle cx="0" cy="0" r="28" fill="none" stroke="#39ff88" strokeOpacity="0.2" strokeWidth="1" />
-            <line x1="0" y1="0" x2="-48" y2="-86" stroke="#39ff88" strokeOpacity="0.22" strokeWidth="1" />
-            <line x1="0" y1="0" x2="48" y2="-86" stroke="#39ff88" strokeOpacity="0.22" strokeWidth="1" />
+        {(() => {
+          const activeTargetId = hud.radarLockedTargetId || hud.lockedTargetId || hud.selectedTargetId;
+          const activeBlip = hud.radarBlips.find((b) => b.id === activeTargetId);
+          const sweepClamped = Math.max(-60, Math.min(60, hud.radarSweepDeg));
+          const sweepRad = (hud.radarSweepDeg * Math.PI) / 180;
+          const sweepPpiX = Math.sin(sweepRad) * 92;
+          const sweepPpiY = -Math.cos(sweepRad) * 92;
+          const rangeKm = Math.round(hud.radarRangeMeters / 1000);
+          const maxBScopeRange = Math.max(1000, hud.radarRangeMeters);
 
-            {hud.radarBlips
-              .filter((b) => b.kind === 'RUNWAY' || b.kind === 'CARRIER')
-              .map((b) => (
-                <rect
-                  key={b.id}
-                  x={b.dx * 88 - (b.kind === 'CARRIER' ? 6 : 5)}
-                  y={b.dz * 88 - 2}
-                  width={b.kind === 'CARRIER' ? 12 : 10}
-                  height={b.kind === 'CARRIER' ? 4 : 3.6}
-                  fill={b.team === hud.team ? '#38bdf8' : '#f43f5e'}
-                  fillOpacity="0.78"
-                />
-              ))}
+          return (
+            <div className="w-56 bg-[#071119]/92 border border-[#39ff88]/55 rounded shadow-xl pointer-events-auto overflow-hidden font-mono-hud">
+              {/* FCR Mode & Range Control Bar */}
+              <div className="flex items-center justify-between gap-1 px-2 py-1 bg-[#0b1824] border-b border-[#39ff88]/30 text-[10px]">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCycleRadarMode();
+                    }}
+                    title="레이더 모드 전환 [Y]: TWS / RWS / STT / GMT"
+                    className={`px-1.5 py-0.5 rounded font-bold cursor-pointer border ${
+                      hud.radarMode === 'STT'
+                        ? 'bg-rose-950/90 border-rose-400 text-rose-200'
+                        : hud.radarMode === 'GMT'
+                          ? 'bg-amber-950/90 border-amber-400 text-amber-200'
+                          : 'bg-emerald-950/90 border-[#39ff88]/60 text-[#39ff88]'
+                    }`}
+                  >
+                    {hud.radarMode} [Y]
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleRadarDisplay();
+                    }}
+                    title="레이더 화면 형식 전환 [U]: B-SCOPE / PPI"
+                    className="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-bold cursor-pointer"
+                  >
+                    {hud.radarDisplayMode === 'BSCOPE' ? 'B-SCP' : 'PPI'} [U]
+                  </button>
+                </div>
+                <div className="flex items-center gap-1 tabular-nums">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onAdjustRadarRange(-1);
+                    }}
+                    title="탐지 거리 축소 ([)"
+                    className="px-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
+                  >
+                    -
+                  </button>
+                  <span className="text-[#39ff88] font-bold min-w-[30px] text-center">{rangeKm}K</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onAdjustRadarRange(1);
+                    }}
+                    title="탐지 거리 확대 (])"
+                    className="px-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
 
-            <polygon points="0,-7 5,5 -5,5" fill="#39ff88" />
+              {/* Radar Tactical Scope */}
+              <div className="relative w-full h-40 bg-[#050d14]">
+                {hud.radarDisplayMode === 'BSCOPE' ? (
+                  <svg viewBox="0 0 190 150" className="w-full h-full">
+                    <defs>
+                      <linearGradient id="fcrSweepGrad" x1="0" y1="0" x2="1" y2="0">
+                        <stop offset="0%" stopColor="#39ff88" stopOpacity="0" />
+                        <stop offset="100%" stopColor="#39ff88" stopOpacity="0.22" />
+                      </linearGradient>
+                    </defs>
 
-            {hud.enemyBase && showBaseObjective && (
-              <polygon
-                points={`${hud.enemyBase.radarDx * 88},${hud.enemyBase.radarDz * 88 - 6} ${hud.enemyBase.radarDx * 88 + 6},${hud.enemyBase.radarDz * 88} ${hud.enemyBase.radarDx * 88},${hud.enemyBase.radarDz * 88 + 6} ${hud.enemyBase.radarDx * 88 - 6},${hud.enemyBase.radarDz * 88}`}
-                fill="#fbbf24"
-                stroke="#f43f5e"
-                strokeWidth="1.4"
-              />
-            )}
+                    {/* Range horizontal gridlines */}
+                    {[0.25, 0.5, 0.75, 1].map((frac) => {
+                      const gy = 140 - frac * 126;
+                      return (
+                        <g key={frac}>
+                          <line x1="14" y1={gy} x2="168" y2={gy} stroke="#39ff88" strokeOpacity="0.2" strokeWidth="0.8" />
+                          <text x="2" y={gy + 2.5} fill="#39ff88" fillOpacity="0.55" fontSize="7">
+                            {Math.round(rangeKm * frac)}
+                          </text>
+                        </g>
+                      );
+                    })}
 
-            {hud.radarBlips
-              .filter((b) => b.kind !== 'RUNWAY' && b.kind !== 'CARRIER')
-              .map((b) =>
-                b.kind === 'AA' ? (
-                  <rect
-                    key={b.id}
-                    x={b.dx * 88 - 3}
-                    y={b.dz * 88 - 3}
-                    width="6"
-                    height="6"
-                    fill={b.team === hud.team ? '#38bdf8' : '#fb923c'}
-                    stroke={b.isLocked ? '#fbbf24' : 'none'}
-                    strokeWidth="1.5"
-                  />
-                ) : b.kind === 'SAM' ? (
-                  <polygon
-                    key={b.id}
-                    points={`${b.dx * 88},${b.dz * 88 - 4.5} ${b.dx * 88 + 4},${b.dz * 88 + 3.5} ${b.dx * 88 - 4},${b.dz * 88 + 3.5}`}
-                    fill="#fb923c"
-                    stroke={b.isLocked ? '#fbbf24' : '#fff'}
-                    strokeWidth="1"
-                  />
-                ) : b.kind === 'FACILITY' ? (
-                  <rect
-                    key={b.id}
-                    x={b.dx * 88 - 2.5}
-                    y={b.dz * 88 - 2.5}
-                    width="5"
-                    height="5"
-                    fill={b.team === hud.team ? '#38bdf8' : '#facc15'}
-                    fillOpacity="0.8"
-                  />
+                    {/* Azimuth vertical gridlines (-60, -30, 0, +30, +60 deg) */}
+                    {[-60, -30, 0, 30, 60].map((deg) => {
+                      const gx = 91 + (deg / 60) * 76;
+                      return (
+                        <line
+                          key={deg}
+                          x1={gx}
+                          y1="14"
+                          x2={gx}
+                          y2="140"
+                          stroke="#39ff88"
+                          strokeOpacity={deg === 0 ? 0.35 : 0.16}
+                          strokeDasharray={deg === 0 ? undefined : '2 3'}
+                          strokeWidth="0.8"
+                        />
+                      );
+                    })}
+
+                    {/* Sweeping FCR Beam */}
+                    {(() => {
+                      const sx = 91 + (sweepClamped / 60) * 76;
+                      return (
+                        <g>
+                          <rect x={Math.max(15, sx - 16)} y="14" width={Math.min(16, Math.max(0, sx - 15))} height="126" fill="url(#fcrSweepGrad)" />
+                          <line x1={sx} y1="14" x2={sx} y2="140" stroke="#39ff88" strokeOpacity="0.85" strokeWidth="1.2" />
+                        </g>
+                      );
+                    })()}
+
+                    {/* DLZ Right Margin Scale */}
+                    <line x1="176" y1="16" x2="176" y2="138" stroke="#39ff88" strokeOpacity="0.35" strokeWidth="1" />
+                    {hud.dlz && (() => {
+                      const rMaxClamped = Math.max(1, hud.dlz.rMax);
+                      const rNeY = 138 - Math.min(1, hud.dlz.rNe / rMaxClamped) * 122;
+                      const rMinY = 138 - Math.min(1, hud.dlz.rMin / rMaxClamped) * 122;
+                      const tgtY = 138 - Math.min(1, hud.dlz.range / rMaxClamped) * 122;
+                      return (
+                        <g>
+                          <rect x="174" y={rNeY} width="4" height={Math.max(2, rMinY - rNeY)} fill="#39ff88" fillOpacity="0.5" />
+                          <polygon points={`181,${tgtY} 186,${tgtY - 3.5} 186,${tgtY + 3.5}`} fill={hud.dlz.inRange ? '#fbbf24' : '#38bdf8'} />
+                        </g>
+                      );
+                    })()}
+
+                    {/* Ownship bottom-center symbol */}
+                    <polygon points="91,141 95,148 87,148" fill="#39ff88" />
+
+                    {/* Contacts within FCR cone or locked */}
+                    {hud.radarBlips
+                      .filter((b) => Math.abs(b.relAzimuthDeg) <= 64 || b.isLocked || b.id === activeTargetId)
+                      .map((b) => {
+                        const clampedAz = Math.max(-60, Math.min(60, b.relAzimuthDeg));
+                        const fracR = Math.max(0.03, Math.min(1, b.rangeMeters / maxBScopeRange));
+                        const bx = 91 + (clampedAz / 60) * 76;
+                        const by = 140 - fracR * 126;
+                        const isFocused = b.isLocked || b.id === activeTargetId;
+                        const isFriendly = b.team === hud.team;
+                        const hRad = (b.headingRelDeg * Math.PI) / 180;
+                        const vx = Math.sin(hRad) * 9;
+                        const vy = -Math.cos(hRad) * 9;
+                        const color = isFriendly ? '#38bdf8' : b.kind === 'JET' ? '#f43f5e' : '#fbbf24';
+                        const altFl = Math.max(0, Math.round(b.altMeters / 100));
+
+                        return (
+                          <g
+                            key={b.id}
+                            className="cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectRadarTarget(b.id);
+                            }}
+                          >
+                            {b.kind === 'JET' && (
+                              <line x1={bx} y1={by} x2={bx + vx} y2={by + vy} stroke={color} strokeWidth="1.2" strokeOpacity="0.85" />
+                            )}
+                            {b.kind === 'RUNWAY' || b.kind === 'CARRIER' ? (
+                              <rect x={bx - 5} y={by - 1.8} width="10" height="3.6" fill={color} fillOpacity="0.85" />
+                            ) : isFriendly ? (
+                              <circle cx={bx} cy={by} r={isFocused ? 4.2 : 3} fill="none" stroke={color} strokeWidth="1.5" />
+                            ) : (
+                              <rect
+                                x={bx - 3.2}
+                                y={by - 3.2}
+                                width="6.4"
+                                height="6.4"
+                                fill={b.viaAwacs ? 'none' : color}
+                                stroke={color}
+                                strokeWidth="1.4"
+                              />
+                            )}
+                            {isFocused && (
+                              <polygon
+                                points={`${bx},${by - 7} ${bx + 7},${by} ${bx},${by + 7} ${bx - 7},${by}`}
+                                fill="none"
+                                stroke="#fbbf24"
+                                strokeWidth="1.2"
+                              />
+                            )}
+                            {b.kind === 'JET' && (
+                              <text x={bx + 5} y={by + 3} fill={color} fontSize="6.5" fontFamily="JetBrains Mono, monospace">
+                                {String(altFl).padStart(2, '0')}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })}
+                  </svg>
                 ) : (
-                  <circle
-                    key={b.id}
-                    cx={b.dx * 88}
-                    cy={b.dz * 88}
-                    r={b.isLocked ? 5 : 3.5}
-                    fill={b.team === hud.team ? '#38bdf8' : '#f43f5e'}
-                    stroke={b.isLocked ? '#fbbf24' : 'none'}
-                    strokeWidth="1.5"
-                  />
-                ),
-              )}
-          </svg>
-        </div>
+                  <svg viewBox="-100 -100 200 200" className="w-full h-full">
+                    <circle cx="0" cy="0" r="94" fill="none" stroke="#39ff88" strokeOpacity="0.28" strokeWidth="1" />
+                    <circle cx="0" cy="0" r="63" fill="none" stroke="#39ff88" strokeOpacity="0.2" strokeWidth="1" />
+                    <circle cx="0" cy="0" r="32" fill="none" stroke="#39ff88" strokeOpacity="0.2" strokeWidth="1" />
+                    <line x1="0" y1="-94" x2="0" y2="94" stroke="#39ff88" strokeOpacity="0.16" strokeWidth="0.8" />
+                    <line x1="-94" y1="0" x2="94" y2="0" stroke="#39ff88" strokeOpacity="0.16" strokeWidth="0.8" />
+
+                    {/* ±60° FCR Scan Cone Sector */}
+                    <path
+                      d="M 0 0 L -81.4 -47 A 94 94 0 0 1 81.4 -47 Z"
+                      fill="#39ff88"
+                      fillOpacity="0.06"
+                      stroke="#39ff88"
+                      strokeOpacity="0.3"
+                      strokeWidth="0.9"
+                    />
+                    {/* Sweeping Radar Beam */}
+                    <line x1="0" y1="0" x2={sweepPpiX} y2={sweepPpiY} stroke="#39ff88" strokeOpacity="0.8" strokeWidth="1.3" />
+
+                    {hud.radarBlips
+                      .filter((b) => b.kind === 'RUNWAY' || b.kind === 'CARRIER')
+                      .map((b) => (
+                        <rect
+                          key={b.id}
+                          x={b.dx * 88 - (b.kind === 'CARRIER' ? 6 : 5)}
+                          y={b.dz * 88 - 2}
+                          width={b.kind === 'CARRIER' ? 12 : 10}
+                          height={b.kind === 'CARRIER' ? 4 : 3.6}
+                          fill={b.team === hud.team ? '#38bdf8' : '#f43f5e'}
+                          fillOpacity="0.8"
+                          className="cursor-pointer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectRadarTarget(b.id);
+                          }}
+                        />
+                      ))}
+
+                    <polygon points="0,-7 5,5 -5,5" fill="#39ff88" />
+
+                    {hud.enemyBase && showBaseObjective && (
+                      <polygon
+                        points={`${hud.enemyBase.radarDx * 88},${hud.enemyBase.radarDz * 88 - 6} ${hud.enemyBase.radarDx * 88 + 6},${hud.enemyBase.radarDz * 88} ${hud.enemyBase.radarDx * 88},${hud.enemyBase.radarDz * 88 + 6} ${hud.enemyBase.radarDx * 88 - 6},${hud.enemyBase.radarDz * 88}`}
+                        fill="#fbbf24"
+                        stroke="#f43f5e"
+                        strokeWidth="1.3"
+                      />
+                    )}
+
+                    {hud.radarBlips
+                      .filter((b) => b.kind !== 'RUNWAY' && b.kind !== 'CARRIER')
+                      .map((b) => {
+                        const px = b.dx * 88;
+                        const py = b.dz * 88;
+                        const isFocused = b.isLocked || b.id === activeTargetId;
+                        const color =
+                          b.team === hud.team
+                            ? '#38bdf8'
+                            : b.kind === 'AA' || b.kind === 'SAM'
+                              ? '#fb923c'
+                              : b.kind === 'FACILITY'
+                                ? '#facc15'
+                                : '#f43f5e';
+                        const hRad = (b.headingRelDeg * Math.PI) / 180;
+                        const vx = Math.sin(hRad) * 9;
+                        const vy = -Math.cos(hRad) * 9;
+
+                        return (
+                          <g
+                            key={b.id}
+                            className="cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectRadarTarget(b.id);
+                            }}
+                          >
+                            {b.kind === 'JET' && (
+                              <line x1={px} y1={py} x2={px + vx} y2={py + vy} stroke={color} strokeWidth="1.2" strokeOpacity="0.85" />
+                            )}
+                            {b.kind === 'AA' || b.kind === 'FACILITY' ? (
+                              <rect x={px - 3} y={py - 3} width="6" height="6" fill={color} stroke={isFocused ? '#fbbf24' : 'none'} strokeWidth="1.4" />
+                            ) : b.kind === 'SAM' ? (
+                              <polygon points={`${px},${py - 4.5} ${px + 4},${py + 3.5} ${px - 4},${py + 3.5}`} fill="#fb923c" stroke={isFocused ? '#fbbf24' : '#fff'} strokeWidth="1" />
+                            ) : (
+                              <circle
+                                cx={px}
+                                cy={py}
+                                r={isFocused ? 4.5 : 3.2}
+                                fill={b.viaAwacs ? 'none' : color}
+                                stroke={isFocused ? '#fbbf24' : color}
+                                strokeWidth="1.4"
+                              />
+                            )}
+                          </g>
+                        );
+                      })}
+                  </svg>
+                )}
+              </div>
+
+              {/* Selected Contact Telemetry Strip */}
+              <div className="px-2 py-1 bg-[#08131d] border-t border-[#39ff88]/25 text-[9.5px] text-slate-300 truncate tabular-nums">
+                {activeBlip ? (
+                  <span className={activeBlip.team === hud.team ? 'text-sky-300' : 'text-amber-300'}>
+                    {activeBlip.callsign || activeBlip.kind} · {Math.round(activeBlip.rangeMeters)}M · ALT{' '}
+                    {Math.round(activeBlip.altMeters)}M · Vc {activeBlip.closureKts >= 0 ? `+${activeBlip.closureKts}` : activeBlip.closureKts}KT
+                  </span>
+                ) : (
+                  <span className="text-slate-400">
+                    [T] 공중 · [V] 지상 · 레이더 접촉점 클릭 시 지목
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {!isAa && (
-          <div className="w-24 h-24 rounded-full bg-[#09111a]/84 border border-emerald-400/45 relative overflow-hidden">
-            <svg viewBox="-100 -100 200 200" className="w-full h-full">
-              <circle cx="0" cy="0" r="95" fill="none" stroke="#39ff88" strokeOpacity="0.3" strokeWidth="1.2" />
-              <circle cx="0" cy="0" r="55" fill="none" stroke="#39ff88" strokeOpacity="0.2" strokeWidth="1" />
-              <line x1="0" y1="-95" x2="0" y2="-75" stroke="#39ff88" strokeOpacity="0.55" strokeWidth="1.5" />
-              <line x1="0" y1="75" x2="0" y2="95" stroke="#39ff88" strokeOpacity="0.55" strokeWidth="1.5" />
-              <line x1="-95" y1="0" x2="-75" y2="0" stroke="#39ff88" strokeOpacity="0.55" strokeWidth="1.5" />
-              <line x1="75" y1="0" x2="95" y2="0" stroke="#39ff88" strokeOpacity="0.55" strokeWidth="1.5" />
-              <line x1="0" y1="-10" x2="0" y2="10" stroke="#39ff88" strokeWidth="1.5" />
-              <line x1="-10" y1="0" x2="10" y2="0" stroke="#39ff88" strokeWidth="1.5" />
-              <text
-                x="0"
-                y="34"
-                textAnchor="middle"
-                fill="#39ff88"
-                fillOpacity="0.65"
-                fontSize="17"
-                fontFamily="JetBrains Mono, monospace"
-              >
-                RWR
-              </text>
-
-              {hud.rwrThreats.map((threat) => {
-                const rad = (threat.relAngleDeg * Math.PI) / 180;
-                const radius = threat.incoming ? 62 : 76;
-                const tx = Math.sin(rad) * radius;
-                const ty = -Math.cos(rad) * radius;
-                const color = threat.seeker === 'RADAR' ? '#38bdf8' : '#fbbf24';
+          <div className="flex flex-col gap-1.5 pointer-events-auto font-mono-hud">
+            {/* AI Wingman Quick-Command Bar */}
+            <div className="flex items-center gap-1 bg-[#09111a]/88 border border-slate-700/80 px-2 py-1 rounded text-[10px]">
+              <span className="text-sky-300 font-bold mr-1 whitespace-nowrap">
+                편대({hud.wingmanCount})
+              </span>
+              {WINGMAN_BUTTONS.map((btn) => {
+                const active = hud.wingmanOrder === btn.order;
                 return (
-                  <g key={threat.id}>
-                    <line
-                      x1="0"
-                      y1="0"
-                      x2={tx}
-                      y2={ty}
-                      stroke={threat.incoming ? '#f43f5e' : color}
-                      strokeWidth={threat.incoming ? '2' : '1.2'}
-                      strokeDasharray={threat.incoming ? undefined : '4 4'}
-                      strokeOpacity="0.75"
-                    />
-                    <circle cx={tx} cy={ty} r={threat.incoming ? 9 : 6} fill={threat.incoming ? '#f43f5e' : color} />
-                    <text
-                      x={tx}
-                      y={ty + 4}
-                      textAnchor="middle"
-                      fill="#09111a"
-                      fontSize="11"
-                      fontWeight="700"
-                      fontFamily="JetBrains Mono, monospace"
-                    >
-                      {threat.seeker === 'RADAR' ? 'R' : 'I'}
-                    </text>
-                  </g>
+                  <button
+                    key={btn.order}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onIssueWingmanCommand(btn.order);
+                    }}
+                    title={`편대 명령 [${btn.keyLabel}]: ${btn.label}`}
+                    className={`px-1.5 py-0.5 rounded border cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-sky-600 border-sky-300 text-slate-950 font-bold'
+                        : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    [{btn.keyLabel}]{btn.label}
+                  </button>
                 );
               })}
-            </svg>
+            </div>
+
+            <div className="flex items-end gap-2.5">
+              {/* EW & Flight Surface Control Cluster */}
+              <div className="grid grid-cols-2 gap-1 bg-[#09111a]/88 border border-slate-700/80 p-1.5 rounded text-[10px]">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleEcm();
+                  }}
+                  title="전자전 재밍 토글 [J]"
+                  className={`px-1.5 py-1 rounded border font-bold cursor-pointer whitespace-nowrap ${
+                    hud.ecmActive
+                      ? 'bg-indigo-950 border-indigo-400 text-indigo-200'
+                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  ECM [J]
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleRadarEmitting();
+                  }}
+                  title="레이더 침묵(EMCON) 토글 [O]"
+                  className={`px-1.5 py-1 rounded border font-bold cursor-pointer whitespace-nowrap ${
+                    hud.radarEmitting
+                      ? 'bg-emerald-950 border-emerald-500 text-emerald-200'
+                      : 'bg-amber-950 border-amber-500 text-amber-200'
+                  }`}
+                >
+                  {hud.radarEmitting ? 'RDR [O]' : 'EMCON [O]'}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCycleFlaps();
+                  }}
+                  title="플랩 단계 순환 [L]"
+                  className={`px-1.5 py-1 rounded border font-bold cursor-pointer whitespace-nowrap ${
+                    hud.flapsLevel > 0
+                      ? 'bg-cyan-950 border-cyan-400 text-cyan-200'
+                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  FLP:{hud.flapsLevel === 0 ? 'UP' : hud.flapsLevel === 1 ? 'CMB' : 'LND'} [L]
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleAirbrake();
+                  }}
+                  title="에어브레이크 토글 [K]"
+                  className={`px-1.5 py-1 rounded border font-bold cursor-pointer whitespace-nowrap ${
+                    hud.airbrake
+                      ? 'bg-amber-950 border-amber-400 text-amber-200'
+                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  BRK [K]
+                </button>
+              </div>
+
+              {/* Circular RWR Indicator */}
+              <div className="flex flex-col items-center gap-0.5">
+                <div className={`w-24 h-24 rounded-full bg-[#09111a]/88 border-2 ${rwrState.borderClass} relative overflow-hidden`}>
+                  <svg viewBox="-100 -100 200 200" className="w-full h-full">
+                    <circle cx="0" cy="0" r="95" fill="none" stroke="#39ff88" strokeOpacity="0.3" strokeWidth="1.2" />
+                    <circle cx="0" cy="0" r="55" fill="none" stroke="#39ff88" strokeOpacity="0.2" strokeWidth="1" />
+                    <line x1="0" y1="-95" x2="0" y2="-75" stroke="#39ff88" strokeOpacity="0.55" strokeWidth="1.5" />
+                    <line x1="0" y1="75" x2="0" y2="95" stroke="#39ff88" strokeOpacity="0.55" strokeWidth="1.5" />
+                    <line x1="-95" y1="0" x2="-75" y2="0" stroke="#39ff88" strokeOpacity="0.55" strokeWidth="1.5" />
+                    <line x1="75" y1="0" x2="95" y2="0" stroke="#39ff88" strokeOpacity="0.55" strokeWidth="1.5" />
+                    <line x1="0" y1="-10" x2="0" y2="10" stroke="#39ff88" strokeWidth="1.5" />
+                    <line x1="-10" y1="0" x2="10" y2="0" stroke="#39ff88" strokeWidth="1.5" />
+                    <text
+                      x="0"
+                      y="34"
+                      textAnchor="middle"
+                      fill="#39ff88"
+                      fillOpacity="0.65"
+                      fontSize="16"
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      {hud.ecmActive ? 'ECM' : 'RWR'}
+                    </text>
+
+                    {hud.rwrThreats.map((threat) => {
+                      const rad = (threat.relAngleDeg * Math.PI) / 180;
+                      const radius = threat.incoming ? 62 : 76;
+                      const tx = Math.sin(rad) * radius;
+                      const ty = -Math.cos(rad) * radius;
+                      const color = threat.seeker === 'RADAR' ? '#38bdf8' : '#fbbf24';
+                      return (
+                        <g key={threat.id}>
+                          <line
+                            x1="0"
+                            y1="0"
+                            x2={tx}
+                            y2={ty}
+                            stroke={threat.incoming ? '#f43f5e' : color}
+                            strokeWidth={threat.incoming ? '2' : '1.2'}
+                            strokeDasharray={threat.incoming ? undefined : '4 4'}
+                            strokeOpacity="0.75"
+                          />
+                          <circle cx={tx} cy={ty} r={threat.incoming ? 9 : 6} fill={threat.incoming ? '#f43f5e' : color} />
+                          <text
+                            x={tx}
+                            y={ty + 4}
+                            textAnchor="middle"
+                            fill="#09111a"
+                            fontSize="11"
+                            fontWeight="700"
+                            fontFamily="JetBrains Mono, monospace"
+                          >
+                            {threat.seeker === 'RADAR' ? 'R' : 'I'}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
+                <span className={`text-[9px] font-bold tracking-wider ${rwrState.textClass}`}>
+                  {hud.missileWarning || hud.rwrThreats.length > 0
+                    ? rwrState.label
+                    : hud.radarEmitting
+                      ? 'RWR STBY'
+                      : 'EMCON'}
+                </span>
+              </div>
+            </div>
           </div>
         )}
       </div>

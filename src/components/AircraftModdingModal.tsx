@@ -19,6 +19,7 @@ import {
   Fuel,
   Radio,
   FileText,
+  Coins,
 } from 'lucide-react';
 import {
   ALL_AIRCRAFT_CLASSES,
@@ -27,6 +28,9 @@ import {
   getAircraftFlightSpecs,
   getUnitNameKo,
   getUnitShortKo,
+  getPilotCredits,
+  calculateModUpgradeCost,
+  purchaseAndSaveMod,
   type AircraftClassId,
   type BombKind,
   type CannonWeaponName,
@@ -41,13 +45,21 @@ import {
   getOverclockedAceSpec,
   isModActiveForUnit,
   loadSavedMod,
-  saveCustomMod,
   setModActiveForUnit,
   exportModsJson,
-  importModsJson,
   type AircraftModConfig,
 } from '../shared/aircraftMods';
 import { createUnifiedAircraftRig, type UnifiedAirRig } from '../game/aircraftModels';
+
+const HEAVY_PREVIEW_UNITS = new Set<UnitType>([
+  'B52',
+  'B2',
+  'B1B',
+  'TU160',
+  'AC130',
+  'E3',
+  'KC135',
+]);
 
 interface Props {
   initialUnitType?: UnitType;
@@ -105,13 +117,19 @@ export const AircraftModdingModal: React.FC<Props> = ({
   const [previewTeam, setPreviewTeam] = useState<TeamId>(team);
   const [activeTab, setActiveTab] = useState<'FLIGHT' | 'WEAPONS' | 'AVIONICS'>('FLIGHT');
 
-  // Mod config state
+  // Mod config & pilot economy state
+  const [credits, setCredits] = useState<number>(() => getPilotCredits());
   const [modConfig, setModConfig] = useState<AircraftModConfig>(() => {
-    return loadSavedMod(initialUnitType) || REAL_WORLD_SPECS[initialUnitType];
+    return loadSavedMod(initialUnitType) || getDefaultGameSpec(initialUnitType);
   });
 
   const [isModActive, setIsModActive] = useState<boolean>(() => isModActiveForUnit(initialUnitType));
   const [notice, setNotice] = useState<string | null>(null);
+
+  const costBreakdown = useMemo(
+    () => calculateModUpgradeCost(selectedUnit, modConfig),
+    [selectedUnit, modConfig, credits, isModActive],
+  );
 
   // 3D Viewport Controls state
   const [testThrottle, setTestThrottle] = useState(0.85);
@@ -163,17 +181,18 @@ export const AircraftModdingModal: React.FC<Props> = ({
     lastY: 0,
   });
 
-  // When selected aircraft changes, load its mod
+  // When selected aircraft changes, load its saved/default mod
   useEffect(() => {
     const saved = loadSavedMod(selectedUnit);
-    setModConfig(saved || REAL_WORLD_SPECS[selectedUnit]);
+    setModConfig(saved || getDefaultGameSpec(selectedUnit));
     setIsModActive(isModActiveForUnit(selectedUnit));
+    setCredits(getPilotCredits());
     setTestWingSweep(0);
     setTestAfterburner(false);
 
     // Adjust camera radius based on aircraft size
-    const isHeavy = selectedUnit === 'B52' || selectedUnit === 'E3' || selectedUnit === 'KC135';
-    orbitState.current.radius = isHeavy ? 48 : 22;
+    const isHeavy = HEAVY_PREVIEW_UNITS.has(selectedUnit);
+    orbitState.current.radius = isHeavy ? 48 : selectedUnit === 'SR71' ? 28 : 22;
   }, [selectedUnit]);
 
   // Notice timeout
@@ -379,50 +398,77 @@ export const AircraftModdingModal: React.FC<Props> = ({
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
     const orbit = orbitState.current;
-    const minR = selectedUnit === 'B52' ? 24 : 10;
-    const maxR = selectedUnit === 'B52' ? 95 : 55;
+    const isHeavy = HEAVY_PREVIEW_UNITS.has(selectedUnit);
+    const minR = isHeavy ? 22 : 10;
+    const maxR = isHeavy ? 95 : 58;
     orbit.radius = Math.max(minR, Math.min(maxR, orbit.radius + e.deltaY * 0.025));
   };
 
-  // Preset Handlers
+  // Preset Handlers (preview in draft, charged on purchase/save)
   const applyPreset = (type: 'AUTHENTIC' | 'DEFAULT' | 'ACE' | 'MAX_PAYLOAD') => {
     let newMod: AircraftModConfig;
     let label = '';
     if (type === 'AUTHENTIC') {
-      newMod = { ...REAL_WORLD_SPECS[selectedUnit], isCustom: false };
-      label = '실기 실전 사양 (Jane’s Authentic) 적용 완료';
+      newMod = { ...REAL_WORLD_SPECS[selectedUnit], isCustom: true };
+      label = '실기 실전 사양 불러옴';
     } else if (type === 'DEFAULT') {
       newMod = { ...getDefaultGameSpec(selectedUnit), isCustom: false };
-      label = '멀티플레이 기본 밸런스 사양 적용 완료';
+      label = '기본 밸런스 사양 불러옴';
     } else if (type === 'ACE') {
       newMod = { ...getOverclockedAceSpec(selectedUnit), isCustom: true };
-      label = '에이스 오버클럭 사양 적용 완료 (고추력·고기동)';
+      label = '에이스 오버클럭 사양 불러옴';
     } else {
       newMod = { ...getMaxPayloadSpec(selectedUnit), isCustom: true };
-      label = '최대 무장 폭장 사양 적용 완료';
+      label = '최대 무장 폭장 사양 불러옴';
     }
 
     setModConfig(newMod);
-    saveCustomMod(newMod);
-    setNotice(label);
+    const previewCost = calculateModUpgradeCost(selectedUnit, newMod).totalCost;
+    if (previewCost === 0) {
+      setNotice(`${label} (추가 비용 없음)`);
+    } else {
+      setNotice(`${label} — 업그레이드 비용 ${previewCost.toLocaleString()} CR`);
+    }
   };
 
   const handleSave = () => {
     const updated = { ...modConfig, isCustom: true };
+    const res = purchaseAndSaveMod(updated);
+    if (!res.ok) {
+      setNotice(res.reason || '전투 자금(CR)이 부족합니다.');
+      return;
+    }
+    setCredits(res.remainingCredits);
     setModConfig(updated);
-    saveCustomMod(updated);
-    setNotice(`${getUnitNameKo(selectedUnit)} 사양이 저장되었습니다.`);
+    setNotice(
+      res.cost > 0
+        ? `${getUnitNameKo(selectedUnit)} 업그레이드 완료 (-${res.cost.toLocaleString()} CR)`
+        : `${getUnitNameKo(selectedUnit)} 사양이 저장되었습니다.`,
+    );
   };
 
   const handleToggleApplySortie = () => {
     const nextState = !isModActive;
-    setIsModActive(nextState);
-    setModActiveForUnit(selectedUnit, nextState);
     if (nextState) {
-      saveCustomMod(modConfig);
-      onApplySortieMod?.(modConfig);
-      setNotice(`[${getUnitNameKo(selectedUnit)}] 실제 출격에 모딩 사양이 적용됩니다.`);
+      const updated = { ...modConfig, isCustom: true };
+      const res = purchaseAndSaveMod(updated);
+      if (!res.ok) {
+        setNotice(res.reason || '전투 자금(CR)이 부족하여 출격 적용할 수 없습니다.');
+        return;
+      }
+      setCredits(res.remainingCredits);
+      setModConfig(updated);
+      setIsModActive(true);
+      setModActiveForUnit(selectedUnit, true);
+      onApplySortieMod?.(updated);
+      setNotice(
+        res.cost > 0
+          ? `[${getUnitNameKo(selectedUnit)}] -${res.cost.toLocaleString()} CR 결제 후 실전 출격 적용!`
+          : `[${getUnitNameKo(selectedUnit)}] 실제 출격에 모딩 사양이 적용됩니다.`,
+      );
     } else {
+      setIsModActive(false);
+      setModActiveForUnit(selectedUnit, false);
       setNotice(`[${getUnitNameKo(selectedUnit)}] 기본 사양으로 출격합니다.`);
     }
   };
@@ -434,14 +480,31 @@ export const AircraftModdingModal: React.FC<Props> = ({
   };
 
   const handleImportJson = (text: string) => {
-    const success = importModsJson(text);
-    if (success) {
-      const saved = loadSavedMod(selectedUnit);
-      if (saved) setModConfig(saved);
-      setIsModActive(isModActiveForUnit(selectedUnit));
-      setNotice('모딩 프리셋을 성공적으로 불러왔습니다.');
+    try {
+      const parsed = JSON.parse(text) as Record<string, Partial<AircraftModConfig>> | Partial<AircraftModConfig>;
+      const entry =
+        parsed && typeof parsed === 'object' && 'unitType' in parsed
+          ? (parsed as Partial<AircraftModConfig>)
+          : (parsed as Record<string, Partial<AircraftModConfig>>)?.[selectedUnit];
+      if (!entry || typeof entry !== 'object') {
+        setNotice(`현재 선택 기체(${selectedUnit})의 유효한 JSON 데이터를 찾지 못했습니다.`);
+        return;
+      }
+      const draft: AircraftModConfig = {
+        ...getDefaultGameSpec(selectedUnit),
+        ...entry,
+        unitType: selectedUnit,
+        isCustom: true,
+      };
+      setModConfig(draft);
+      const previewCost = calculateModUpgradeCost(selectedUnit, draft).totalCost;
+      setNotice(
+        previewCost > 0
+          ? `프리셋 불러옴 — 하단 저장 시 ${previewCost.toLocaleString()} CR 차감`
+          : '모딩 프리셋을 불러왔습니다.',
+      );
       setJsonModalOpen(false);
-    } else {
+    } catch {
       setNotice('유효하지 않은 JSON 데이터입니다.');
     }
   };
@@ -490,7 +553,7 @@ export const AircraftModdingModal: React.FC<Props> = ({
             </div>
 
             {isModActive && (
-              <div className="bg-emerald-950/90 border border-emerald-500/70 text-emerald-300 text-xs px-2.5 py-1.5 rounded flex items-center gap-1.5 font-bold shadow-lg animate-pulse">
+              <div className="bg-emerald-950/90 border border-emerald-500/70 text-emerald-300 text-xs px-2.5 py-1.5 rounded flex items-center gap-1.5 font-bold shadow-lg">
                 <Check className="w-3.5 h-3.5" />
                 <span>실전 출격 적용 중</span>
               </div>
@@ -518,8 +581,8 @@ export const AircraftModdingModal: React.FC<Props> = ({
                 orbitState.current.theta = Math.PI * 0.35;
                 orbitState.current.phi = Math.PI * 0.28;
                 orbitState.current.target.set(0, 0.4, 0);
-                const isHeavy = selectedUnit === 'B52' || selectedUnit === 'E3' || selectedUnit === 'KC135';
-                orbitState.current.radius = isHeavy ? 48 : 22;
+                const isHeavy = HEAVY_PREVIEW_UNITS.has(selectedUnit);
+                orbitState.current.radius = isHeavy ? 48 : selectedUnit === 'SR71' ? 28 : 22;
               }}
               title="카메라 리셋"
               className="p-2 rounded border bg-slate-900/80 border-slate-700 text-slate-400 hover:text-slate-200 backdrop-blur-md transition-colors"
@@ -605,7 +668,7 @@ export const AircraftModdingModal: React.FC<Props> = ({
       {/* Modding Console (Right Area) */}
       <div className="w-full md:w-[500px] lg:w-[580px] h-[56vh] md:h-full flex flex-col border-t md:border-t-0 md:border-l border-cyan-900/50 bg-[#09131e]/98 backdrop-blur-xl overflow-hidden shrink-0">
         {/* Header */}
-        <div className="px-4 py-3 border-b border-cyan-900/40 flex items-center justify-between bg-[#0b1725] shrink-0">
+        <div className="px-4 py-3 border-b border-cyan-900/40 flex items-center justify-between gap-2 bg-[#0b1725] shrink-0">
           <div>
             <div className="text-xs text-cyan-400 font-bold tracking-widest flex items-center gap-1.5">
               <Sliders className="w-3.5 h-3.5" />
@@ -616,13 +679,23 @@ export const AircraftModdingModal: React.FC<Props> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-300 hover:text-white hover:border-slate-500 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="px-2.5 py-1 rounded-lg border border-amber-500/50 bg-amber-950/60 text-right tabular-nums">
+              <div className="text-[9px] text-amber-300/90 flex items-center justify-end gap-1">
+                <Coins className="w-3 h-3" />
+                <span>보유 전투 자금</span>
+              </div>
+              <div className="text-xs font-black text-amber-200">{credits.toLocaleString()} CR</div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-300 hover:text-white hover:border-slate-500 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Aircraft Selector Carousel */}
@@ -1388,8 +1461,48 @@ export const AircraftModdingModal: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Footer Actions */}
+        {/* Footer Actions & Upgrade Cost */}
         <div className="p-3 border-t border-cyan-900/50 bg-[#070e17] flex flex-col gap-2 shrink-0">
+          {/* Itemized Upgrade Invoice */}
+          <div className="bg-[#0b1725] border border-slate-800 rounded-lg px-3 py-2 text-[11px] tabular-nums">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-300 font-bold flex items-center gap-1.5">
+                <Coins className="w-3.5 h-3.5 text-amber-400" />
+                <span>개조 청구 비용</span>
+              </span>
+              <span
+                className={`font-black ${
+                  costBreakdown.totalCost === 0
+                    ? 'text-emerald-300'
+                    : costBreakdown.totalCost > credits
+                      ? 'text-rose-400'
+                      : 'text-amber-300'
+                }`}
+              >
+                {costBreakdown.totalCost === 0
+                  ? '무료 (보유 사양)'
+                  : `${costBreakdown.totalCost.toLocaleString()} CR`}
+              </span>
+            </div>
+            {costBreakdown.items.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1 max-h-14 overflow-y-auto">
+                {costBreakdown.items.map((item) => (
+                  <span
+                    key={item.label}
+                    className="px-1.5 py-0.5 rounded bg-slate-900/90 border border-slate-700/80 text-[9.5px] text-slate-300"
+                  >
+                    {item.label} (+{item.cost.toLocaleString()})
+                  </span>
+                ))}
+              </div>
+            )}
+            {costBreakdown.totalCost > credits && (
+              <div className="mt-1 text-[10px] text-rose-400 font-bold">
+                자금 부족 ({(costBreakdown.totalCost - credits).toLocaleString()} CR 추가 필요 · 적기 격추/시설 타격으로 획득)
+              </div>
+            )}
+          </div>
+
           <div className="flex items-center justify-between bg-[#0b1725] border border-cyan-900/40 rounded-lg px-3 py-2">
             <div>
               <div className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
@@ -1397,14 +1510,14 @@ export const AircraftModdingModal: React.FC<Props> = ({
                 실전 출격 모딩 사양 적용
               </div>
               <div className="text-[10px] text-slate-400">
-                활성화 시 게임 출격 및 멀티플레이 방에서 이 모딩 사양으로 비행합니다.
+                활성화 시 결제된 모딩 사양으로 출격하며 멀티플레이 방에 반영됩니다.
               </div>
             </div>
 
             <button
               type="button"
               onClick={handleToggleApplySortie}
-              className={`px-3 py-1.5 rounded-lg border font-black text-xs transition-all ${
+              className={`px-3 py-1.5 rounded-lg border font-black text-xs transition-all cursor-pointer ${
                 isModActive
                   ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.4)]'
                   : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
@@ -1418,7 +1531,7 @@ export const AircraftModdingModal: React.FC<Props> = ({
             <button
               type="button"
               onClick={handleExportJson}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-300 text-xs font-bold transition-colors flex items-center gap-1.5"
+              className="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-300 text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>JSON 백업/불러오기</span>
@@ -1427,19 +1540,28 @@ export const AircraftModdingModal: React.FC<Props> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => applyPreset('AUTHENTIC')}
-                className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-300 text-xs font-bold transition-colors"
+                onClick={() => applyPreset('DEFAULT')}
+                className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-300 text-xs font-bold transition-colors cursor-pointer"
               >
-                실기 제원으로 초기화
+                기본 제원
               </button>
 
               <button
                 type="button"
+                disabled={costBreakdown.totalCost > credits}
                 onClick={handleSave}
-                className="px-4 py-1.5 rounded-lg border border-cyan-500 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 text-xs font-black tracking-wider transition-all flex items-center gap-1.5 shadow-[0_0_12px_rgba(6,182,212,0.3)]"
+                className={`px-4 py-1.5 rounded-lg border text-xs font-black tracking-wider transition-all flex items-center gap-1.5 ${
+                  costBreakdown.totalCost > credits
+                    ? 'border-rose-700/60 bg-rose-950/50 text-rose-300 opacity-70 cursor-not-allowed'
+                    : 'border-cyan-500 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 shadow-[0_0_12px_rgba(6,182,212,0.3)] cursor-pointer'
+                }`}
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>모딩 사양 저장</span>
+                <span>
+                  {costBreakdown.totalCost > 0
+                    ? `구매 및 저장 (${costBreakdown.totalCost.toLocaleString()} CR)`
+                    : '모딩 사양 저장'}
+                </span>
               </button>
             </div>
           </div>
