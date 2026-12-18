@@ -3,7 +3,10 @@ import type { TeamId } from '../shared/protocol';
 import {
   addDetailedCockpitAssembly,
   addWingtipNavLights,
+  createCompressorFanTexture,
   createDetailedBombMesh,
+  createExtrudedAirfoil,
+  createExtrudedVerticalFin,
   createFeatheredNozzleGroup,
 } from './aircraftPartHelpers';
 
@@ -120,54 +123,67 @@ export function createRafaleModel(
     new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.42, metalness: 0.3 }),
   );
 
-  // Sleek blended French delta fuselage
-  const centerBody = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(0.64, 0.78, 7.3, 14).rotateX(Math.PI / 2)),
-    hullMat,
-  );
-  centerBody.scale.set(1.24, 0.84, 1);
-  centerBody.position.set(0, 0.08, 0.55);
-  centerBody.castShadow = !isSoftwareGl;
-  root.add(centerBody);
-
-  const fwdNose = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(0.24, 0.64, 3.4, 14).rotateX(Math.PI / 2)),
-    hullMat,
-  );
-  fwdNose.scale.set(1.02, 0.86, 1);
-  fwdNose.position.set(0, 0.04, -4.75);
-  root.add(fwdNose);
+  // Sleek area-ruled blended French delta fuselage (LatheGeometry aligned to -Z forward)
+  const fuseProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.22, 0.85),
+    new THREE.Vector2(0.46, 2.2),
+    new THREE.Vector2(0.68, 4.1),
+    new THREE.Vector2(0.76, 6.8),
+    new THREE.Vector2(0.74, 10.6),
+    new THREE.Vector2(0.56, 13.0),
+    new THREE.Vector2(0.42, 13.8),
+  ];
+  const fuseGeo = track(new THREE.LatheGeometry(fuseProfile, 22));
+  fuseGeo.rotateX(Math.PI / 2);
+  fuseGeo.translate(0, 0.04, -7.85);
+  fuseGeo.scale(1.16, 0.78, 1.0);
+  fuseGeo.computeVertexNormals();
+  const fuseMesh = new THREE.Mesh(fuseGeo, hullMat);
+  fuseMesh.castShadow = !isSoftwareGl;
+  fuseMesh.receiveShadow = true;
+  root.add(fuseMesh);
 
   const radome = new THREE.Mesh(
-    track(new THREE.ConeGeometry(0.25, 1.8, 14).rotateX(-Math.PI / 2)),
+    track(new THREE.ConeGeometry(0.28, 1.95, 16).rotateX(-Math.PI / 2)),
     radomeMat,
   );
-  radome.position.set(0, 0.02, -7.32);
+  radome.scale.set(1.06, 0.82, 1);
+  radome.position.set(0, 0.02, -7.1);
   root.add(radome);
+
+  // Dorsal avionics spine tapering behind canopy into fin root
+  const spineGeo = track(new THREE.CapsuleGeometry(0.28, 5.2, 6, 12).rotateX(Math.PI / 2));
+  spineGeo.scale(1.0, 0.65, 1.0);
+  const spine = new THREE.Mesh(spineGeo, hullMat);
+  spine.position.set(0, 0.44, 0.75);
+  root.add(spine);
 
   // Signature fixed starboard refueling probe ahead of canopy
   const probe = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(0.032, 0.04, 1.15, 8).rotateX(Math.PI / 2)),
+    track(new THREE.CylinderGeometry(0.028, 0.036, 1.15, 8).rotateX(Math.PI / 2)),
     darkMetalMat,
   );
-  probe.position.set(0.32, 0.36, -5.05);
+  probe.position.set(0.32, 0.3, -4.95);
   probe.rotation.y = 0.08;
   root.add(probe);
 
-  // Semi-ventral kidney engine intakes
+  // Semi-ventral kidney engine intakes with recessed cavity & fan blades
+  const fanTex = createCompressorFanTexture(track);
+  const fanMat = track(new THREE.MeshBasicMaterial({ map: fanTex }));
+  const intakeGeo = track(new THREE.CylinderGeometry(0.36, 0.42, 4.8, 14).rotateX(Math.PI / 2));
+  const lipGeo = track(new THREE.CylinderGeometry(0.34, 0.34, 0.16, 14).rotateX(Math.PI / 2));
+  const fanGeo = track(new THREE.CircleGeometry(0.25, 14));
   for (const s of [-1, 1]) {
-    const intake = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(0.38, 0.42, 4.1, 12).rotateX(Math.PI / 2)),
-      hullMat,
-    );
-    intake.scale.set(1.1, 0.78, 1);
-    intake.position.set(s * 0.78, -0.14, -0.2);
-    const lip = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(0.35, 0.35, 0.14, 12).rotateX(Math.PI / 2)),
-      darkMetalMat,
-    );
-    lip.position.set(s * 0.78, -0.14, -2.25);
-    root.add(intake, lip);
+    const intake = new THREE.Mesh(intakeGeo, hullMat);
+    intake.scale.set(1.12, 0.76, 1);
+    intake.position.set(s * 0.74, -0.14, 0.35);
+    const lip = new THREE.Mesh(lipGeo, darkMetalMat);
+    lip.scale.set(1.05, 0.74, 1);
+    lip.position.set(s * 0.74, -0.14, -2.06);
+    const fan = new THREE.Mesh(fanGeo, fanMat);
+    fan.position.set(s * 0.74, -0.14, -1.94);
+    root.add(intake, lip, fan);
   }
 
   // Twin closely-spaced M88 engine nozzles + afterburners
@@ -184,107 +200,120 @@ export function createRafaleModel(
 
   for (const s of [-1, 1]) {
     const noz = createFeatheredNozzleGroup(0.38, 0.88, track, darkMetalMat, titaniumMat);
-    noz.position.set(s * 0.38, 0.04, 4.55);
+    noz.position.set(s * 0.37, 0.04, 5.45);
     const ab = new THREE.Mesh(coneGeo, abMat);
-    ab.position.set(s * 0.38, 0.04, 4.95);
+    ab.position.set(s * 0.37, 0.04, 5.85);
     const core = new THREE.Mesh(coreGeo, coreMat);
-    core.position.set(s * 0.38, 0.04, 4.95);
+    core.position.set(s * 0.37, 0.04, 5.85);
     root.add(noz, ab, core);
     afterburnerCones.push(ab);
     afterburnerCores.push(core);
   }
 
-  // Gold-tinted ITO Framed Canopy & Pilot
+  // Gold-tinted ITO Flush Teardrop Canopy & Pilot
   const { canopyMesh, pilotGroup } = addDetailedCockpitAssembly(
     {
       root,
-      center: [0, 0.66, -3.25],
+      center: [0, 0.46, -3.55],
       length: 2.75,
-      width: 0.84,
-      height: 0.66,
+      width: 0.78,
+      height: 0.56,
       goldTint: true,
+      style: 'FRAMED',
       isSoftwareGl,
     },
     track,
   );
 
-  // Close-coupled forward canards (high-mounted just behind cockpit)
-  const canardShape = new THREE.Shape();
-  canardShape.moveTo(0, 0.65);
-  canardShape.lineTo(1.72, -0.35);
-  canardShape.lineTo(1.72, -0.95);
-  canardShape.lineTo(0, -0.58);
-  canardShape.closePath();
-  const canardGeo = track(new THREE.ExtrudeGeometry(canardShape, { depth: 0.07, bevelEnabled: false }));
-  canardGeo.rotateX(Math.PI / 2);
+  // Close-coupled forward canards (high-mounted just behind cockpit, sweeping aft)
+  const canardGeo = createExtrudedAirfoil(
+    [
+      [0, 0.7],
+      [1.75, -0.35],
+      [1.75, -0.92],
+      [0, -0.52],
+    ],
+    0.07,
+    track,
+    0.015,
+  );
 
   const leftCanard = new THREE.Mesh(canardGeo, hullMat);
   leftCanard.scale.x = -1;
-  leftCanard.position.set(-0.62, 0.34, -2.05);
+  leftCanard.position.set(-0.62, 0.24, -2.05);
   const rightCanard = new THREE.Mesh(canardGeo, hullMat);
-  rightCanard.position.set(0.62, 0.34, -2.05);
+  rightCanard.position.set(0.62, 0.24, -2.05);
   root.add(leftCanard, rightCanard);
 
-  // Signature compound swept delta wing + wingtip MICA rails
-  const deltaShape = new THREE.Shape();
-  deltaShape.moveTo(0, 2.25);
-  deltaShape.lineTo(4.65, -1.35);
-  deltaShape.lineTo(4.65, -2.7);
-  deltaShape.lineTo(0, -2.45);
-  deltaShape.closePath();
-  const deltaGeo = track(new THREE.ExtrudeGeometry(deltaShape, { depth: 0.1, bevelEnabled: false }));
-  deltaGeo.rotateX(Math.PI / 2);
+  // Signature French compound cranked swept delta wing (forward root LERX into swept delta) + wingtip MICA rails
+  const deltaGeo = createExtrudedAirfoil(
+    [
+      [0.58, 3.35],
+      [1.45, 1.55],
+      [4.75, -1.55],
+      [4.75, -2.65],
+      [0.65, -2.45],
+    ],
+    0.11,
+    track,
+    0.02,
+  );
 
-  const leftWing = new THREE.Mesh(deltaGeo, hullMat);
-  leftWing.scale.x = -1;
-  leftWing.position.set(-0.82, 0.04, 1.35);
   const rightWing = new THREE.Mesh(deltaGeo, hullMat);
-  rightWing.position.set(0.82, 0.04, 1.35);
+  rightWing.position.set(0, 0.0, 1.45);
+  rightWing.castShadow = !isSoftwareGl;
+  const leftWing = rightWing.clone();
+  leftWing.scale.x = -1;
   root.add(leftWing, rightWing);
 
-  const railGeo = track(new THREE.BoxGeometry(0.12, 0.1, 1.95));
+  const railGeo = track(new THREE.BoxGeometry(0.11, 0.09, 1.95));
   const leftRail = new THREE.Mesh(railGeo, darkMetalMat);
-  leftRail.position.set(-5.48, 0.04, 3.35);
+  leftRail.position.set(-4.8, 0.0, 3.35);
   const rightRail = new THREE.Mesh(railGeo, darkMetalMat);
-  rightRail.position.set(5.48, 0.04, 3.35);
+  rightRail.position.set(4.8, 0.0, 3.35);
   root.add(leftRail, rightRail);
-  addWingtipNavLights(root, [-5.52, 0.04, 3.85], [5.52, 0.04, 3.85], track, 0.075);
+  addWingtipNavLights(root, [-4.86, 0.0, 3.55], [4.86, 0.0, 3.55], track, 0.075);
 
-  // Trailing-edge Elevons
-  const elevonGeo = track(new THREE.BoxGeometry(2.65, 0.07, 0.56));
+  // Trailing-edge Elevons seated flush along delta trailing edge
+  const elevonGeo = track(new THREE.BoxGeometry(2.75, 0.07, 0.52));
   const leftElevon = new THREE.Mesh(elevonGeo, hullMat);
-  leftElevon.position.set(-2.9, 0.04, 3.85);
+  leftElevon.position.set(-2.65, 0.0, 3.92);
   const rightElevon = new THREE.Mesh(elevonGeo, hullMat);
-  rightElevon.position.set(2.9, 0.04, 3.85);
+  rightElevon.position.set(2.65, 0.0, 3.92);
   root.add(leftElevon, rightElevon);
 
-  // Tall single swept vertical fin with top Spectra EW pod
-  const finShape = new THREE.Shape();
-  finShape.moveTo(0, 0);
-  finShape.lineTo(2.4, 0);
-  finShape.lineTo(3.15, 2.28);
-  finShape.lineTo(2.1, 2.28);
-  finShape.closePath();
-  const finGeo = track(new THREE.ExtrudeGeometry(finShape, { depth: 0.1, bevelEnabled: false }));
-  finGeo.rotateY(Math.PI / 2);
+  // Tall single aft-swept vertical fin with top Spectra EW pod & attached rudder
+  const finGeo = createExtrudedVerticalFin(
+    [
+      [0, 0],
+      [2.45, 0],
+      [3.25, 2.38],
+      [2.15, 2.38],
+      [0.25, 0.45],
+    ],
+    0.1,
+    track,
+    0.02,
+  );
   const finMesh = new THREE.Mesh(finGeo, hullMat);
-  finMesh.position.set(-0.05, 0.45, 2.15);
+  finMesh.position.set(0, 0.42, 2.15);
+  finMesh.castShadow = !isSoftwareGl;
 
   const ewPod = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 0.24, 1.15)), accentMat);
-  ewPod.position.set(0, 2.72, 4.75);
-  const rudder = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 1.55, 0.48)), hullMat);
-  rudder.position.set(0, 1.38, 4.9);
+  ewPod.position.set(0, 2.8, 4.85);
+  const rudder = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 1.65, 0.48)), hullMat);
+  rudder.position.set(0, 1.56, 5.05);
   root.add(finMesh, ewPod, rudder);
 
   // Wingtip & Underwing MICA / Meteor Missiles
   const missileMeshes: THREE.Group[] = [];
   const mounts: Array<[number, number, number]> = [
-    [-5.55, 0.04, 3.2],
-    [5.55, 0.04, 3.2],
-    [-2.5, -0.22, 1.85],
-    [2.5, -0.22, 1.85],
-    [-3.75, -0.22, 2.45],
-    [3.75, -0.22, 2.45],
+    [-4.88, 0.0, 3.2],
+    [4.88, 0.0, 3.2],
+    [-2.15, -0.24, 1.95],
+    [2.15, -0.24, 1.95],
+    [-3.35, -0.24, 2.65],
+    [3.35, -0.24, 2.65],
   ];
   for (const [mx, my, mz] of mounts) {
     const m = createMicaMissileMesh(teamAccent);
@@ -296,10 +325,10 @@ export function createRafaleModel(
   // Underwing AASM Hammer / EXOCET Ordnance
   const bombMeshes: THREE.Group[] = [];
   const bombMounts: Array<[number, number, number]> = [
-    [-1.85, -0.3, 1.45],
-    [1.85, -0.3, 1.45],
-    [-3.1, -0.3, 2.05],
-    [3.1, -0.3, 2.05],
+    [-1.65, -0.32, 1.65],
+    [1.65, -0.32, 1.65],
+    [-2.8, -0.32, 2.3],
+    [2.8, -0.32, 2.3],
   ];
   for (const [bx, by, bz] of bombMounts) {
     const b = createDetailedBombMesh('AGM', team, track);
@@ -356,11 +385,11 @@ export function createRafaleModel(
     rightMainGearPivot,
     missileMeshes,
     bombMeshes,
-    leftWingtipLocal: new THREE.Vector3(-5.55, 0.04, 3.8),
-    rightWingtipLocal: new THREE.Vector3(5.55, 0.04, 3.8),
-    muzzleLocal: new THREE.Vector3(-0.78, -0.1, -2.5),
-    exhaustLocal: new THREE.Vector3(0, 0.04, 5.1),
-    cockpitEyeLocal: new THREE.Vector3(0, 1.0, -3.32),
+    leftWingtipLocal: new THREE.Vector3(-4.88, 0.0, 3.55),
+    rightWingtipLocal: new THREE.Vector3(4.88, 0.0, 3.55),
+    muzzleLocal: new THREE.Vector3(-0.74, -0.1, -2.2),
+    exhaustLocal: new THREE.Vector3(0, 0.04, 6.0),
+    cockpitEyeLocal: new THREE.Vector3(0, 0.88, -3.6),
     dispose: () => {
       for (const d of disposables) d.dispose();
     },

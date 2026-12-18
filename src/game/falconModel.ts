@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { TeamId } from '../shared/protocol';
-import { addWingtipNavLights, createDetailedBombMesh } from './aircraftPartHelpers';
+import { addWingtipNavLights, createDetailedBombMesh, createSculptedCanopyGeometry } from './aircraftPartHelpers';
 
 export interface FalconTextures {
   hullMap: THREE.Texture;
@@ -427,13 +427,13 @@ export function createFalconModel(
     }),
   );
   const seatGroup = new THREE.Group();
-  const seatBack = new THREE.Mesh(track(new THREE.BoxGeometry(0.46, 0.78, 0.16)), seatMat);
-  seatBack.position.set(0, 0.78, -2.52);
-  seatBack.rotation.x = -0.22;
-  const seatHeadrest = new THREE.Mesh(track(new THREE.BoxGeometry(0.36, 0.28, 0.2)), seatMat);
-  seatHeadrest.position.set(0, 1.18, -2.44);
-  const seatPan = new THREE.Mesh(track(new THREE.BoxGeometry(0.48, 0.14, 0.48)), seatMat);
-  seatPan.position.set(0, 0.46, -2.76);
+  const seatBack = new THREE.Mesh(track(new THREE.BoxGeometry(0.44, 0.68, 0.15)), seatMat);
+  seatBack.position.set(0, 0.62, -2.52);
+  seatBack.rotation.x = -0.24;
+  const seatHeadrest = new THREE.Mesh(track(new THREE.BoxGeometry(0.32, 0.24, 0.18)), seatMat);
+  seatHeadrest.position.set(0, 0.94, -2.44);
+  const seatPan = new THREE.Mesh(track(new THREE.BoxGeometry(0.46, 0.12, 0.46)), seatMat);
+  seatPan.position.set(0, 0.34, -2.76);
   seatGroup.add(seatBack, seatHeadrest, seatPan);
   root.add(seatGroup);
 
@@ -453,24 +453,22 @@ export function createFalconModel(
       metalness: 0.92,
     }),
   );
-  const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.2, 0.34, 6, 12)), pilotMat);
-  torso.position.set(0, 0.72, -2.76);
-  torso.rotation.x = -0.2;
-  const helmet = new THREE.Mesh(track(new THREE.SphereGeometry(0.175, 16, 14)), pilotMat);
-  helmet.position.set(0, 1.07, -2.82);
+  const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.18, 0.3, 6, 12)), pilotMat);
+  torso.position.set(0, 0.58, -2.76);
+  torso.rotation.x = -0.22;
+  const helmet = new THREE.Mesh(track(new THREE.SphereGeometry(0.155, 16, 14)), pilotMat);
+  helmet.position.set(0, 0.87, -2.82);
   const visor = new THREE.Mesh(
-    track(new THREE.SphereGeometry(0.165, 14, 10, 0, Math.PI, 0.2, 1.1)),
+    track(new THREE.SphereGeometry(0.145, 14, 10, 0, Math.PI, 0.2, 1.1)),
     visorMat,
   );
-  visor.position.set(0, 1.08, -2.85);
+  visor.position.set(0, 0.88, -2.85);
   visor.rotation.y = Math.PI;
   pilotGroup.add(torso, helmet, visor);
   root.add(pilotGroup);
 
-  // 11. Sculpted Bubble Canopy (Textured with user's Glass_Cockpit_d0e7073c.png)
-  const canopyGeo = track(new THREE.CapsuleGeometry(0.46, 2.05, 10, 20));
-  canopyGeo.rotateX(Math.PI / 2);
-  canopyGeo.scale(1.0, 0.9, 1.0);
+  // 11. Sculpted Flush F-16 Frameless Teardrop Canopy
+  const canopyGeo = createSculptedCanopyGeometry(0.86, 0.58, 2.95, track, false);
   const canopyMat = track(
     new THREE.MeshPhysicalMaterial({
       color: 0xbfe7ff,
@@ -488,7 +486,7 @@ export function createFalconModel(
     }),
   );
   const canopyMesh = new THREE.Mesh(canopyGeo, canopyMat);
-  canopyMesh.position.set(0, 0.78, -3.05);
+  canopyMesh.position.set(0, 0.5, -3.05);
   canopyMesh.renderOrder = 5;
   root.add(canopyMesh);
 
@@ -603,7 +601,7 @@ export function createFalconModel(
     rightWingtipLocal: new THREE.Vector3(4.9, 0.0, 3.3),
     muzzleLocal: new THREE.Vector3(0, 0.1, -6.9),
     exhaustLocal: new THREE.Vector3(0, 0, 6.65),
-    cockpitEyeLocal: new THREE.Vector3(0, 1.12, -3.15),
+    cockpitEyeLocal: new THREE.Vector3(0, 0.94, -3.15),
     dispose: () => {
       for (const d of disposables) d.dispose();
     },

@@ -3,7 +3,10 @@ import type { TeamId } from '../shared/protocol';
 import {
   addDetailedCockpitAssembly,
   addWingtipNavLights,
+  createCompressorFanTexture,
   createDetailedBombMesh,
+  createExtrudedAirfoil,
+  createExtrudedVerticalFin,
   createFeatheredNozzleGroup,
 } from './aircraftPartHelpers';
 
@@ -125,57 +128,76 @@ export function createFa18Model(
     new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.42, metalness: 0.32 }),
   );
 
-  // Center fuselage
-  const centerBody = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(0.68, 0.84, 7.6, 14).rotateX(Math.PI / 2)),
-    hullMat,
-  );
-  centerBody.scale.set(1.32, 0.84, 1);
-  centerBody.position.set(0, 0.08, 0.45);
-  centerBody.castShadow = !isSoftwareGl;
-  root.add(centerBody);
-
-  // Forward cockpit fuselage & nose cone
-  const fwdNose = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(0.24, 0.68, 3.6, 14).rotateX(Math.PI / 2)),
-    hullMat,
-  );
-  fwdNose.scale.set(1.06, 0.86, 1);
-  fwdNose.position.set(0, 0.04, -5.05);
-  root.add(fwdNose);
+  // Sculpted Lofted Hornet Fuselage (-Z forward)
+  const fuseProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.22, 0.85),
+    new THREE.Vector2(0.46, 2.2),
+    new THREE.Vector2(0.68, 4.1),
+    new THREE.Vector2(0.8, 6.8),
+    new THREE.Vector2(0.76, 10.8),
+    new THREE.Vector2(0.58, 13.8),
+  ];
+  const fuseGeo = track(new THREE.LatheGeometry(fuseProfile, 22));
+  fuseGeo.rotateX(Math.PI / 2);
+  fuseGeo.translate(0, 0.04, -8.1);
+  fuseGeo.scale(1.22, 0.8, 1.0);
+  fuseGeo.computeVertexNormals();
+  const fuseMesh = new THREE.Mesh(fuseGeo, hullMat);
+  fuseMesh.castShadow = !isSoftwareGl;
+  fuseMesh.receiveShadow = true;
+  root.add(fuseMesh);
 
   const radome = new THREE.Mesh(
-    track(new THREE.ConeGeometry(0.25, 1.85, 14).rotateX(-Math.PI / 2)),
+    track(new THREE.ConeGeometry(0.27, 1.95, 16).rotateX(-Math.PI / 2)),
     radomeMat,
   );
-  radome.position.set(0, 0.02, -7.75);
+  radome.position.set(0, 0.02, -7.35);
   root.add(radome);
 
-  // Signature F/A-18C LERX (sweeping leading-edge root extensions along cockpit)
-  const lerxShape = new THREE.Shape();
-  lerxShape.moveTo(0.45, 4.9);
-  lerxShape.quadraticCurveTo(0.75, 2.9, 1.5, 1.2);
-  lerxShape.lineTo(1.72, -1.2);
-  lerxShape.lineTo(0.55, -1.2);
-  lerxShape.closePath();
-  const lerxGeo = track(new THREE.ExtrudeGeometry(lerxShape, { depth: 0.14, bevelEnabled: false }));
-  lerxGeo.rotateX(Math.PI / 2);
+  // Dorsal spine behind canopy
+  const spineGeo = track(new THREE.CapsuleGeometry(0.3, 5.2, 6, 12).rotateX(Math.PI / 2));
+  spineGeo.scale(1.02, 0.64, 1.0);
+  const spine = new THREE.Mesh(spineGeo, hullMat);
+  spine.position.set(0, 0.44, 0.65);
+  root.add(spine);
 
-  const leftLerx = new THREE.Mesh(lerxGeo, hullMat);
-  leftLerx.scale.x = -1;
-  leftLerx.position.set(0, 0.14, -0.3);
+  // Signature F/A-18C LERX (sweeping smoothly forward beside canopy to wing root)
+  const lerxGeo = createExtrudedAirfoil(
+    [
+      [0.44, 4.65],
+      [0.82, 2.85],
+      [1.42, 1.05],
+      [1.52, -0.75],
+      [0.52, -0.75],
+    ],
+    0.13,
+    track,
+    0.02,
+  );
+
   const rightLerx = new THREE.Mesh(lerxGeo, hullMat);
-  rightLerx.position.set(0, 0.14, -0.3);
+  rightLerx.position.set(0, 0.08, 0.05);
+  const leftLerx = rightLerx.clone();
+  leftLerx.scale.x = -1;
   root.add(leftLerx, rightLerx);
 
-  // Side kidney engine intakes beneath LERX
-  const intakeGeo = track(new THREE.BoxGeometry(0.68, 0.62, 3.8));
+  // Rounded-kidney engine intakes beneath LERX with dark cavity & compressor fan
+  const fanTex = createCompressorFanTexture(track);
+  const fanMat = track(new THREE.MeshBasicMaterial({ map: fanTex }));
+  const intakeGeo = track(new THREE.CylinderGeometry(0.36, 0.4, 4.2, 14).rotateX(Math.PI / 2));
+  const lipGeo = track(new THREE.CylinderGeometry(0.35, 0.35, 0.14, 14).rotateX(Math.PI / 2));
+  const fanGeo = track(new THREE.CircleGeometry(0.24, 14));
   for (const s of [-1, 1]) {
     const intake = new THREE.Mesh(intakeGeo, hullMat);
-    intake.position.set(s * 0.96, -0.14, -0.35);
-    const lip = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.56, 0.12)), darkMetalMat);
-    lip.position.set(s * 0.96, -0.14, -2.28);
-    root.add(intake, lip);
+    intake.scale.set(1.05, 0.86, 1);
+    intake.position.set(s * 0.9, -0.14, 0.15);
+    const lip = new THREE.Mesh(lipGeo, darkMetalMat);
+    lip.scale.set(1.02, 0.82, 1);
+    lip.position.set(s * 0.9, -0.14, -1.96);
+    const fan = new THREE.Mesh(fanGeo, fanMat);
+    fan.position.set(s * 0.9, -0.14, -1.84);
+    root.add(intake, lip, fan);
   }
 
   // Twin closely-coupled aft engine nacelles + exhausts
@@ -195,123 +217,133 @@ export function createFa18Model(
       track(new THREE.CylinderGeometry(0.46, 0.44, 3.8, 12).rotateX(Math.PI / 2)),
       hullMat,
     );
-    nac.position.set(s * 0.44, 0.04, 3.3);
+    nac.position.set(s * 0.44, 0.04, 3.45);
     const noz = createFeatheredNozzleGroup(0.39, 0.9, track, darkMetalMat, titaniumMat);
-    noz.position.set(s * 0.44, 0.04, 5.45);
+    noz.position.set(s * 0.44, 0.04, 5.55);
     const ab = new THREE.Mesh(coneGeo, abMat);
-    ab.position.set(s * 0.44, 0.04, 5.85);
+    ab.position.set(s * 0.44, 0.04, 5.95);
     const core = new THREE.Mesh(coreGeo, coreMat);
-    core.position.set(s * 0.44, 0.04, 5.85);
+    core.position.set(s * 0.44, 0.04, 5.95);
     root.add(nac, noz, ab, core);
     afterburnerCones.push(ab);
     afterburnerCores.push(core);
   }
 
-  // Framed HUD Canopy & Pilot
+  // Flush Framed Bubble Canopy & Pilot
   const { canopyMesh, pilotGroup } = addDetailedCockpitAssembly(
     {
       root,
-      center: [0, 0.68, -3.45],
-      length: 2.8,
-      width: 0.84,
-      height: 0.68,
+      center: [0, 0.46, -3.75],
+      length: 2.75,
+      width: 0.78,
+      height: 0.56,
+      style: 'FRAMED',
       isSoftwareGl,
     },
     track,
   );
 
-  // Trapezoidal main wings + wingtip launcher rails
-  const wingShape = new THREE.Shape();
-  wingShape.moveTo(0, 1.25);
-  wingShape.lineTo(4.75, -0.35);
-  wingShape.lineTo(4.75, -1.65);
-  wingShape.lineTo(0, -1.45);
-  wingShape.closePath();
-  const wingGeo = track(new THREE.ExtrudeGeometry(wingShape, { depth: 0.11, bevelEnabled: false }));
-  wingGeo.rotateX(Math.PI / 2);
+  // Trapezoidal Hornet main wings + wingtip launcher rails
+  const wingGeo = createExtrudedAirfoil(
+    [
+      [0.85, 1.35],
+      [5.55, -0.35],
+      [5.55, -1.55],
+      [0.9, -1.45],
+    ],
+    0.12,
+    track,
+    0.02,
+  );
 
-  const leftWing = new THREE.Mesh(wingGeo, hullMat);
-  leftWing.scale.x = -1;
-  leftWing.position.set(-1.1, 0.06, 0.9);
   const rightWing = new THREE.Mesh(wingGeo, hullMat);
-  rightWing.position.set(1.1, 0.06, 0.9);
+  rightWing.position.set(0, 0.02, 0.85);
+  rightWing.castShadow = !isSoftwareGl;
+  const leftWing = rightWing.clone();
+  leftWing.scale.x = -1;
   root.add(leftWing, rightWing);
 
-  // Wingtip launch rails
-  const railGeo = track(new THREE.BoxGeometry(0.14, 0.1, 2.05));
+  // Wingtip launch rails flush on wingtips
+  const railGeo = track(new THREE.BoxGeometry(0.12, 0.09, 2.05));
   const leftRail = new THREE.Mesh(railGeo, darkMetalMat);
-  leftRail.position.set(-5.88, 0.04, 1.72);
+  leftRail.position.set(-5.6, 0.02, 1.75);
   const rightRail = new THREE.Mesh(railGeo, darkMetalMat);
-  rightRail.position.set(5.88, 0.04, 1.72);
+  rightRail.position.set(5.6, 0.02, 1.75);
   root.add(leftRail, rightRail);
-  addWingtipNavLights(root, [-5.92, 0.04, 2.55], [5.92, 0.04, 2.55], track, 0.075);
+  addWingtipNavLights(root, [-5.66, 0.02, 2.25], [5.66, 0.02, 2.25], track, 0.075);
 
-  // Flaperons
-  const flapGeo = track(new THREE.BoxGeometry(2.3, 0.07, 0.56));
+  // Flaperons flush on trailing edge
+  const flapGeo = track(new THREE.BoxGeometry(2.45, 0.07, 0.54));
   const leftFlaperon = new THREE.Mesh(flapGeo, hullMat);
-  leftFlaperon.position.set(-3.1, 0.05, 2.25);
+  leftFlaperon.position.set(-3.1, 0.02, 2.34);
   const rightFlaperon = new THREE.Mesh(flapGeo, hullMat);
-  rightFlaperon.position.set(3.1, 0.05, 2.25);
+  rightFlaperon.position.set(3.1, 0.02, 2.34);
   root.add(leftFlaperon, rightFlaperon);
 
   // All-moving horizontal stabilators
-  const stabShape = new THREE.Shape();
-  stabShape.moveTo(0, 0.85);
-  stabShape.lineTo(2.05, -0.25);
-  stabShape.lineTo(2.05, -1.1);
-  stabShape.lineTo(0, -0.9);
-  stabShape.closePath();
-  const stabGeo = track(new THREE.ExtrudeGeometry(stabShape, { depth: 0.08, bevelEnabled: false }));
-  stabGeo.rotateX(Math.PI / 2);
+  const stabGeo = createExtrudedAirfoil(
+    [
+      [0.72, 0.85],
+      [2.85, -0.35],
+      [2.85, -1.15],
+      [0.75, -0.92],
+    ],
+    0.08,
+    track,
+    0.018,
+  );
 
-  const leftStab = new THREE.Mesh(stabGeo, hullMat);
-  leftStab.scale.x = -1;
-  leftStab.position.set(-0.78, 0.02, 4.7);
   const rightStab = new THREE.Mesh(stabGeo, hullMat);
-  rightStab.position.set(0.78, 0.02, 4.7);
+  rightStab.position.set(0, 0.02, 4.95);
+  const leftStab = rightStab.clone();
+  leftStab.scale.x = -1;
   root.add(leftStab, rightStab);
 
-  // Signature twin outward-canted vertical tails (canted 20 deg)
-  const vtailShape = new THREE.Shape();
-  vtailShape.moveTo(0, 0);
-  vtailShape.lineTo(1.75, 0);
-  vtailShape.lineTo(2.45, 2.05);
-  vtailShape.lineTo(1.45, 2.05);
-  vtailShape.closePath();
-  const vtailGeo = track(new THREE.ExtrudeGeometry(vtailShape, { depth: 0.09, bevelEnabled: false }));
-  vtailGeo.rotateY(Math.PI / 2);
+  // Signature twin outward-canted Hornet vertical tails (canted 20 deg, set ahead of stabs)
+  const vtailGeo = createExtrudedVerticalFin(
+    [
+      [0, 0],
+      [1.75, 0],
+      [2.45, 2.05],
+      [1.45, 2.05],
+      [0.2, 0.25],
+    ],
+    0.09,
+    track,
+    0.02,
+  );
 
-  const rudderGeo = track(new THREE.BoxGeometry(0.08, 1.35, 0.45));
+  const rudderGeo = track(new THREE.BoxGeometry(0.08, 1.38, 0.45));
   const leftFinGroup = new THREE.Group();
-  leftFinGroup.position.set(-0.82, 0.36, 3.0);
+  leftFinGroup.position.set(-0.78, 0.34, 2.85);
   leftFinGroup.rotation.z = 0.35;
   const leftVtail = new THREE.Mesh(vtailGeo, hullMat);
   const leftTip = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, 0.24, 1.0)), accentMat);
-  leftTip.position.set(-0.04, 1.98, 1.95);
+  leftTip.position.set(0, 1.98, 1.95);
   const leftRudder = new THREE.Mesh(rudderGeo, hullMat);
-  leftRudder.position.set(-0.04, 0.85, 2.02);
+  leftRudder.position.set(0, 0.96, 2.12);
   leftFinGroup.add(leftVtail, leftTip, leftRudder);
 
   const rightFinGroup = new THREE.Group();
-  rightFinGroup.position.set(0.82, 0.36, 3.0);
+  rightFinGroup.position.set(0.78, 0.34, 2.85);
   rightFinGroup.rotation.z = -0.35;
   const rightVtail = new THREE.Mesh(vtailGeo, hullMat);
   const rightTip = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, 0.24, 1.0)), accentMat);
-  rightTip.position.set(0.04, 1.98, 1.95);
+  rightTip.position.set(0, 1.98, 1.95);
   const rightRudder = new THREE.Mesh(rudderGeo, hullMat);
-  rightRudder.position.set(0.04, 0.85, 2.02);
+  rightRudder.position.set(0, 0.96, 2.12);
   rightFinGroup.add(rightVtail, rightTip, rightRudder);
   root.add(leftFinGroup, rightFinGroup);
 
   // Underwing + Wingtip Missiles
   const missileMeshes: THREE.Group[] = [];
   const mounts: Array<[number, number, number]> = [
-    [-5.95, 0.04, 1.55],
-    [5.95, 0.04, 1.55],
-    [-2.7, -0.25, 1.15],
-    [2.7, -0.25, 1.15],
-    [-3.95, -0.25, 1.55],
-    [3.95, -0.25, 1.55],
+    [-5.68, 0.02, 1.6],
+    [5.68, 0.02, 1.6],
+    [-2.45, -0.26, 1.15],
+    [2.45, -0.26, 1.15],
+    [-3.75, -0.26, 1.55],
+    [3.75, -0.26, 1.55],
   ];
   for (const [mx, my, mz] of mounts) {
     const m = createNavyMissileMesh(teamAccent);
@@ -323,10 +355,10 @@ export function createFa18Model(
   // Underwing JDAM / GBU Strike Bombs
   const bombMeshes: THREE.Group[] = [];
   const bombCoords: Array<[number, number, number]> = [
-    [-2.25, -0.34, 1.05],
-    [2.25, -0.34, 1.05],
-    [-3.35, -0.34, 1.45],
-    [3.35, -0.34, 1.45],
+    [-2.05, -0.34, 1.05],
+    [2.05, -0.34, 1.05],
+    [-3.15, -0.34, 1.45],
+    [3.15, -0.34, 1.45],
   ];
   for (const [bx, by, bz] of bombCoords) {
     const b = createDetailedBombMesh('GBU', team, track);
@@ -384,11 +416,11 @@ export function createFa18Model(
     rightMainGearPivot,
     missileMeshes,
     bombMeshes,
-    leftWingtipLocal: new THREE.Vector3(-5.95, 0.04, 2.2),
-    rightWingtipLocal: new THREE.Vector3(5.95, 0.04, 2.2),
-    muzzleLocal: new THREE.Vector3(0, 0.34, -7.2),
-    exhaustLocal: new THREE.Vector3(0, 0.04, 5.95),
-    cockpitEyeLocal: new THREE.Vector3(0, 1.04, -3.52),
+    leftWingtipLocal: new THREE.Vector3(-5.66, 0.02, 2.25),
+    rightWingtipLocal: new THREE.Vector3(5.66, 0.02, 2.25),
+    muzzleLocal: new THREE.Vector3(0, 0.32, -7.1),
+    exhaustLocal: new THREE.Vector3(0, 0.04, 6.05),
+    cockpitEyeLocal: new THREE.Vector3(0, 0.88, -3.8),
     dispose: () => {
       for (const d of disposables) d.dispose();
     },

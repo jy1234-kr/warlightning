@@ -29,6 +29,9 @@ export interface StealthStrikeRig {
   canards: THREE.Mesh[];
   leftWingPivot?: THREE.Group;
   rightWingPivot?: THREE.Group;
+  swingTipBaseLocal?: THREE.Vector3;
+  leftWingPylons: THREE.Group[];
+  rightWingPylons: THREE.Group[];
   tvcPaddles: THREE.Mesh[];
   afterburnerCones: THREE.Mesh[];
   afterburnerCores: THREE.Mesh[];
@@ -212,6 +215,8 @@ export function createStealthStrikeModel(
   const rudders: THREE.Mesh[] = [];
   const canards: THREE.Mesh[] = [];
   const tvcPaddles: THREE.Mesh[] = [];
+  const leftWingPylons: THREE.Group[] = [];
+  const rightWingPylons: THREE.Group[] = [];
   const afterburnerCones: THREE.Mesh[] = [];
   const afterburnerCores: THREE.Mesh[] = [];
   const ordnanceMeshes: THREE.Group[] = [];
@@ -312,15 +317,16 @@ export function createStealthStrikeModel(
       root.add(nac, lip, fan);
     }
 
-    // Gold RAM-tinted stealth canopy
+    // Gold RAM-tinted stealth canopy seated flush on spine
     const cpit = addDetailedCockpitAssembly(
       {
         root,
-        center: [0, 0.62, -4.45],
-        length: 2.95,
-        width: 0.9,
-        height: 0.66,
+        center: [0, 0.44, -4.5],
+        length: 2.85,
+        width: 0.84,
+        height: 0.56,
         goldTint: true,
+        style: 'STEALTH',
         isSoftwareGl,
       },
       track,
@@ -460,7 +466,7 @@ export function createStealthStrikeModel(
     rightWingtipLocal = new THREE.Vector3(6.75, 0, 2.7);
     muzzleLocal = new THREE.Vector3(0.55, 0.08, -4.8);
     exhaustLocal = new THREE.Vector3(0, 0.04, 7.9);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.04, -4.45);
+    cockpitEyeLocal = new THREE.Vector3(0, 0.88, -4.5);
     gearFuseZ = -4.9;
     gearMainX = 1.65;
   } else if (unitType === 'SU57') {
@@ -529,11 +535,12 @@ export function createStealthStrikeModel(
     const cpit = addDetailedCockpitAssembly(
       {
         root,
-        center: [0, 0.66, -4.6],
-        length: 3.05,
-        width: 0.9,
-        height: 0.64,
+        center: [0, 0.44, -4.65],
+        length: 2.95,
+        width: 0.84,
+        height: 0.54,
         goldTint: true,
+        style: 'STEALTH',
         isSoftwareGl,
       },
       track,
@@ -681,48 +688,58 @@ export function createStealthStrikeModel(
     rightWingtipLocal = new THREE.Vector3(7.05, 0, 2.95);
     muzzleLocal = new THREE.Vector3(0.75, 0.06, -4.6);
     exhaustLocal = new THREE.Vector3(0, 0, 7.8);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.08, -4.6);
+    cockpitEyeLocal = new THREE.Vector3(0, 0.88, -4.65);
     gearFuseZ = -4.95;
     gearMainX = 1.9;
   } else if (unitType === 'SU24') {
     // === Su-24M FENCER (Variable-Sweep Supersonic Interdictor / Tactical Bomber) ===
-    const fuseLen = 16.2;
-    const fuseBody = new THREE.Mesh(track(new THREE.BoxGeometry(1.72, 1.28, 11.4)), hullMat);
-    fuseBody.position.set(0, 0.04, 0.6);
-    fuseBody.castShadow = !isSoftwareGl;
-
-    const noseProfile = [
+    const fuseLen = 16.4;
+    const fencerProfile = [
       new THREE.Vector2(0.0, 0.0),
-      new THREE.Vector2(0.28, 0.9),
-      new THREE.Vector2(0.62, 2.4),
-      new THREE.Vector2(0.84, 4.9),
+      new THREE.Vector2(0.28, 0.95),
+      new THREE.Vector2(0.58, 2.4),
+      new THREE.Vector2(0.84, 4.8),
+      new THREE.Vector2(0.92, 8.6),
+      new THREE.Vector2(0.88, 13.4),
+      new THREE.Vector2(0.64, fuseLen),
     ];
-    const noseGeo = track(new THREE.LatheGeometry(noseProfile, 16));
-    noseGeo.rotateX(Math.PI / 2);
-    noseGeo.translate(0, 0.02, -9.8);
-    noseGeo.scale(1.12, 0.84, 1.0);
-    const nose = new THREE.Mesh(noseGeo, hullMat);
+    const fuseGeo = track(new THREE.LatheGeometry(fencerProfile, 20));
+    fuseGeo.rotateX(Math.PI / 2);
+    fuseGeo.translate(0, 0.04, -9.8);
+    fuseGeo.scale(1.22, 0.78, 1.0);
+    fuseGeo.computeVertexNormals();
+    const fuseBody = new THREE.Mesh(fuseGeo, hullMat);
+    fuseBody.castShadow = !isSoftwareGl;
+    fuseBody.receiveShadow = true;
+
+    const spineGeo = track(new THREE.CapsuleGeometry(0.42, 7.2, 6, 12).rotateX(Math.PI / 2));
+    spineGeo.scale(1.15, 0.68, 1.0);
+    const spine = new THREE.Mesh(spineGeo, hullMat);
+    spine.position.set(0, 0.44, 0.6);
+
     const radome = new THREE.Mesh(
-      track(new THREE.ConeGeometry(0.45, 2.1, 16).rotateX(-Math.PI / 2)),
+      track(new THREE.ConeGeometry(0.42, 2.15, 16).rotateX(-Math.PI / 2)),
       radomeMat,
     );
-    radome.position.set(0, -0.02, -8.8);
+    radome.scale.set(1.1, 0.8, 1);
+    radome.position.set(0, 0.0, -8.8);
     const pitot = new THREE.Mesh(
       track(new THREE.CylinderGeometry(0.02, 0.036, 1.15, 8).rotateX(Math.PI / 2)),
       titaniumMat,
     );
-    pitot.position.set(0, -0.02, -10.3);
-    root.add(fuseBody, nose, radome, pitot);
+    pitot.position.set(0, 0.0, -10.35);
+    root.add(fuseBody, spine, radome, pitot);
 
-    // Side-by-Side Twin Crew Cockpit (Distinctive Su-24M nose)
+    // Side-by-Side Twin Crew Cockpit (Distinctive Su-24M nose, flush with upper deck)
     const cpit = addDetailedCockpitAssembly(
       {
         root,
-        center: [0, 0.68, -5.2],
+        center: [0, 0.48, -5.25],
         length: 2.85,
-        width: 1.32,
-        height: 0.64,
+        width: 1.2,
+        height: 0.54,
         sideBySide: true,
+        style: 'FRAMED',
         isSoftwareGl,
       },
       track,
@@ -730,67 +747,81 @@ export function createStealthStrikeModel(
     canopyMesh = cpit.canopyMesh;
     pilotGroup = cpit.pilotGroup;
 
-    // Large Square Side Intakes + Boundary-Layer Splitter Plates
-    const intakeBoxGeo = track(new THREE.BoxGeometry(0.68, 0.92, 4.6));
-    const lipGeo = track(new THREE.BoxGeometry(0.66, 0.86, 0.24));
-    const fanGeo = track(new THREE.CircleGeometry(0.3, 14));
+    // Large Rectangular Shoulder Side Intakes + Boundary-Layer Splitter Plates
+    const intakeBoxGeo = track(new THREE.BoxGeometry(0.7, 0.86, 5.4));
+    const lipGeo = track(new THREE.BoxGeometry(0.68, 0.8, 0.24));
+    const fanGeo = track(new THREE.CircleGeometry(0.28, 14));
     for (const s of [-1, 1]) {
       const box = new THREE.Mesh(intakeBoxGeo, hullMat);
-      box.position.set(s * 1.14, 0.08, -0.95);
+      box.position.set(s * 1.12, 0.08, -0.7);
       const lip = new THREE.Mesh(lipGeo, darkMetalMat);
-      lip.position.set(s * 1.14, 0.08, -3.32);
+      lip.position.set(s * 1.12, 0.08, -3.45);
+      lip.rotation.y = s * -0.14;
       const fan = new THREE.Mesh(fanGeo, fanMat);
-      fan.position.set(s * 1.14, 0.08, -3.12);
-      const split = new THREE.Mesh(track(new THREE.BoxGeometry(0.06, 0.92, 0.6)), titaniumMat);
-      split.position.set(s * 0.82, 0.08, -3.35);
+      fan.position.set(s * 1.12, 0.08, -3.25);
+      const split = new THREE.Mesh(track(new THREE.BoxGeometry(0.06, 0.86, 0.65)), titaniumMat);
+      split.position.set(s * 0.78, 0.08, -3.5);
       root.add(box, lip, fan, split);
     }
 
-    // Fixed Wing Gloves + Variable-Sweep Shoulder Wings
+    // Thicker Blended Fixed Wing Gloves + High-Shoulder Variable-Sweep Wings
     const gloveGeo = createExtrudedAirfoil(
       [
-        [0.75, 2.8],
-        [1.95, 0.5],
-        [1.95, -2.0],
-        [0.75, -2.2],
+        [0.65, 3.05],
+        [1.92, 0.55],
+        [1.92, -1.75],
+        [0.65, -2.05],
       ],
-      0.16,
+      0.2,
       track,
+      0.02,
     );
     const rGlove = new THREE.Mesh(gloveGeo, hullMat);
-    rGlove.position.set(0, 0.45, -0.2);
+    rGlove.position.set(0, 0.4, -0.2);
     const lGlove = rGlove.clone();
     lGlove.scale.x = -1;
     root.add(rGlove, lGlove);
 
     leftWingPivot = new THREE.Group();
     rightWingPivot = new THREE.Group();
-    leftWingPivot.position.set(-1.6, 0.46, -0.35);
-    rightWingPivot.position.set(1.6, 0.46, -0.35);
+    const pivX = 1.62;
+    leftWingPivot.position.set(-pivX, 0.42, -0.35);
+    rightWingPivot.position.set(pivX, 0.42, -0.35);
 
+    const spanLen = 5.45;
     const swingGeo = createExtrudedAirfoil(
       [
-        [0, 0.85],
-        [5.6, -1.65],
-        [5.6, -2.65],
-        [0, -1.05],
+        [-0.3, 0.82],
+        [spanLen, -1.15],
+        [spanLen, -2.05],
+        [-0.3, -0.95],
       ],
-      0.13,
+      0.12,
       track,
+      0.018,
     );
     const rWing = new THREE.Mesh(swingGeo, hullMat);
     rWing.castShadow = !isSoftwareGl;
     const lWing = rWing.clone();
     lWing.scale.x = -1;
 
-    const flapGeo = track(new THREE.BoxGeometry(2.9, 0.08, 0.46));
+    const flapGeo = track(new THREE.BoxGeometry(2.9, 0.075, 0.44));
     rightFlaperon = new THREE.Mesh(flapGeo, hullMat);
-    rightFlaperon.position.set(2.95, 0, 1.38);
+    rightFlaperon.position.set(spanLen * 0.5, 0, 1.48);
+    rightFlaperon.rotation.y = -0.2;
     leftFlaperon = new THREE.Mesh(flapGeo, hullMat);
-    leftFlaperon.position.set(-2.95, 0, 1.38);
+    leftFlaperon.position.set(-spanLen * 0.5, 0, 1.48);
+    leftFlaperon.rotation.y = 0.2;
 
-    rightWingPivot.add(rWing, rightFlaperon);
-    leftWingPivot.add(lWing, leftFlaperon);
+    // Wingtip navlights parented inside swing pivots so they move with the wings
+    const navGeo = track(new THREE.SphereGeometry(0.075, 8, 8));
+    const portLight = new THREE.Mesh(navGeo, track(new THREE.MeshBasicMaterial({ color: 0xff3b30 })));
+    portLight.position.set(-spanLen, 0.02, 1.6);
+    const stbdLight = new THREE.Mesh(navGeo, track(new THREE.MeshBasicMaterial({ color: 0x22c55e })));
+    stbdLight.position.set(spanLen, 0.02, 1.6);
+
+    rightWingPivot.add(rWing, rightFlaperon, stbdLight);
+    leftWingPivot.add(lWing, leftFlaperon, portLight);
     root.add(leftWingPivot, rightWingPivot);
 
     // Tall Single Swept Vertical Fin + Dorsal Spine Fillet + Twin Ventral Fins
@@ -807,18 +838,18 @@ export function createStealthStrikeModel(
       0.02,
     );
     const fin = new THREE.Mesh(finGeo, hullMat);
-    fin.position.set(0, 0.62, 3.35);
+    fin.position.set(0, 0.56, 3.35);
     const tipBand = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 0.28, 1.25)), accentMat);
-    tipBand.position.set(0, 3.38, 6.45);
+    tipBand.position.set(0, 3.32, 6.45);
     const rud = new THREE.Mesh(track(new THREE.BoxGeometry(0.09, 2.05, 0.54)), hullMat);
-    rud.position.set(0, 2.0, 6.65);
+    rud.position.set(0, 1.94, 6.65);
     root.add(fin, tipBand, rud);
     rudders.push(rud);
 
     const ventGeo = track(new THREE.BoxGeometry(0.08, 0.48, 2.1));
     for (const s of [-1, 1]) {
       const vf = new THREE.Mesh(ventGeo, hullMat);
-      vf.position.set(s * 0.68, -0.58, 5.1);
+      vf.position.set(s * 0.68, -0.54, 5.1);
       vf.rotation.z = s * 0.26;
       root.add(vf);
     }
@@ -860,37 +891,71 @@ export function createStealthStrikeModel(
       afterburnerCores.push(core);
     }
 
-    // Heavy Strike Ordnance on Belly & Wing-Gloves
+    // Heavy Strike Ordnance on Fixed Glove + Counter-Rotating Swiveling Wing Pylons
     for (const [mx, my, mz] of [
-      [-1.75, -0.05, 0.1],
-      [1.75, -0.05, 0.1],
-      [-2.35, -0.05, 0.55],
-      [2.35, -0.05, 0.55],
+      [-1.4, -0.05, 0.1],
+      [1.4, -0.05, 0.1],
     ] as Array<[number, number, number]>) {
       const m = createDetailedMissileMesh(false, team, track);
       m.position.set(mx, my, mz);
       root.add(m);
       ordnanceMeshes.push(m);
     }
+    for (const mc of [
+      { side: -1 as const, pos: [-2.05, -0.32, 0.55] as [number, number, number] },
+      { side: 1 as const, pos: [2.05, -0.32, 0.55] as [number, number, number] },
+    ]) {
+      const pylonGrp = new THREE.Group();
+      pylonGrp.position.set(...mc.pos);
+      const pylonStub = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 0.24, 0.85)), darkMetalMat);
+      pylonStub.position.set(0, 0.14, 0);
+      const m = createDetailedMissileMesh(false, team, track);
+      pylonGrp.add(pylonStub, m);
+      if (mc.side === -1) {
+        leftWingPivot.add(pylonGrp);
+        leftWingPylons.push(pylonGrp);
+      } else {
+        rightWingPivot.add(pylonGrp);
+        rightWingPylons.push(pylonGrp);
+      }
+      ordnanceMeshes.push(m);
+    }
+
+    // Belly hardpoints + Swiveling underwing AGM/Bomb pylons
     for (const [bx, by, bz] of [
-      [-0.45, -0.78, -0.4],
-      [0.45, -0.78, -0.4],
-      [-0.45, -0.78, 1.7],
-      [0.45, -0.78, 1.7],
-      [-1.65, -0.22, -0.5],
-      [1.65, -0.22, -0.5],
+      [-0.45, -0.74, -0.4],
+      [0.45, -0.74, -0.4],
+      [-0.45, -0.74, 1.7],
+      [0.45, -0.74, 1.7],
     ] as Array<[number, number, number]>) {
       const b = createDetailedBombMesh('AGM', team, track);
       b.position.set(bx, by, bz);
       root.add(b);
       bombMeshes.push(b);
     }
+    for (const bp of [
+      { side: -1 as const, pos: [-1.15, -0.42, 0.3] as [number, number, number] },
+      { side: 1 as const, pos: [1.15, -0.42, 0.3] as [number, number, number] },
+    ]) {
+      const pylonGrp = new THREE.Group();
+      pylonGrp.position.set(...bp.pos);
+      const b = createDetailedBombMesh('AGM', team, track);
+      pylonGrp.add(b);
+      if (bp.side === -1) {
+        leftWingPivot.add(pylonGrp);
+        leftWingPylons.push(pylonGrp);
+      } else {
+        rightWingPivot.add(pylonGrp);
+        rightWingPylons.push(pylonGrp);
+      }
+      bombMeshes.push(b);
+    }
 
-    leftWingtipLocal = new THREE.Vector3(-7.0, 0.46, 1.8);
-    rightWingtipLocal = new THREE.Vector3(7.0, 0.46, 1.8);
+    leftWingtipLocal = new THREE.Vector3(-7.05, 0.42, 1.25);
+    rightWingtipLocal = new THREE.Vector3(7.05, 0.42, 1.25);
     muzzleLocal = new THREE.Vector3(0.45, -0.35, -4.5);
     exhaustLocal = new THREE.Vector3(0, 0.02, fuseLen * 0.46);
-    cockpitEyeLocal = new THREE.Vector3(-0.34, 1.05, -5.2);
+    cockpitEyeLocal = new THREE.Vector3(-0.32, 0.88, -5.25);
     gearFuseZ = -6.2;
     gearMainX = 1.6;
     gearMainY = -0.62;
@@ -926,7 +991,7 @@ export function createStealthStrikeModel(
     upperDeck.position.set(0, 0.42, -0.9);
     root.add(upperDeck);
 
-    // Faceted Angular Cockpit Canopy Windows (gold RAM tint + matte frame)
+    // Faceted Angular Cockpit Canopy Windows integrated flush into spine facet
     const canopyShellMat = track(
       new THREE.MeshPhysicalMaterial({
         color: 0xd4ad52,
@@ -937,20 +1002,20 @@ export function createStealthStrikeModel(
         opacity: isSoftwareGl ? 0.65 : 0.82,
       }),
     );
-    const glassPrism = track(new THREE.CylinderGeometry(0.26, 0.72, 2.4, 4, 1));
+    const glassPrism = track(new THREE.CylinderGeometry(0.24, 0.68, 2.2, 4, 1));
     glassPrism.rotateY(Math.PI / 4);
     glassPrism.rotateX(Math.PI / 2);
-    glassPrism.scale(1.1, 0.56, 1.0);
+    glassPrism.scale(1.06, 0.42, 1.0);
     canopyMesh = new THREE.Mesh(glassPrism, canopyShellMat);
-    canopyMesh.position.set(0, 0.76, -3.55);
+    canopyMesh.position.set(0, 0.56, -3.55);
     root.add(canopyMesh);
 
     pilotGroup = new THREE.Group();
     const helm = new THREE.Mesh(
-      track(new THREE.SphereGeometry(0.14, 10, 8)),
+      track(new THREE.SphereGeometry(0.125, 10, 8)),
       track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25 })),
     );
-    helm.position.set(0, 0.72, -3.6);
+    helm.position.set(0, 0.54, -3.6);
     pilotGroup.add(helm);
     root.add(pilotGroup);
 
@@ -1040,7 +1105,9 @@ export function createStealthStrikeModel(
     gearMainY = -0.26;
   }
 
-  addWingtipNavLights(root, leftWingtipLocal.toArray(), rightWingtipLocal.toArray(), track, 0.075);
+  if (unitType !== 'SU24') {
+    addWingtipNavLights(root, leftWingtipLocal.toArray(), rightWingtipLocal.toArray(), track, 0.075);
+  }
 
   // Shared Tricycle Retractable Landing Gear
   const gearGroup = new THREE.Group();
@@ -1081,6 +1148,11 @@ export function createStealthStrikeModel(
     canards,
     leftWingPivot,
     rightWingPivot,
+    swingTipBaseLocal: rightWingPivot
+      ? rightWingtipLocal.clone().sub(rightWingPivot.position)
+      : undefined,
+    leftWingPylons,
+    rightWingPylons,
     tvcPaddles,
     afterburnerCones,
     afterburnerCores,
@@ -1131,8 +1203,28 @@ export function updateStealthStrikeRigAnimation(
 
   if (rig.leftWingPivot && rig.rightWingPivot) {
     const s = THREE.MathUtils.clamp(wingSweep, 0, 1);
-    rig.leftWingPivot.rotation.y = -s * 0.66;
-    rig.rightWingPivot.rotation.y = s * 0.66;
+    const sweepAngle = s * 0.72;
+    // Left (-X) rotates +Y to sweep aft (+Z); Right (+X) rotates -Y to sweep aft (+Z)
+    rig.leftWingPivot.rotation.y = sweepAngle;
+    rig.rightWingPivot.rotation.y = -sweepAngle;
+    for (const p of rig.leftWingPylons) p.rotation.y = -sweepAngle;
+    for (const p of rig.rightWingPylons) p.rotation.y = sweepAngle;
+    if (rig.swingTipBaseLocal) {
+      const cosA = Math.cos(sweepAngle);
+      const sinA = Math.sin(sweepAngle);
+      const rx = rig.swingTipBaseLocal.x * cosA - rig.swingTipBaseLocal.z * sinA;
+      const rz = rig.swingTipBaseLocal.x * sinA + rig.swingTipBaseLocal.z * cosA;
+      rig.rightWingtipLocal.set(
+        rig.rightWingPivot.position.x + rx,
+        rig.rightWingPivot.position.y + rig.swingTipBaseLocal.y,
+        rig.rightWingPivot.position.z + rz,
+      );
+      rig.leftWingtipLocal.set(
+        rig.leftWingPivot.position.x - rx,
+        rig.leftWingPivot.position.y + rig.swingTipBaseLocal.y,
+        rig.leftWingPivot.position.z + rz,
+      );
+    }
   }
 
   const g = THREE.MathUtils.clamp(gearAmount, 0, 1);

@@ -187,14 +187,15 @@ export function createF15cModel(
     afterburnerCores.push(core);
   }
 
-  // 4. High-Mounted Framed Eagle Bubble Canopy, HUD Combiner, Pilot & Seat
+  // 4. Flush-Mounted Framed Eagle Bubble Canopy, HUD Combiner, Pilot & Seat
   const { canopyMesh, pilotGroup } = addDetailedCockpitAssembly(
     {
       root,
-      center: [0, 0.86, -4.55],
+      center: [0, 0.61, -4.55],
       length: 3.15,
-      width: 0.92,
-      height: 0.78,
+      width: 0.94,
+      height: 0.56,
+      style: 'FRAMED',
       isSoftwareGl,
     },
     track,
@@ -363,7 +364,7 @@ export function createF15cModel(
     rightWingtipLocal: new THREE.Vector3(6.5, 0.36, 2.65),
     muzzleLocal: new THREE.Vector3(1.15, 0.42, -3.6),
     exhaustLocal: new THREE.Vector3(0, 0.08, 6.8),
-    cockpitEyeLocal: new THREE.Vector3(0, 1.24, -4.62),
+    cockpitEyeLocal: new THREE.Vector3(0, 0.96, -4.62),
     dispose: () => {
       for (const d of disposables) d.dispose();
     },

@@ -212,6 +212,139 @@ export function addWingtipNavLights(
   root.add(port, stbd);
 }
 
+export function createSculptedCanopyGeometry(
+  width: number,
+  height: number,
+  length: number,
+  track: ResourceTracker,
+  tandem = false,
+): THREE.BufferGeometry {
+  const segsZ = 22;
+  const segsArc = 14;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  // Longitudinal profile: swept sharp forward windscreen -> high dome over cockpit -> tapered aft fairing into dorsal spine
+  const profileAt = (t: number): { z: number; h: number; w: number } => {
+    // t in [0, 1] from front (-length/2) to back (+length/2)
+    const z = (t - 0.5) * length;
+    const peakT = tandem ? 0.44 : 0.36;
+    let hFactor: number;
+    if (t < peakT) {
+      const u = t / peakT;
+      // Sleek fighter windscreen rake (concave/smooth curve up to canopy peak)
+      hFactor = Math.sin(u * Math.PI * 0.5) ** 0.78;
+    } else {
+      const u = (t - peakT) / (1 - peakT);
+      // Graceful rear teardrop taper into fuselage spine
+      hFactor = Math.cos(u * Math.PI * 0.5) ** 1.15;
+    }
+    const wFactor =
+      t < 0.45
+        ? 0.22 + 0.78 * Math.sin((t / 0.45) * Math.PI * 0.5) ** 0.72
+        : 0.26 + 0.74 * Math.cos(((t - 0.45) / 0.55) * Math.PI * 0.5) ** 0.85;
+    return {
+      z,
+      h: Math.max(0.015, height * hFactor),
+      w: Math.max(0.04, width * 0.5 * wFactor),
+    };
+  };
+
+  for (let iz = 0; iz <= segsZ; iz++) {
+    const t = iz / segsZ;
+    const { z, h, w } = profileAt(t);
+    for (let ia = 0; ia <= segsArc; ia++) {
+      // theta from -PI/2 (left sill) to +PI/2 (right sill) across upper canopy arch
+      const u = ia / segsArc;
+      const theta = (u - 0.5) * Math.PI;
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+      // Slightly pinched omega-bubble fighter cross section near sills
+      const sillPinch = Math.abs(sinT) > 0.72 ? 0.96 : 1.0;
+      const x = sinT * w * sillPinch;
+      // Dip slightly below y=0 at the sills so canopy seats flush into fuselage spine with zero gap
+      const y = cosT ** 0.85 * h - 0.05;
+      positions.push(x, y, z);
+      uvs.push(u, t);
+    }
+  }
+
+  const stride = segsArc + 1;
+  for (let iz = 0; iz < segsZ; iz++) {
+    for (let ia = 0; ia < segsArc; ia++) {
+      const a = iz * stride + ia;
+      const b = a + 1;
+      const c = (iz + 1) * stride + ia;
+      const d = c + 1;
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = track(new THREE.BufferGeometry());
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export function createFlushBomberDeckGeometry(
+  width: number,
+  height: number,
+  length: number,
+  track: ResourceTracker,
+): THREE.BufferGeometry {
+  // Wide, low-profile raked flight-deck glazing band that conforms cleanly to bomber/airlifter nose contour
+  const segsZ = 10;
+  const segsArc = 10;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let iz = 0; iz <= segsZ; iz++) {
+    const t = iz / segsZ;
+    const z = (t - 0.5) * length;
+    // Rises quickly at front brow then blends flat into upper crown deck
+    const hFactor =
+      t < 0.35
+        ? Math.sin((t / 0.35) * Math.PI * 0.5) ** 0.7
+        : 1.0 - ((t - 0.35) / 0.65) ** 1.6 * 0.72;
+    const wFactor =
+      t < 0.4
+        ? 0.58 + 0.42 * Math.sin((t / 0.4) * Math.PI * 0.5)
+        : 1.0 - ((t - 0.4) / 0.6) * 0.14;
+    for (let ia = 0; ia <= segsArc; ia++) {
+      const u = ia / segsArc;
+      const theta = (u - 0.5) * Math.PI;
+      const x = Math.sin(theta) * width * 0.5 * wFactor;
+      const y = Math.cos(theta) ** 0.55 * height * hFactor - 0.08;
+      positions.push(x, y, z);
+      uvs.push(u, t);
+    }
+  }
+
+  const stride = segsArc + 1;
+  for (let iz = 0; iz < segsZ; iz++) {
+    for (let ia = 0; ia < segsArc; ia++) {
+      const a = iz * stride + ia;
+      const b = a + 1;
+      const c = (iz + 1) * stride + ia;
+      const d = c + 1;
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = track(new THREE.BufferGeometry());
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export function addDetailedCockpitAssembly(
   opts: {
     root: THREE.Group;
@@ -222,11 +355,13 @@ export function addDetailedCockpitAssembly(
     tandem?: boolean;
     sideBySide?: boolean;
     goldTint?: boolean;
+    style?: 'BUBBLE' | 'FRAMED' | 'STEALTH' | 'BOMBER_DECK';
     isSoftwareGl: boolean;
   },
   track: ResourceTracker,
 ): { canopyMesh: THREE.Mesh; pilotGroup: THREE.Group } {
   const [cx, cy, cz] = opts.center;
+  const style = opts.style ?? 'FRAMED';
   const tubMat = track(new THREE.MeshStandardMaterial({ color: 0x161d26, roughness: 0.78, metalness: 0.25 }));
   const frameMat = track(new THREE.MeshStandardMaterial({ color: 0x293340, roughness: 0.34, metalness: 0.65 }));
   const suitMat = track(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72 }));
@@ -236,57 +371,59 @@ export function addDetailedCockpitAssembly(
     new THREE.MeshBasicMaterial({ color: 0x39ff88, transparent: true, opacity: 0.42, side: THREE.DoubleSide }),
   );
 
-  // Dark recessed cockpit tub & glare-shield coaming
+  // Recessed cockpit tub & glare-shield coaming (sits snugly inside spine)
   const tub = new THREE.Mesh(
-    track(new THREE.BoxGeometry(opts.width * 0.96, opts.height * 0.45, opts.length * 0.88)),
+    track(new THREE.BoxGeometry(opts.width * 0.78, Math.max(0.2, opts.height * 0.48), opts.length * 0.76)),
     tubMat,
   );
-  tub.position.set(cx, cy - opts.height * 0.22, cz);
+  tub.position.set(cx, cy - opts.height * 0.24, cz);
   opts.root.add(tub);
 
-  const hudStand = new THREE.Mesh(track(new THREE.BoxGeometry(0.18, 0.09, 0.22)), frameMat);
-  hudStand.position.set(cx, cy + opts.height * 0.06, cz - opts.length * 0.34);
-  const hudCombiner = new THREE.Mesh(track(new THREE.PlaneGeometry(0.22, 0.18)), hudGlassMat);
-  hudCombiner.position.set(cx, cy + opts.height * 0.18, cz - opts.length * 0.35);
-  hudCombiner.rotation.x = -0.58;
-  opts.root.add(hudStand, hudCombiner);
+  if (style !== 'BOMBER_DECK') {
+    const hudStand = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 0.08, 0.18)), frameMat);
+    hudStand.position.set(cx, cy + opts.height * 0.04, cz - opts.length * 0.26);
+    const hudCombiner = new THREE.Mesh(track(new THREE.PlaneGeometry(0.2, 0.15)), hudGlassMat);
+    hudCombiner.position.set(cx, cy + opts.height * 0.14, cz - opts.length * 0.27);
+    hudCombiner.rotation.x = -0.58;
+    opts.root.add(hudStand, hudCombiner);
+  }
 
-  // Pilot(s) & Ejection Seat(s)
+  // Pilot(s) & Ejection Seat(s) sized to fit cleanly inside the sculpted canopy dome
   const pilotGroup = new THREE.Group();
   const seatPositions: Array<[number, number]> = opts.sideBySide
     ? [
-        [-opts.width * 0.26, cz],
-        [opts.width * 0.26, cz],
+        [-opts.width * 0.24, cz - opts.length * 0.02],
+        [opts.width * 0.24, cz - opts.length * 0.02],
       ]
     : opts.tandem
       ? [
-          [0, cz - opts.length * 0.17],
-          [0, cz + opts.length * 0.19],
+          [0, cz - opts.length * 0.16],
+          [0, cz + opts.length * 0.16],
         ]
-      : [[0, cz + opts.length * 0.03]];
+      : [[0, cz - opts.length * 0.02]];
 
-  const seatGeo = track(new THREE.BoxGeometry(0.38, opts.height * 0.76, 0.36));
-  const headrestGeo = track(new THREE.BoxGeometry(0.28, 0.22, 0.18));
-  const torsoGeo = track(new THREE.CapsuleGeometry(0.16, 0.24, 5, 8));
-  const helmetGeo = track(new THREE.SphereGeometry(0.155, 12, 10));
-  const visorGeo = track(new THREE.BoxGeometry(0.21, 0.1, 0.12));
+  const seatGeo = track(new THREE.BoxGeometry(0.32, Math.max(0.26, opts.height * 0.62), 0.3));
+  const headrestGeo = track(new THREE.BoxGeometry(0.22, 0.18, 0.15));
+  const torsoGeo = track(new THREE.CapsuleGeometry(0.135, 0.18, 5, 8));
+  const helmetGeo = track(new THREE.SphereGeometry(0.13, 12, 10));
+  const visorGeo = track(new THREE.BoxGeometry(0.18, 0.085, 0.1));
 
   for (const [sx, sz] of seatPositions) {
+    const seatBaseY = cy - opts.height * 0.04;
     const seat = new THREE.Mesh(seatGeo, tubMat);
-    seat.position.set(cx + sx, cy + opts.height * 0.14, sz + 0.08);
+    seat.position.set(cx + sx, seatBaseY + opts.height * 0.14, sz + 0.06);
     const headrest = new THREE.Mesh(headrestGeo, frameMat);
-    headrest.position.set(cx + sx, cy + opts.height * 0.48, sz + 0.18);
+    headrest.position.set(cx + sx, seatBaseY + opts.height * 0.42, sz + 0.15);
     const torso = new THREE.Mesh(torsoGeo, suitMat);
-    torso.position.set(cx + sx, cy + opts.height * 0.12, sz - 0.02);
+    torso.position.set(cx + sx, seatBaseY + opts.height * 0.14, sz - 0.02);
     const helmet = new THREE.Mesh(helmetGeo, helmetMat);
-    helmet.position.set(cx + sx, cy + opts.height * 0.44, sz - 0.03);
+    helmet.position.set(cx + sx, seatBaseY + opts.height * 0.42, sz - 0.03);
     const visor = new THREE.Mesh(visorGeo, visorMat);
-    visor.position.set(cx + sx, cy + opts.height * 0.43, sz - 0.15);
+    visor.position.set(cx + sx, seatBaseY + opts.height * 0.41, sz - 0.12);
     pilotGroup.add(seat, headrest, torso, helmet, visor);
   }
   opts.root.add(pilotGroup);
 
-  // Bubble/Framed Canopy
   const canopyMat = track(
     new THREE.MeshPhysicalMaterial({
       color: opts.goldTint ? 0xe0be6e : 0xbde3ff,
@@ -296,30 +433,45 @@ export function addDetailedCockpitAssembly(
       clearcoatRoughness: 0.06,
       transmission: opts.isSoftwareGl ? 0 : 0.42,
       ior: 1.5,
-      thickness: 0.18,
+      thickness: 0.16,
       transparent: true,
-      opacity: opts.isSoftwareGl ? 0.48 : 0.72,
+      opacity: opts.isSoftwareGl ? 0.5 : 0.74,
       depthWrite: false,
+      side: THREE.DoubleSide,
     }),
   );
 
-  const canopyGeo = track(new THREE.CapsuleGeometry(opts.width * 0.48, Math.max(0.4, opts.length - opts.width), 10, 18));
-  canopyGeo.rotateX(Math.PI / 2);
-  canopyGeo.scale(1.0, (opts.height / opts.width) * 1.08, 1.0);
+  const canopyGeo =
+    style === 'BOMBER_DECK'
+      ? createFlushBomberDeckGeometry(opts.width, opts.height, opts.length, track)
+      : createSculptedCanopyGeometry(opts.width, opts.height, opts.length, track, opts.tandem);
+
   const canopyMesh = new THREE.Mesh(canopyGeo, canopyMat);
-  canopyMesh.position.set(cx, cy + opts.height * 0.18, cz);
+  // Seated flush at cockpit sill level cy (no floating capsule pedestal)
+  canopyMesh.position.set(cx, cy - opts.height * 0.06, cz);
   canopyMesh.renderOrder = 5;
 
-  // Metallic windscreen arch & canopy bow frames mounted as children of canopyMesh so they hide together in cockpit view
-  const bowGeo = track(new THREE.TorusGeometry(opts.width * 0.47, 0.035, 6, 16, Math.PI));
-  const frontBow = new THREE.Mesh(bowGeo, frameMat);
-  frontBow.position.set(0, -0.02, -opts.length * 0.22);
-  const rearBow = new THREE.Mesh(bowGeo, frameMat);
-  rearBow.position.set(0, -0.02, opts.length * 0.16);
-  const sillGeo = track(new THREE.BoxGeometry(opts.width * 0.98, 0.055, opts.length * 0.92));
+  // Flush canopy sill rail & sleek arch bows (scale to canopy geometry so bows never protrude)
+  const sillGeo = track(new THREE.BoxGeometry(opts.width * 0.88, 0.04, opts.length * 0.84));
   const sillFrame = new THREE.Mesh(sillGeo, frameMat);
-  sillFrame.position.set(0, -opts.height * 0.14, 0);
-  canopyMesh.add(frontBow, rearBow, sillFrame);
+  sillFrame.position.set(0, -0.02, 0);
+  canopyMesh.add(sillFrame);
+
+  if (style === 'FRAMED' || style === 'BOMBER_DECK') {
+    const bowRadius = opts.width * 0.42;
+    const bowGeo = track(new THREE.TorusGeometry(bowRadius, 0.028, 6, 16, Math.PI));
+    const bowScaleY = (opts.height * 0.82) / bowRadius;
+    const frontBow = new THREE.Mesh(bowGeo, frameMat);
+    frontBow.scale.set(0.86, bowScaleY, 1);
+    frontBow.position.set(0, -0.04, -opts.length * 0.18);
+    canopyMesh.add(frontBow);
+    if (opts.tandem || style === 'BOMBER_DECK') {
+      const rearBow = new THREE.Mesh(bowGeo, frameMat);
+      rearBow.scale.set(0.84, bowScaleY * 0.85, 1);
+      rearBow.position.set(0, -0.04, opts.length * 0.15);
+      canopyMesh.add(rearBow);
+    }
+  }
   opts.root.add(canopyMesh);
 
   return { canopyMesh, pilotGroup };

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { TeamId } from '../shared/protocol';
+import { createSculptedCanopyGeometry } from './aircraftPartHelpers';
 
 export interface Su27Rig {
   root: THREE.Group;
@@ -353,23 +354,22 @@ export function createSu27Model(
     missileMeshes.push(m);
   }
 
-  // 7. Cockpit, Pilot & Canopy
-  const tub = new THREE.Mesh(track(new THREE.BoxGeometry(0.84, 0.44, 2.45)), titaniumMat);
-  tub.position.set(0, 0.48, -3.55);
+  // 7. Cockpit, Pilot & Flush Sculpted Canopy
+  const tub = new THREE.Mesh(track(new THREE.BoxGeometry(0.82, 0.36, 2.45)), titaniumMat);
+  tub.position.set(0, 0.34, -3.55);
   root.add(tub);
 
   const pilotGroup = new THREE.Group();
   const suitMat = track(new THREE.MeshStandardMaterial({ color: 0x2f4358, roughness: 0.65 }));
   const visorMat = track(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.16, metalness: 0.8 }));
-  const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.2, 0.34, 6, 10)), suitMat);
-  torso.position.set(0, 0.78, -3.45);
-  const helmet = new THREE.Mesh(track(new THREE.SphereGeometry(0.175, 12, 10)), visorMat);
-  helmet.position.set(0, 1.14, -3.5);
+  const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.18, 0.28, 6, 10)), suitMat);
+  torso.position.set(0, 0.58, -3.45);
+  const helmet = new THREE.Mesh(track(new THREE.SphereGeometry(0.155, 12, 10)), visorMat);
+  helmet.position.set(0, 0.86, -3.5);
   pilotGroup.add(torso, helmet);
   root.add(pilotGroup);
 
-  const canopyGeo = track(new THREE.CapsuleGeometry(0.45, 2.2, 10, 18));
-  canopyGeo.rotateX(Math.PI / 2);
+  const canopyGeo = createSculptedCanopyGeometry(0.82, 0.54, 2.95, track, false);
   const canopyMat = track(
     new THREE.MeshPhysicalMaterial({
       color: 0xcbe8ff,
@@ -385,7 +385,7 @@ export function createSu27Model(
     }),
   );
   const canopyMesh = new THREE.Mesh(canopyGeo, canopyMat);
-  canopyMesh.position.set(0, 0.84, -3.5);
+  canopyMesh.position.set(0, 0.44, -3.5);
   canopyMesh.renderOrder = 5;
   root.add(canopyMesh);
 
