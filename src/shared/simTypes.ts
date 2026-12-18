@@ -6,14 +6,17 @@ import {
   getLoadoutPreset,
   getMapRunways,
   terrainHeightAt,
+  type AiDifficulty,
   type AiRole,
   type BombKind,
   type BombSnapshot,
   type BotAssignmentMode,
+  type CampaignTheaterState,
   type ChaffSnapshot,
   type FacilitySnapshot,
   type FlareSnapshot,
   type GameMode,
+  type GroundUnitKind,
   type KillFeedItem,
   type LoadoutId,
   type MapId,
@@ -28,10 +31,13 @@ import {
   type SectorSnapshot,
   type ServerMessage,
   type TeamId,
+  type TimeOfDay,
   type UnitType,
   type Vec3,
   type VehicleSnapshot,
   type WeaponName,
+  type WeatherMode,
+  type WingmanOrder,
 } from './protocol';
 import { clamp, quatFromForwardAndUp, vecNorm } from './simMath';
 
@@ -75,8 +81,11 @@ export interface ServerPlayer extends PlayerSnapshot {
 }
 
 export interface ServerVehicle extends VehicleSnapshot {
+  unitKind: GroundUnitKind;
   homeX: number;
   homeZ: number;
+  advanceTargetX?: number;
+  advanceTargetZ?: number;
   patrolPhase: number;
   aiFireCooldown: number;
   aiMissileCooldown: number;
@@ -130,6 +139,15 @@ export interface RoomState {
   botAssignmentMode: BotAssignmentMode;
   botUnitsBlue: UnitType[];
   botUnitsRed: UnitType[];
+  aiDifficulty: AiDifficulty;
+  weather: WeatherMode;
+  timeOfDay: TimeOfDay;
+  survivalWave: number;
+  survivalWaveTimer: number;
+  wingmanOrder: WingmanOrder;
+  wingmanTargetId: string | null;
+  campaignTheater: CampaignTheaterState;
+  rwrScanAccum: number;
   blueScore: number;
   redScore: number;
   blueWarPoints: number;
@@ -157,8 +175,10 @@ export interface RoomState {
 export function getCannonKindForUnit(unitType: UnitType): Exclude<ProjectileKind, 'FLAK'> {
   switch (unitType) {
     case 'A10':
+    case 'AC130':
       return 'GAU8';
     case 'AV8B':
+    case 'F35':
       return 'GAU12';
     case 'M2000':
       return 'DEFA554';
@@ -168,9 +188,11 @@ export function getCannonKindForUnit(unitType: UnitType): Exclude<ProjectileKind
     case 'SU34':
     case 'SU35S':
     case 'SU57':
+    case 'J20':
       return 'GSH30';
     case 'MIG31':
     case 'SU24':
+    case 'TU160':
       return 'GSH23';
     case 'TYPHOON':
     case 'GRIPEN':

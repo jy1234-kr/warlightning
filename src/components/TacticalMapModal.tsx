@@ -283,15 +283,41 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
       }
     }
 
-    // 7. AA Vehicles
+    // 7. Ground Forces (TANK, APC, SPAAG)
     for (const v of hud.vehicles) {
       if (!v.alive) continue;
       const vp = worldToCanvas(v.pos.x, v.pos.z, size);
-      ctx.fillStyle = v.team === hud.team ? '#38bdf8' : '#fb923c';
+      const isFriendly = v.team === hud.team;
+      const kind = v.unitKind || 'SPAAG';
+      ctx.save();
+      ctx.translate(vp.x, vp.y);
+      ctx.rotate(-v.heading);
+      ctx.fillStyle = isFriendly ? '#38bdf8' : kind === 'TANK' ? '#f97316' : kind === 'APC' ? '#eab308' : '#fb923c';
       ctx.strokeStyle = '#09111a';
       ctx.lineWidth = 1;
-      ctx.fillRect(vp.x - 3.5, vp.y - 3.5, 7, 7);
-      ctx.strokeRect(vp.x - 3.5, vp.y - 3.5, 7, 7);
+      if (kind === 'TANK') {
+        ctx.fillRect(-4.5, -3.5, 9, 7);
+        ctx.strokeRect(-4.5, -3.5, 9, 7);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -7);
+        ctx.strokeStyle = isFriendly ? '#bae6fd' : '#fed7aa';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else if (kind === 'APC') {
+        ctx.beginPath();
+        ctx.moveTo(0, -4.5);
+        ctx.lineTo(4, 0);
+        ctx.lineTo(0, 4.5);
+        ctx.lineTo(-4, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillRect(-3.5, -3.5, 7, 7);
+        ctx.strokeRect(-3.5, -3.5, 7, 7);
+      }
+      ctx.restore();
     }
 
     // 8. Active Missiles
@@ -565,6 +591,43 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
             )}
 
             <div className="bg-slate-900/80 border border-slate-800 rounded p-2.5 flex flex-col gap-1 text-[10.5px]">
+              <div className="font-bold text-slate-300 border-b border-slate-800 pb-1">전장 환경 · 전자전 · 편대</div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">기상 / 시간대</span>
+                <span className="text-cyan-300 font-bold">
+                  {hud.weather === 'STORM' ? '폭풍' : hud.weather === 'OVERCAST' ? '흐림' : '맑음'} ·{' '}
+                  {hud.timeOfDay === 'NIGHT' ? '야간' : hud.timeOfDay === 'DAWN' ? '여명' : '주간'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">AI 난이도</span>
+                <span className="text-amber-300 font-bold">
+                  {hud.aiDifficulty === 'ACE' ? '에이스' : hud.aiDifficulty === 'RECRUIT' ? '신병' : '베테랑'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">전자전 / 레이더</span>
+                <span className="text-emerald-300 font-bold">
+                  {hud.ecmActive ? 'ECM 재밍' : 'ECM 대기'} · {hud.radarEmitting ? '방사 활성' : 'EMCON 침묵'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">아군 편대 ({hud.wingmanCount}기)</span>
+                <span className="text-sky-300 font-bold">
+                  {hud.wingmanOrder === 'ATTACK_TARGET'
+                    ? '표적 공격'
+                    : hud.wingmanOrder === 'GROUND_STRIKE'
+                      ? '지상 타격'
+                      : hud.wingmanOrder === 'COVER_ME'
+                        ? '아군 엄호'
+                        : hud.wingmanOrder === 'RTB'
+                          ? '기지 귀환'
+                          : '편대 추종'}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-slate-900/80 border border-slate-800 rounded p-2.5 flex flex-col gap-1 text-[10.5px]">
               <div className="font-bold text-slate-300 border-b border-slate-800 pb-1">전술 범례</div>
               <div className="flex items-center gap-2">
                 <span className="inline-block w-2.5 h-2.5 bg-[#39ff88] rotate-45" />
@@ -577,6 +640,10 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
               <div className="flex items-center gap-2">
                 <span className="inline-block w-2.5 h-2.5 bg-rose-500 rotate-45" />
                 <span>적기 (65m 이하 저고도 은폐)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="inline-block w-2.5 h-2.5 bg-orange-500" />
+                <span>지상 기갑 · 전차(TANK) · 장갑차(APC) · 대공(SPAAG)</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="inline-block w-2.5 h-2.5 bg-amber-400 rotate-45" />

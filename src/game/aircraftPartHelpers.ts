@@ -499,18 +499,23 @@ export function getBombReleaseOffsetLocal(
   slotIdx: number,
   _isGuided: boolean,
 ): [number, number, number] {
-  if (unitType === 'B52') {
-    const side = slotIdx % 2 === 0 ? -0.45 : 0.45;
-    const z = -1.5 + (slotIdx % 6) * 0.6;
+  if (unitType === 'B52' || unitType === 'B2' || unitType === 'B1B' || unitType === 'TU160') {
+    const side = slotIdx % 2 === 0 ? -0.52 : 0.52;
+    const z = -1.6 + (slotIdx % 6) * 0.65;
     return [side, -1.05, z];
   }
   if (unitType === 'F117') {
     const side = slotIdx % 2 === 0 ? -0.42 : 0.42;
     return [side, -0.58, -0.3 + (slotIdx % 2) * 0.7];
   }
-  if (unitType === 'F22' || unitType === 'SU57') {
-    const side = slotIdx % 2 === 0 ? -0.36 : 0.36;
+  if (unitType === 'F22' || unitType === 'SU57' || unitType === 'F35' || unitType === 'J20') {
+    const side = slotIdx % 2 === 0 ? -0.38 : 0.38;
     return [side, -0.62, 0.2 + (slotIdx % 2) * 0.8];
+  }
+  if (unitType === 'AC130') {
+    const side = slotIdx % 2 === 0 ? -1 : 1;
+    const x = side * (3.6 + (slotIdx % 2) * 2.2);
+    return [x, 0.55, -0.6];
   }
   if (unitType === 'SU34' || unitType === 'TORNADO' || unitType === 'SU24') {
     if (slotIdx < 2) {

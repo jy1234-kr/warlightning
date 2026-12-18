@@ -247,9 +247,9 @@ export function getMapRunways(mapId: MapId): RunwaySpec[] {
           team: 'BLUE',
           label: 'TASK FORCE CVN',
           labelKo: '블루 기동함대 항모 갑판',
-          x: -3600,
+          x: -5400,
           y: 19,
-          z: 2800,
+          z: 2000,
           yaw: 0,
           halfLen: 260,
           halfWidth: 34,
@@ -276,9 +276,9 @@ export function getMapRunways(mapId: MapId): RunwaySpec[] {
           team: 'RED',
           label: 'NORTH TASK FORCE',
           labelKo: '레드 북부 기동항모 갑판',
-          x: 3600,
+          x: 5400,
           y: 19,
-          z: -2800,
+          z: -2000,
           yaw: Math.PI,
           halfLen: 260,
           halfWidth: 34,
@@ -529,9 +529,24 @@ export function terrainHeightAt(x: number, z: number, mapId: MapId = 'COASTAL'):
     h += rim * rim * (360 + 200 * Math.abs(Math.sin(Math.atan2(z, x) * 5)));
   }
 
-  // Generous flat grading plateau around ground runways (skip floating carrier decks!)
+  // Generous flat grading plateau around ground runways + deep sea basins for carrier strike groups
   for (const rw of runways) {
-    if (rw.isCarrier) continue;
+    if (rw.isCarrier) {
+      // Carve deep open ocean basin covering carrier + flanking destroyers (±520 X, ±320 Z)
+      const seaHalfW = 860;
+      const seaHalfL = 720;
+      const dx = Math.abs(x - rw.x) - seaHalfW;
+      const dz = Math.abs(z - rw.z) - seaHalfL;
+      const blendDist = 520;
+      if (dx < blendDist && dz < blendDist) {
+        const edgeDist = Math.max(0, dx, dz);
+        const blend = Math.max(0, Math.min(1, edgeDist / blendDist));
+        const smooth = blend * blend * (3 - 2 * blend);
+        const carved = -28 * (1 - smooth) + h * smooth;
+        h = Math.min(h, carved);
+      }
+      continue;
+    }
     const padHalfW = 340;
     const padHalfL = rw.halfLen + 260;
     const dx = Math.abs(x - rw.x) - padHalfW;
@@ -543,6 +558,25 @@ export function terrainHeightAt(x: number, z: number, mapId: MapId = 'COASTAL'):
       const smooth = blend * blend * (3 - 2 * blend);
       const padHeight = rw.y - 0.55;
       h = padHeight * (1 - smooth) + h * smooth;
+    }
+  }
+
+  // Deepen fjord channel basins around COASTAL patrol fleets so warships never ground on ridges
+  if (mapId === 'COASTAL') {
+    for (const [fx, fz] of [
+      [-1000, 1950],
+      [1000, -1950],
+    ]) {
+      const fd = Math.hypot(x - fx, z - fz);
+      const rClear = 500;
+      const rBlend = 440;
+      if (fd < rClear + rBlend) {
+        const edge = Math.max(0, fd - rClear);
+        const blend = Math.max(0, Math.min(1, edge / rBlend));
+        const smooth = blend * blend * (3 - 2 * blend);
+        const carved = -26 * (1 - smooth) + h * smooth;
+        h = Math.min(h, carved);
+      }
     }
   }
 
@@ -788,7 +822,7 @@ export function createInitialFacilities(mapId: MapId): FacilitySpec[] {
     },
   );
 
-  // Add Naval Carrier strike group on COASTAL / NAVAL if not already placed
+  // Add Naval patrol fleets in carved fjord basins on COASTAL
   if (mapId === 'COASTAL') {
     facilities.push(
       {
@@ -796,7 +830,7 @@ export function createInitialFacilities(mapId: MapId): FacilitySpec[] {
         team: 'BLUE',
         kind: 'FLEET',
         labelKo: '블루 해협 초계함대',
-        x: -1150,
+        x: -1000,
         y: 0,
         z: 1950,
         yaw: 0,
@@ -808,7 +842,7 @@ export function createInitialFacilities(mapId: MapId): FacilitySpec[] {
         team: 'RED',
         kind: 'FLEET',
         labelKo: '레드 해협 초계함대',
-        x: 1150,
+        x: 1000,
         y: 0,
         z: -1950,
         yaw: Math.PI,

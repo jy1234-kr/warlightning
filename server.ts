@@ -40,6 +40,9 @@ function getOrCreateLocalRoom(
   botAssignmentMode?: Extract<ClientMessage, { type: 'join' }>['botAssignmentMode'],
   botUnitsBlue?: Extract<ClientMessage, { type: 'join' }>['botUnitsBlue'],
   botUnitsRed?: Extract<ClientMessage, { type: 'join' }>['botUnitsRed'],
+  aiDifficulty?: Extract<ClientMessage, { type: 'join' }>['aiDifficulty'],
+  weather?: Extract<ClientMessage, { type: 'join' }>['weather'],
+  timeOfDay?: Extract<ClientMessage, { type: 'join' }>['timeOfDay'],
 ): LocalRoomBundle {
   const normalized = roomId.trim().toUpperCase().slice(0, 16) || 'ALPHA-1';
   let bundle = rooms.get(normalized);
@@ -53,6 +56,9 @@ function getOrCreateLocalRoom(
       botAssignmentMode,
       botUnitsBlue,
       botUnitsRed,
+      aiDifficulty,
+      weather,
+      timeOfDay,
     );
     const transport: RoomTransport = {
       sendToPlayer: (playerId: string, msg: ServerMessage) => {
@@ -113,6 +119,9 @@ async function startServer() {
           msg.botAssignmentMode,
           msg.botUnitsBlue,
           msg.botUnitsRed,
+          msg.aiDifficulty,
+          msg.weather,
+          msg.timeOfDay,
         );
         if (currentBundle && currentPlayer) {
           currentBundle.state.players.delete(currentPlayer.id);

@@ -14,6 +14,7 @@ import {
   Sliders,
   Radar,
   Globe,
+  Coins,
 } from 'lucide-react';
 import { AerialCombatEngine, type HudTelemetry } from './game/engine';
 import { HudOverlay } from './components/HudOverlay';
@@ -32,22 +33,68 @@ import {
   getLoadoutPreset,
   getMapRunways,
   getMapSpec,
+  getTacticalRoleLabelKo,
   getUnitNameKo,
   getUnitShortKo,
   getWeaponNameKo,
   getWeaponShortKo,
+  getPilotCredits,
   isModActiveForUnit,
   loadSavedMod,
+  type AiDifficulty,
   type AircraftClassId,
   type AircraftModConfig,
   type BotAssignmentMode,
+  type CampaignTheaterState,
   type GameMode,
   type LoadoutId,
   type MapId,
   type RoomSummary,
   type TeamId,
+  type TimeOfDay,
   type UnitType,
+  type WeatherMode,
 } from './shared/protocol';
+import { createFullPartHealth } from './shared/damageModel';
+
+const CAMPAIGN_STORAGE_KEY = 'falcon_strike_campaign_v1';
+
+const DEFAULT_CAMPAIGN_THEATER: CampaignTheaterState = {
+  sortiesPlayed: 0,
+  wins: 0,
+  winStreak: 0,
+  airSuperiorityBonus: 0,
+  logisticsBonus: 0,
+  radarSuppression: 0,
+  lastOutcome: null,
+};
+
+function loadCampaignTheater(): CampaignTheaterState {
+  try {
+    const raw = window.localStorage.getItem(CAMPAIGN_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_CAMPAIGN_THEATER };
+    const parsed = JSON.parse(raw) as Partial<CampaignTheaterState>;
+    return {
+      sortiesPlayed: Math.max(0, Math.round(Number(parsed.sortiesPlayed) || 0)),
+      wins: Math.max(0, Math.round(Number(parsed.wins) || 0)),
+      winStreak: Math.max(0, Math.round(Number(parsed.winStreak) || 0)),
+      airSuperiorityBonus: Math.max(0, Math.min(0.25, Number(parsed.airSuperiorityBonus) || 0)),
+      logisticsBonus: Math.max(0, Math.min(0.25, Number(parsed.logisticsBonus) || 0)),
+      radarSuppression: Math.max(0, Math.min(0.25, Number(parsed.radarSuppression) || 0)),
+      lastOutcome: parsed.lastOutcome === 'WIN' || parsed.lastOutcome === 'LOSS' ? parsed.lastOutcome : null,
+    };
+  } catch {
+    return { ...DEFAULT_CAMPAIGN_THEATER };
+  }
+}
+
+function saveCampaignTheater(state: CampaignTheaterState): void {
+  try {
+    window.localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 const INITIAL_HUD: HudTelemetry = {
   phase: 'TITLE',
@@ -173,6 +220,7 @@ const INITIAL_HUD: HudTelemetry = {
   groundTargetId: null,
   dlz: null,
   missileWarning: false,
+  rwrWarningKind: 'LAUNCH',
   incomingSeeker: 'IR',
   terrainWarning: false,
   hitFlash: 0,
@@ -184,7 +232,32 @@ const INITIAL_HUD: HudTelemetry = {
   bombFallLine: null,
   targets: [],
   radarBlips: [],
+  radarMode: 'TWS',
+  radarDisplayMode: 'BSCOPE',
+  radarRangeMeters: 10000,
+  radarSweepDeg: 0,
+  pilotCredits: getPilotCredits(),
+  sessionCreditsEarned: 0,
   rwrThreats: [],
+  tacticalRoleKo: '경량 전투기',
+  parts: createFullPartHealth(),
+  gStamina: 100,
+  engineTemp: 420,
+  iasSpeedKnots: 0,
+  iasSpeedKmh: 0,
+  stalled: false,
+  fuelLeaking: false,
+  ecmActive: false,
+  radarEmitting: true,
+  flapsLevel: 0,
+  airbrake: false,
+  wingmanOrder: 'FOLLOW',
+  wingmanCount: 0,
+  aiDifficulty: 'VETERAN',
+  weather: 'CLEAR',
+  timeOfDay: 'DAY',
+  survivalWave: 0,
+  survivalEnemiesLeft: 0,
   playerPos: { x: 0, y: 13.56, z: 6800 },
   players: [],
   vehicles: [],
@@ -304,6 +377,13 @@ export default function App() {
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [moddingOpen, setModdingOpen] = useState(false);
   const [modVersion, setModVersion] = useState(0);
+  const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>('VETERAN');
+  const [weather, setWeather] = useState<WeatherMode>('CLEAR');
+  const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('DAY');
+  const [campaignTheater, setCampaignTheater] = useState<CampaignTheaterState>(() =>
+    loadCampaignTheater(),
+  );
+  const matchRecordedRef = useRef(false);
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -316,6 +396,60 @@ export default function App() {
       engineRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (hud.phase === 'PLAYING' && hud.matchWinner !== null) {
+      if (!matchRecordedRef.current) {
+        matchRecordedRef.current = true;
+        const won = hud.matchWinner === hud.team;
+        setCampaignTheater((prev) => {
+          const next: CampaignTheaterState = {
+            sortiesPlayed: prev.sortiesPlayed + 1,
+            wins: prev.wins + (won ? 1 : 0),
+            winStreak: won ? prev.winStreak + 1 : 0,
+            airSuperiorityBonus: Math.min(
+              0.25,
+              prev.airSuperiorityBonus +
+                (won
+                  ? hud.gameMode === 'AIR_SUPERIORITY' ||
+                    hud.gameMode === 'TEAM_DEATHMATCH' ||
+                    hud.gameMode === 'SURVIVAL'
+                    ? 0.04
+                    : 0.02
+                  : 0),
+            ),
+            logisticsBonus: Math.min(
+              0.25,
+              prev.logisticsBonus +
+                (won
+                  ? hud.gameMode === 'STRATEGIC_BOMBING' ||
+                    hud.gameMode === 'BOMBER_ESCORT' ||
+                    hud.gameMode === 'TOTAL_WAR'
+                    ? 0.04
+                    : 0.02
+                  : 0),
+            ),
+            radarSuppression: Math.min(
+              0.25,
+              prev.radarSuppression +
+                (won
+                  ? hud.gameMode === 'INTERCEPTION' ||
+                    hud.gameMode === 'CARRIER_WARFARE' ||
+                    hud.gameMode === 'SURVIVAL'
+                    ? 0.04
+                    : 0.02
+                  : 0),
+            ),
+            lastOutcome: won ? 'WIN' : 'LOSS',
+          };
+          saveCampaignTheater(next);
+          return next;
+        });
+      }
+    } else {
+      matchRecordedRef.current = false;
+    }
+  }, [hud.phase, hud.matchWinner, hud.team, hud.gameMode]);
 
   useEffect(() => {
     if (hud.phase !== 'TITLE') return;
@@ -376,6 +510,10 @@ export default function App() {
       botUnitsBlue,
       botUnitsRed,
       customMod: activeMod,
+      aiDifficulty,
+      weather,
+      timeOfDay,
+      campaignTheater,
     });
   };
 
@@ -447,7 +585,9 @@ export default function App() {
     if (selectedSpecs.vtolCapable) {
       parts.push('H 수직이착륙(VTOL)');
     }
-    parts.push('T 공중표적 · V 지상표적 · C 조종석 · M 전술지도 · G 착륙장치 · X/Z 기만체');
+    parts.push(
+      'T/V 표적 · J ECM · O EMCON · L 플랩 · K 브레이크 · 1~5 편대명령 · Y/U/[/] 레이더 · C 조종석 · M 지도 · G 기어 · X/Z 기만체',
+    );
     return parts.join(' · ');
   };
 
@@ -468,6 +608,10 @@ export default function App() {
         return `${hud.matchWinner} 편대가 적 항공모함을 격침하여 제해권을 장악했습니다`;
       case 'WAR_VICTORY':
         return `${hud.matchWinner} 편대가 전쟁 기여도 목표(${hud.warStatus.warTargetPoints}pt)를 달성했습니다`;
+      case 'SURVIVAL_VICTORY':
+        return '모든 침공 웨이브(5단계)를 격퇴하고 공군 방어선을 사수했습니다';
+      case 'SURVIVAL_DEFEAT':
+        return '방어 거점 및 사령부가 적 웨이브 공세에 의해 함락되었습니다';
       case 'BASE_DESTROYED':
       default:
         return hud.matchWinner === hud.team
@@ -506,18 +650,18 @@ export default function App() {
                 fontSize="10.5"
                 letterSpacing="0.8"
               >
-                현대 공중전 통합 전쟁 시뮬레이션 · {FLYABLE_AIRCRAFT.length}종 군용 항공기 · 7개 작전 모드 · 7개 전장
+                현대 공중전 통합 전쟁 시뮬레이션 · {FLYABLE_AIRCRAFT.length}종 군용 항공기 · {ALL_GAME_MODES.length}개 작전 모드 · {ALL_MAP_IDS.length}개 전장
               </text>
             </svg>
           </div>
 
           <div className="w-full max-w-5xl pointer-events-auto flex flex-col gap-2 my-auto">
             <div className="bg-[#09111a]/92 border border-slate-700/80 rounded p-3.5 flex flex-col gap-3">
-              {/* 7 Game Modes + 7 Maps */}
+              {/* Game Modes + Maps */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
                 <div className="lg:col-span-7">
                   <div className="font-mono-hud text-[10px] tracking-widest text-slate-400 mb-1.5">
-                    작전 모드 (7종)
+                    작전 모드 ({ALL_GAME_MODES.length}종)
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono-hud text-xs">
                     {ALL_GAME_MODES.map((mId) => {
@@ -652,7 +796,7 @@ export default function App() {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-sky-300 font-bold">{getUnitNameKo(unitChoice)}</span>
                       <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[9px] text-cyan-200 whitespace-nowrap">
-                        {selectedSpecs.classLabelKo}
+                        {getTacticalRoleLabelKo(selectedSpecs.tacticalRole ?? 'LIGHT_FIGHTER')} · {selectedSpecs.classLabelKo}
                       </span>
                     </div>
                     <div className="text-[9.5px] text-amber-300 truncate mt-0.5">{selectedSpecs.specialLabelKo}</div>
@@ -697,6 +841,13 @@ export default function App() {
                   <span>실제 기종별 무장 프리셋 ({getUnitNameKo(unitChoice)})</span>
                   <div className="flex items-center gap-2">
                     <span className="text-emerald-300">고정 기관포: {getWeaponNameKo(activeLoadout.cannonWeapon)}</span>
+                    <span
+                      key={modVersion}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded bg-amber-950/70 border border-amber-500/45 text-amber-300 font-bold tabular-nums"
+                    >
+                      <Coins className="w-3 h-3" />
+                      <span>{getPilotCredits().toLocaleString()} CR</span>
+                    </span>
                     {unitChoice !== 'AA_VEHICLE' && (
                       <button
                         type="button"
@@ -835,6 +986,113 @@ export default function App() {
                 </div>
               )}
 
+              {/* Environment (Weather / Time-of-Day), AI Difficulty & Persistent Campaign Theater */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 border-t border-slate-800 pt-2 font-mono-hud text-[10.5px]">
+                <div className="lg:col-span-7 flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1">
+                    <span className="text-slate-400 text-[10px] mr-0.5">AI 난이도:</span>
+                    {(
+                      [
+                        { id: 'RECRUIT', label: '신병' },
+                        { id: 'VETERAN', label: '베테랑' },
+                        { id: 'ACE', label: '에이스' },
+                      ] as const
+                    ).map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => setAiDifficulty(d.id)}
+                        className={`px-2 py-1 rounded border cursor-pointer ${
+                          aiDifficulty === d.id
+                            ? 'bg-amber-950/90 border-amber-400 text-amber-200 font-bold'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <span className="text-slate-400 text-[10px] mr-0.5">기상:</span>
+                    {(
+                      [
+                        { id: 'CLEAR', label: '맑음' },
+                        { id: 'OVERCAST', label: '흐림' },
+                        { id: 'STORM', label: '폭풍' },
+                      ] as const
+                    ).map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => {
+                          setWeather(w.id);
+                          engineRef.current?.setEnvironment(w.id, timeOfDay);
+                        }}
+                        className={`px-2 py-1 rounded border cursor-pointer ${
+                          weather === w.id
+                            ? 'bg-cyan-950/90 border-cyan-400 text-cyan-200 font-bold'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {w.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <span className="text-slate-400 text-[10px] mr-0.5">시간:</span>
+                    {(
+                      [
+                        { id: 'DAY', label: '주간' },
+                        { id: 'DAWN', label: '여명' },
+                        { id: 'NIGHT', label: '야간' },
+                      ] as const
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => {
+                          setTimeOfDay(t.id);
+                          engineRef.current?.setEnvironment(weather, t.id);
+                        }}
+                        className={`px-2 py-1 rounded border cursor-pointer ${
+                          timeOfDay === t.id
+                            ? 'bg-indigo-950/90 border-indigo-400 text-indigo-200 font-bold'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 flex items-center justify-between gap-2 bg-slate-900/70 border border-slate-800 rounded px-2.5 py-1 tabular-nums">
+                  <div className="flex flex-col text-[10px]">
+                    <span className="text-emerald-300 font-bold">
+                      전역 캠페인: {campaignTheater.sortiesPlayed}출격 · {campaignTheater.wins}승 (연승 {campaignTheater.winStreak})
+                    </span>
+                    <span className="text-slate-400 text-[9px]">
+                      누적 버프 · 제공 +{Math.round(campaignTheater.airSuperiorityBonus * 100)}% · 군수 +
+                      {Math.round(campaignTheater.logisticsBonus * 100)}% · 방공제압 +
+                      {Math.round(campaignTheater.radarSuppression * 100)}%
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const reset = { ...DEFAULT_CAMPAIGN_THEATER };
+                      setCampaignTheater(reset);
+                      saveCampaignTheater(reset);
+                    }}
+                    className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[9.5px] text-slate-300 cursor-pointer shrink-0"
+                  >
+                    초기화
+                  </button>
+                </div>
+              </div>
+
               {/* AI Bot Aircraft Random / Manual Assignment */}
               {fillBots && (
                 <div className="border-t border-slate-800 pt-2 flex flex-col gap-2 font-mono-hud text-xs">
@@ -968,6 +1226,15 @@ export default function App() {
           onToggleMute={() => engineRef.current?.toggleMute()}
           onOpenMap={() => engineRef.current?.toggleMapView()}
           onPause={() => engineRef.current?.setPhase('PAUSED')}
+          onCycleRadarMode={() => engineRef.current?.cycleRadarMode()}
+          onToggleRadarDisplay={() => engineRef.current?.toggleRadarDisplay()}
+          onAdjustRadarRange={(delta) => engineRef.current?.adjustRadarRange(delta)}
+          onSelectRadarTarget={(id) => engineRef.current?.selectRadarTarget(id)}
+          onToggleEcm={() => engineRef.current?.toggleEcm()}
+          onToggleRadarEmitting={() => engineRef.current?.toggleRadarEmitting()}
+          onCycleFlaps={() => engineRef.current?.cycleFlaps()}
+          onToggleAirbrake={() => engineRef.current?.toggleAirbrake()}
+          onIssueWingmanCommand={(order) => engineRef.current?.issueWingmanCommand(order)}
         />
       )}
 
@@ -1175,38 +1442,121 @@ export default function App() {
               </div>
             </div>
 
-            {/* Live AI Bot Assignment Control */}
-            <div className="flex items-center justify-between gap-2 text-[11px] border-t border-slate-800 pt-2">
-              <span className="text-slate-400">AI 기체 배정:</span>
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBotAssignmentMode('RANDOM');
-                    engineRef.current?.updateBotConfig('RANDOM', botUnitsBlue, botUnitsRed, true);
-                  }}
-                  className={`px-2 py-1 rounded border cursor-pointer ${
-                    hud.botAssignmentMode === 'RANDOM'
-                      ? 'bg-sky-950 border-sky-400 text-sky-200 font-bold'
-                      : 'bg-slate-900 border-slate-700 text-slate-400'
-                  }`}
-                >
-                  자동 편성
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBotAssignmentMode('MANUAL');
-                    engineRef.current?.updateBotConfig('MANUAL', botUnitsBlue, botUnitsRed, true);
-                  }}
-                  className={`px-2 py-1 rounded border cursor-pointer ${
-                    hud.botAssignmentMode === 'MANUAL'
-                      ? 'bg-amber-950 border-amber-400 text-amber-200 font-bold'
-                      : 'bg-slate-900 border-slate-700 text-slate-400'
-                  }`}
-                >
-                  수동 지정 적용
-                </button>
+            {/* Live AI Bot Assignment, Difficulty & Battlefield Environment Control */}
+            <div className="flex flex-col gap-2 text-[11px] border-t border-slate-800 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-slate-400">AI 기체 배정 및 난이도:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBotAssignmentMode('RANDOM');
+                      engineRef.current?.updateBotConfig('RANDOM', botUnitsBlue, botUnitsRed, true, aiDifficulty);
+                    }}
+                    className={`px-2 py-1 rounded border cursor-pointer ${
+                      hud.botAssignmentMode === 'RANDOM'
+                        ? 'bg-sky-950 border-sky-400 text-sky-200 font-bold'
+                        : 'bg-slate-900 border-slate-700 text-slate-400'
+                    }`}
+                  >
+                    자동 편성
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBotAssignmentMode('MANUAL');
+                      engineRef.current?.updateBotConfig('MANUAL', botUnitsBlue, botUnitsRed, true, aiDifficulty);
+                    }}
+                    className={`px-2 py-1 rounded border cursor-pointer ${
+                      hud.botAssignmentMode === 'MANUAL'
+                        ? 'bg-amber-950 border-amber-400 text-amber-200 font-bold'
+                        : 'bg-slate-900 border-slate-700 text-slate-400'
+                    }`}
+                  >
+                    수동 지정
+                  </button>
+                  {(
+                    [
+                      { id: 'RECRUIT', label: '신병' },
+                      { id: 'VETERAN', label: '베테랑' },
+                      { id: 'ACE', label: '에이스' },
+                    ] as const
+                  ).map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => {
+                        setAiDifficulty(d.id);
+                        engineRef.current?.updateBotConfig(
+                          hud.botAssignmentMode,
+                          botUnitsBlue,
+                          botUnitsRed,
+                          true,
+                          d.id,
+                        );
+                      }}
+                      className={`px-2 py-1 rounded border cursor-pointer ${
+                        hud.aiDifficulty === d.id
+                          ? 'bg-emerald-950 border-emerald-400 text-emerald-200 font-bold'
+                          : 'bg-slate-900 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-slate-400">전장 기상 / 시간대:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'CLEAR', label: '맑음' },
+                      { id: 'OVERCAST', label: '흐림' },
+                      { id: 'STORM', label: '폭풍' },
+                    ] as const
+                  ).map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => {
+                        setWeather(w.id);
+                        engineRef.current?.setEnvironment(w.id, hud.timeOfDay);
+                      }}
+                      className={`px-2 py-0.5 rounded border cursor-pointer ${
+                        hud.weather === w.id
+                          ? 'bg-cyan-950 border-cyan-400 text-cyan-200 font-bold'
+                          : 'bg-slate-900 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {w.label}
+                    </button>
+                  ))}
+                  {(
+                    [
+                      { id: 'DAY', label: '주간' },
+                      { id: 'DAWN', label: '여명' },
+                      { id: 'NIGHT', label: '야간' },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setTimeOfDay(t.id);
+                        engineRef.current?.setEnvironment(hud.weather, t.id);
+                      }}
+                      className={`px-2 py-0.5 rounded border cursor-pointer ${
+                        hud.timeOfDay === t.id
+                          ? 'bg-indigo-950 border-indigo-400 text-indigo-200 font-bold'
+                          : 'bg-slate-900 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 

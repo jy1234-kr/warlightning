@@ -1,0 +1,1092 @@
+import * as THREE from 'three';
+import type { TeamId, UnitType } from '../shared/protocol';
+import {
+  addDetailedCockpitAssembly,
+  addWingtipNavLights,
+  createCompressorFanTexture,
+  createDetailedBombMesh,
+  createDetailedLiveryTexture,
+  createDetailedMissileMesh,
+  createExtrudedAirfoil,
+  createExtrudedVerticalFin,
+  createFeatheredNozzleGroup,
+} from './aircraftPartHelpers';
+
+export type ExpandedAircraftType =
+  | 'F35'
+  | 'J20'
+  | 'B2'
+  | 'B1B'
+  | 'TU160'
+  | 'AC130'
+  | 'F4E'
+  | 'SR71';
+
+export function isExpandedAircraftType(unitType: UnitType): unitType is ExpandedAircraftType {
+  return (
+    unitType === 'F35' ||
+    unitType === 'J20' ||
+    unitType === 'B2' ||
+    unitType === 'B1B' ||
+    unitType === 'TU160' ||
+    unitType === 'AC130' ||
+    unitType === 'F4E' ||
+    unitType === 'SR71'
+  );
+}
+
+export interface ExpandedAircraftRig {
+  unitType: ExpandedAircraftType;
+  root: THREE.Group;
+  leftFlaperon?: THREE.Mesh;
+  rightFlaperon?: THREE.Mesh;
+  leftStab?: THREE.Mesh;
+  rightStab?: THREE.Mesh;
+  rudders: THREE.Mesh[];
+  canards: THREE.Mesh[];
+  propellers: THREE.Group[];
+  leftWingPivot?: THREE.Group;
+  rightWingPivot?: THREE.Group;
+  afterburnerCones: THREE.Mesh[];
+  afterburnerCores: THREE.Mesh[];
+  canopyMesh: THREE.Mesh;
+  pilotGroup: THREE.Group;
+  gearGroup: THREE.Group;
+  noseGearPivot: THREE.Group;
+  leftMainGearPivot: THREE.Group;
+  rightMainGearPivot: THREE.Group;
+  ordnanceMeshes: THREE.Group[];
+  bombMeshes: THREE.Group[];
+  leftWingtipLocal: THREE.Vector3;
+  rightWingtipLocal: THREE.Vector3;
+  muzzleLocal: THREE.Vector3;
+  exhaustLocal: THREE.Vector3;
+  cockpitEyeLocal: THREE.Vector3;
+  dispose: () => void;
+}
+
+export function createExpandedAircraftModel(
+  unitType: ExpandedAircraftType,
+  team: TeamId,
+  isSoftwareGl: boolean,
+  maxAnisotropy: number,
+): ExpandedAircraftRig {
+  const root = new THREE.Group();
+  const disposables: Array<{ dispose: () => void }> = [];
+  const track = <T extends { dispose: () => void }>(item: T): T => {
+    disposables.push(item);
+    return item;
+  };
+
+  const accentHex = team === 'BLUE' ? '#2563eb' : '#dc2626';
+
+  let hullHex = '#6c7785';
+  let camoHex = '#535e6b';
+  let liveryStyle: 'SPLINTER' | 'CAMO' | 'TACTICAL' | 'AIRLIFTER' = 'TACTICAL';
+  if (unitType === 'F35') {
+    hullHex = team === 'BLUE' ? '#515a66' : '#635357';
+    camoHex = '#3e4650';
+  } else if (unitType === 'J20') {
+    hullHex = team === 'BLUE' ? '#495360' : '#4a515a';
+    camoHex = '#353e48';
+    liveryStyle = 'SPLINTER';
+  } else if (unitType === 'B2') {
+    hullHex = '#232830';
+    camoHex = '#191d24';
+  } else if (unitType === 'B1B') {
+    hullHex = team === 'BLUE' ? '#47505c' : '#575054';
+    camoHex = '#363e47';
+  } else if (unitType === 'TU160') {
+    hullHex = '#eef2f6';
+    camoHex = '#dce4ec';
+    liveryStyle = 'AIRLIFTER';
+  } else if (unitType === 'AC130') {
+    hullHex = team === 'BLUE' ? '#5b6672' : '#665b5b';
+    camoHex = '#48525d';
+    liveryStyle = 'AIRLIFTER';
+  } else if (unitType === 'F4E') {
+    hullHex = team === 'BLUE' ? '#7b8794' : '#85706d';
+    camoHex = '#526256';
+    liveryStyle = 'CAMO';
+  } else if (unitType === 'SR71') {
+    hullHex = '#14171d';
+    camoHex = '#0e1116';
+  }
+
+  const hullTex = createDetailedLiveryTexture(
+    {
+      baseHex: hullHex,
+      camoHex,
+      stripeHex: accentHex,
+      style: liveryStyle,
+      maxAnisotropy,
+    },
+    track,
+  );
+
+  const hullMat = track(
+    new THREE.MeshStandardMaterial({
+      map: hullTex,
+      roughness: unitType === 'B2' || unitType === 'SR71' ? 0.62 : unitType === 'TU160' ? 0.34 : 0.44,
+      metalness: unitType === 'SR71' ? 0.42 : unitType === 'B2' ? 0.22 : 0.38,
+    }),
+  );
+
+  const darkMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x1e252e, roughness: 0.48, metalness: 0.62 }),
+  );
+  const steelMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x8794a3, roughness: 0.34, metalness: 0.8 }),
+  );
+  const intakeInnerMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x090d12, roughness: 0.9, metalness: 0.1 }),
+  );
+  const fanTex = createCompressorFanTexture(track);
+  const fanMat = track(
+    new THREE.MeshStandardMaterial({ map: fanTex, roughness: 0.36, metalness: 0.78 }),
+  );
+  const eotsMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xd9a84e, roughness: 0.12, metalness: 0.65 }),
+  );
+  const abMat = track(
+    new THREE.MeshBasicMaterial({
+      color: unitType === 'SR71' ? 0x818cf8 : 0xff7b24,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const abCoreMat = track(
+    new THREE.MeshBasicMaterial({
+      color: unitType === 'SR71' ? 0xc4b5fd : 0xcfefff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+
+  const shadowMeshes: THREE.Mesh[] = [];
+  const rudders: THREE.Mesh[] = [];
+  const canards: THREE.Mesh[] = [];
+  const propellers: THREE.Group[] = [];
+  const afterburnerCones: THREE.Mesh[] = [];
+  const afterburnerCores: THREE.Mesh[] = [];
+  const ordnanceMeshes: THREE.Group[] = [];
+  const bombMeshes: THREE.Group[] = [];
+
+  let leftFlaperon: THREE.Mesh | undefined;
+  let rightFlaperon: THREE.Mesh | undefined;
+  let leftStab: THREE.Mesh | undefined;
+  let rightStab: THREE.Mesh | undefined;
+  let leftWingPivot: THREE.Group | undefined;
+  let rightWingPivot: THREE.Group | undefined;
+
+  let leftWingtipLocal = new THREE.Vector3(-5.6, 0, 2.0);
+  let rightWingtipLocal = new THREE.Vector3(5.6, 0, 2.0);
+  let muzzleLocal = new THREE.Vector3(0.45, -0.1, -6.2);
+  let exhaustLocal = new THREE.Vector3(0, 0, 6.8);
+  let cockpitEyeLocal = new THREE.Vector3(0, 1.08, -4.1);
+  let canopyPos = new THREE.Vector3(0, 0.72, -3.5);
+  let canopyScale = new THREE.Vector3(0.46, 0.42, 1.8);
+  let gearPositions: [number, number, number] = [-3.4, -0.9, -1.6];
+
+  const addBurnerPair = (xPos: number, yPos: number, zPos: number, radius: number) => {
+    const noz = createFeatheredNozzleGroup(radius, radius * 1.16, track, darkMat, steelMat);
+    noz.position.set(xPos, yPos, zPos);
+    root.add(noz);
+
+    const flameGeo = track(new THREE.ConeGeometry(radius * 0.76, radius * 6.8, 12, 1, true));
+    flameGeo.rotateX(Math.PI / 2);
+    flameGeo.translate(0, 0, radius * 3.4);
+    const cone = new THREE.Mesh(flameGeo, abMat);
+    cone.position.set(xPos, yPos, zPos + 0.55);
+    cone.visible = false;
+    root.add(cone);
+    afterburnerCones.push(cone);
+
+    const coreGeo = track(new THREE.ConeGeometry(radius * 0.42, radius * 3.8, 10));
+    coreGeo.rotateX(Math.PI / 2);
+    coreGeo.translate(0, 0, radius * 1.9);
+    const core = new THREE.Mesh(coreGeo, abCoreMat);
+    core.position.set(xPos, yPos, zPos + 0.55);
+    core.visible = false;
+    root.add(core);
+    afterburnerCores.push(core);
+  };
+
+  if (unitType === 'F35') {
+    // F-35A Lightning II: chined stealth body, DSI side intakes, thick blended wing, twin canted tails, single large nozzle
+    const fuseGeo = track(new THREE.CylinderGeometry(0.66, 0.74, 10.6, 12).rotateX(Math.PI / 2));
+    const fuse = new THREE.Mesh(fuseGeo, hullMat);
+    fuse.scale.set(1.36, 0.76, 1.0);
+    shadowMeshes.push(fuse);
+
+    const noseGeo = track(new THREE.ConeGeometry(0.64, 3.8, 8).rotateX(-Math.PI / 2));
+    const nose = new THREE.Mesh(noseGeo, hullMat);
+    nose.scale.set(1.22, 0.68, 1.0);
+    nose.position.set(0, -0.02, -7.1);
+
+    const spineGeo = track(new THREE.BoxGeometry(0.95, 0.52, 8.6));
+    const spine = new THREE.Mesh(spineGeo, hullMat);
+    spine.position.set(0, 0.44, -0.2);
+
+    // EOTS Electro-Optical Targeting chin prism
+    const eots = new THREE.Mesh(track(new THREE.OctahedronGeometry(0.24, 0)), eotsMat);
+    eots.position.set(0, -0.44, -5.6);
+
+    // Side DSI air intakes
+    for (const side of [-1, 1]) {
+      const intake = new THREE.Mesh(track(new THREE.BoxGeometry(0.68, 0.66, 6.2)), hullMat);
+      intake.position.set(side * 1.02, -0.04, -0.8);
+      const lip = new THREE.Mesh(track(new THREE.BoxGeometry(0.54, 0.5, 0.25)), intakeInnerMat);
+      lip.position.set(side * 1.02, -0.04, -3.95);
+      root.add(intake, lip);
+    }
+
+    // Thick stealth trapezoidal wings
+    const wGeo = createExtrudedAirfoil(
+      [
+        [0.85, 2.3],
+        [5.35, -0.4],
+        [5.35, -1.65],
+        [0.95, -2.55],
+      ],
+      0.17,
+      track,
+    );
+    const rw = new THREE.Mesh(wGeo, hullMat);
+    const lw = rw.clone();
+    lw.scale.x = -1;
+    shadowMeshes.push(rw, lw);
+
+    // All-moving horizontal stabilators
+    const stGeo = createExtrudedAirfoil(
+      [
+        [0.65, 0.75],
+        [2.9, -0.45],
+        [2.9, -1.25],
+        [0.7, -1.15],
+      ],
+      0.1,
+      track,
+    );
+    rightStab = new THREE.Mesh(stGeo, hullMat);
+    rightStab.position.set(0, -0.04, 4.75);
+    leftStab = rightStab.clone();
+    leftStab.scale.x = -1;
+
+    // Outward-canted twin tails
+    const finGeo = createExtrudedVerticalFin(
+      [
+        [0, 0],
+        [1.75, 0],
+        [2.55, 2.25],
+        [1.6, 2.25],
+      ],
+      0.1,
+      track,
+    );
+    for (const side of [-1, 1]) {
+      const fin = new THREE.Mesh(finGeo, hullMat);
+      fin.position.set(side * 0.85, 0.34, 3.6);
+      fin.rotation.z = -side * 0.28;
+      root.add(fin);
+      rudders.push(fin);
+    }
+
+    const flpGeo = track(new THREE.BoxGeometry(2.6, 0.08, 0.55));
+    rightFlaperon = new THREE.Mesh(flpGeo, darkMat);
+    rightFlaperon.position.set(3.2, -0.03, 2.2);
+    leftFlaperon = rightFlaperon.clone();
+    leftFlaperon.position.x = -3.2;
+
+    addBurnerPair(0, 0, 5.2, 0.58);
+    root.add(fuse, nose, spine, eots, rw, lw, rightStab, leftStab, rightFlaperon, leftFlaperon);
+
+    leftWingtipLocal = new THREE.Vector3(-5.35, 0, 0.9);
+    rightWingtipLocal = new THREE.Vector3(5.35, 0, 0.9);
+    muzzleLocal = new THREE.Vector3(-0.78, 0.16, -4.1);
+    exhaustLocal = new THREE.Vector3(0, 0, 6.2);
+    canopyPos = new THREE.Vector3(0, 0.68, -4.2);
+    canopyScale = new THREE.Vector3(0.45, 0.4, 1.75);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.06, -4.2);
+    gearPositions = [-2.0, -0.85, -1.6];
+
+    for (const x of [-2.4, 2.4, -3.5, 3.5]) {
+      const m = createDetailedMissileMesh(x < 0, team, track);
+      m.position.set(x, -0.22, 0.5);
+      root.add(m);
+      ordnanceMeshes.push(m);
+    }
+    for (const x of [-1.45, 1.45]) {
+      const b = createDetailedBombMesh('GBU', team, track);
+      b.position.set(x, -0.3, 0.4);
+      root.add(b);
+      bombMeshes.push(b);
+    }
+  } else if (unitType === 'J20') {
+    // J-20 Mighty Dragon: long slender stealth nose, close-coupled canards, cranked delta, twin canted V-tails
+    const fuseGeo = track(new THREE.CylinderGeometry(0.68, 0.78, 13.8, 12).rotateX(Math.PI / 2));
+    const fuse = new THREE.Mesh(fuseGeo, hullMat);
+    fuse.scale.set(1.42, 0.72, 1.0);
+    shadowMeshes.push(fuse);
+
+    const noseGeo = track(new THREE.ConeGeometry(0.66, 4.6, 8).rotateX(-Math.PI / 2));
+    const nose = new THREE.Mesh(noseGeo, hullMat);
+    nose.scale.set(1.24, 0.64, 1.0);
+    nose.position.set(0, -0.02, -9.1);
+
+    for (const side of [-1, 1]) {
+      const intake = new THREE.Mesh(track(new THREE.BoxGeometry(0.76, 0.72, 7.6)), hullMat);
+      intake.position.set(side * 1.12, -0.02, -1.6);
+      const lip = new THREE.Mesh(track(new THREE.BoxGeometry(0.58, 0.54, 0.25)), intakeInnerMat);
+      lip.position.set(side * 1.12, -0.02, -5.45);
+      // Ventral strakes
+      const strake = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 0.78, 2.2)), darkMat);
+      strake.position.set(side * 1.05, -0.62, 5.4);
+      strake.rotation.z = side * 0.22;
+      root.add(intake, lip, strake);
+    }
+
+    // Close-coupled forward canards
+    const canGeo = createExtrudedAirfoil(
+      [
+        [0, 0.9],
+        [2.15, -0.35],
+        [2.15, -1.1],
+        [0, -1.0],
+      ],
+      0.08,
+      track,
+    );
+    for (const side of [-1, 1]) {
+      const can = new THREE.Mesh(canGeo, hullMat);
+      can.position.set(side * 0.96, 0.14, -4.4);
+      can.scale.x = side;
+      root.add(can);
+      canards.push(can);
+    }
+
+    // Cranked-delta main wing
+    const wGeo = createExtrudedAirfoil(
+      [
+        [0.95, 2.4],
+        [6.35, -1.8],
+        [6.35, -3.15],
+        [1.05, -3.6],
+      ],
+      0.16,
+      track,
+    );
+    const rw = new THREE.Mesh(wGeo, hullMat);
+    rw.position.z = 1.6;
+    const lw = rw.clone();
+    lw.scale.x = -1;
+    shadowMeshes.push(rw, lw);
+
+    // Twin canted all-moving V-tails
+    const finGeo = createExtrudedVerticalFin(
+      [
+        [0, 0],
+        [2.05, 0],
+        [2.9, 2.15],
+        [1.85, 2.15],
+      ],
+      0.1,
+      track,
+    );
+    for (const side of [-1, 1]) {
+      const fin = new THREE.Mesh(finGeo, hullMat);
+      fin.position.set(side * 1.15, 0.25, 4.9);
+      fin.rotation.z = -side * 0.42;
+      root.add(fin);
+      rudders.push(fin);
+    }
+
+    const flpGeo = track(new THREE.BoxGeometry(3.2, 0.08, 0.65));
+    rightFlaperon = new THREE.Mesh(flpGeo, darkMat);
+    rightFlaperon.position.set(3.6, -0.02, 4.65);
+    leftFlaperon = rightFlaperon.clone();
+    leftFlaperon.position.x = -3.6;
+
+    addBurnerPair(-0.56, 0, 6.9, 0.44);
+    addBurnerPair(0.56, 0, 6.9, 0.44);
+    root.add(fuse, nose, rw, lw, rightFlaperon, leftFlaperon);
+
+    leftWingtipLocal = new THREE.Vector3(-6.35, 0, 4.1);
+    rightWingtipLocal = new THREE.Vector3(6.35, 0, 4.1);
+    muzzleLocal = new THREE.Vector3(0.58, -0.1, -6.4);
+    exhaustLocal = new THREE.Vector3(0, 0, 7.6);
+    canopyPos = new THREE.Vector3(0, 0.66, -6.1);
+    canopyScale = new THREE.Vector3(0.48, 0.42, 2.0);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.04, -6.0);
+    gearPositions = [-2.2, -0.95, -2.0];
+
+    for (const x of [-2.4, 2.4, -3.7, 3.7]) {
+      const m = createDetailedMissileMesh(x < 0, team, track);
+      m.position.set(x, -0.25, 1.8);
+      root.add(m);
+      ordnanceMeshes.push(m);
+    }
+    for (const x of [-1.5, 1.5]) {
+      const b = createDetailedBombMesh('GBU', team, track);
+      b.position.set(x, -0.32, 1.6);
+      root.add(b);
+      bombMeshes.push(b);
+    }
+  } else if (unitType === 'B2') {
+    // B-2A Spirit Flying Wing: iconic continuous sawtooth flying wing, zero vertical tails, dorsal recessed quad engines
+    const wingGeo = createExtrudedAirfoil(
+      [
+        [0, 6.8],
+        [13.8, -1.8],
+        [13.8, -3.6],
+        [9.4, -1.2],
+        [5.6, -4.4],
+        [2.4, -1.8],
+        [0, -4.8],
+      ],
+      0.56,
+      track,
+    );
+    const rWing = new THREE.Mesh(wingGeo, hullMat);
+    const lWing = rWing.clone();
+    lWing.scale.x = -1;
+    shadowMeshes.push(rWing, lWing);
+
+    // Center blended dorsal spine & recessed crew deck bulge
+    const humpGeo = track(new THREE.SphereGeometry(1.8, 16, 12));
+    const hump = new THREE.Mesh(humpGeo, hullMat);
+    hump.scale.set(1.25, 0.48, 3.6);
+    hump.position.set(0, 0.42, -1.2);
+
+    // Over-wing dual serrated intake nacelles (4 engines total)
+    for (const side of [-1, 1]) {
+      const nacelle = new THREE.Mesh(track(new THREE.BoxGeometry(2.1, 0.62, 5.2)), hullMat);
+      nacelle.position.set(side * 2.95, 0.46, 0.2);
+      const intakeFace = new THREE.Mesh(track(new THREE.BoxGeometry(1.8, 0.44, 0.2)), intakeInnerMat);
+      intakeFace.position.set(side * 2.95, 0.5, -2.42);
+      const trough = new THREE.Mesh(track(new THREE.BoxGeometry(1.7, 0.14, 1.5)), darkMat);
+      trough.position.set(side * 2.95, 0.42, 3.3);
+      root.add(nacelle, intakeFace, trough);
+    }
+
+    // Split drag rudders on wingtips
+    const flpGeo = track(new THREE.BoxGeometry(3.2, 0.12, 0.65));
+    rightFlaperon = new THREE.Mesh(flpGeo, darkMat);
+    rightFlaperon.position.set(11.4, 0.18, 2.4);
+    rightFlaperon.rotation.y = 0.52;
+    leftFlaperon = rightFlaperon.clone();
+    leftFlaperon.position.x = -11.4;
+    leftFlaperon.rotation.y = -0.52;
+
+    addBurnerPair(-2.95, 0.38, 2.75, 0.36);
+    addBurnerPair(2.95, 0.38, 2.75, 0.36);
+    root.add(rWing, lWing, hump, rightFlaperon, leftFlaperon);
+
+    leftWingtipLocal = new THREE.Vector3(-13.8, 0.2, 2.6);
+    rightWingtipLocal = new THREE.Vector3(13.8, 0.2, 2.6);
+    muzzleLocal = new THREE.Vector3(0, -0.2, -6.5);
+    exhaustLocal = new THREE.Vector3(0, 0.4, 4.0);
+    canopyPos = new THREE.Vector3(0, 0.96, -3.5);
+    canopyScale = new THREE.Vector3(1.15, 0.32, 1.35);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.45, -3.4);
+    gearPositions = [-4.2, -1.35, -0.8];
+
+    for (const bx of [-1.2, 1.2]) {
+      for (const bz of [-0.5, 1.2]) {
+        const b = createDetailedBombMesh('GBU', team, track);
+        b.position.set(bx, -0.45, bz);
+        root.add(b);
+        bombMeshes.push(b);
+      }
+    }
+  } else if (unitType === 'B1B' || unitType === 'TU160') {
+    // Variable-sweep Strategic Supersonic Heavy Bomber (B-1B Lancer / Tu-160 Blackjack)
+    const isWhiteSwan = unitType === 'TU160';
+    const fuseLen = isWhiteSwan ? 22.0 : 20.5;
+    const fuseGeo = track(new THREE.CylinderGeometry(0.95, 1.05, fuseLen, 14).rotateX(Math.PI / 2));
+    const fuse = new THREE.Mesh(fuseGeo, hullMat);
+    fuse.scale.set(1.2, 0.95, 1.0);
+    shadowMeshes.push(fuse);
+
+    const noseGeo = track(new THREE.ConeGeometry(0.94, 5.4, 12).rotateX(-Math.PI / 2));
+    const nose = new THREE.Mesh(noseGeo, hullMat);
+    nose.scale.set(1.18, 0.85, 1.0);
+    nose.position.set(0, -0.1, -fuseLen * 0.5 - 2.6);
+
+    // Nose eyebrows / trim strakes (B-1B SMCS vanes or Tu-160 blended chine)
+    for (const side of [-1, 1]) {
+      const glove = new THREE.Mesh(track(new THREE.BoxGeometry(2.8, 0.38, 6.2)), hullMat);
+      glove.position.set(side * 2.1, -0.05, -0.8);
+      root.add(glove);
+    }
+
+    // Dual dual-engine boxes beneath wing roots
+    for (const side of [-1, 1]) {
+      const pod = new THREE.Mesh(track(new THREE.BoxGeometry(1.75, 1.05, 8.8)), hullMat);
+      pod.position.set(side * 2.15, -0.68, 2.2);
+      const intakeFace = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 0.82, 0.28)), intakeInnerMat);
+      intakeFace.position.set(side * 2.15, -0.68, -2.25);
+      root.add(pod, intakeFace);
+      addBurnerPair(side * 1.72, -0.68, 6.65, 0.4);
+      addBurnerPair(side * 2.58, -0.68, 6.65, 0.4);
+    }
+
+    // Animated Variable Swing Wings
+    const wingGeo = createExtrudedAirfoil(
+      [
+        [0, 1.1],
+        [10.8, -0.7],
+        [10.8, -1.75],
+        [0, -1.35],
+      ],
+      0.24,
+      track,
+    );
+
+    rightWingPivot = new THREE.Group();
+    rightWingPivot.position.set(2.4, 0.05, -0.8);
+    const rw = new THREE.Mesh(wingGeo, hullMat);
+    rightWingPivot.add(rw);
+    leftWingPivot = new THREE.Group();
+    leftWingPivot.position.set(-2.4, 0.05, -0.8);
+    const lw = rw.clone();
+    lw.scale.x = -1;
+    leftWingPivot.add(lw);
+    shadowMeshes.push(rw, lw);
+
+    const flpGeo = track(new THREE.BoxGeometry(4.2, 0.12, 0.65));
+    rightFlaperon = new THREE.Mesh(flpGeo, darkMat);
+    rightFlaperon.position.set(6.2, 0, -1.1);
+    rightWingPivot.add(rightFlaperon);
+    leftFlaperon = rightFlaperon.clone();
+    leftFlaperon.position.x = -6.2;
+    leftWingPivot.add(leftFlaperon);
+
+    // Tall swept vertical fin + cruciform high-set all-moving tailplane
+    const finGeo = createExtrudedVerticalFin(
+      [
+        [0, 0],
+        [3.2, 0],
+        [5.1, 4.4],
+        [3.3, 4.4],
+      ],
+      0.18,
+      track,
+    );
+    const fin = new THREE.Mesh(finGeo, hullMat);
+    fin.position.set(0, 0.85, fuseLen * 0.5 - 3.6);
+    rudders.push(fin);
+
+    const hGeo = createExtrudedAirfoil(
+      [
+        [0, 0.9],
+        [4.6, -1.1],
+        [4.6, -2.0],
+        [0, -1.3],
+      ],
+      0.14,
+      track,
+    );
+    rightStab = new THREE.Mesh(hGeo, hullMat);
+    rightStab.position.set(0, isWhiteSwan ? 2.55 : 2.95, fuseLen * 0.5 - 0.8);
+    leftStab = rightStab.clone();
+    leftStab.scale.x = -1;
+
+    root.add(fuse, nose, rightWingPivot, leftWingPivot, fin, rightStab, leftStab);
+
+    leftWingtipLocal = new THREE.Vector3(-12.6, 0.05, 1.0);
+    rightWingtipLocal = new THREE.Vector3(12.6, 0.05, 1.0);
+    muzzleLocal = new THREE.Vector3(0, -0.4, -fuseLen * 0.5 - 2.0);
+    exhaustLocal = new THREE.Vector3(0, -0.68, 7.6);
+    canopyPos = new THREE.Vector3(0, 0.84, -fuseLen * 0.5 - 0.4);
+    canopyScale = new THREE.Vector3(0.88, 0.45, 2.0);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.48, -fuseLen * 0.5 - 0.4);
+    gearPositions = [-3.4, -1.5, -1.2];
+
+    for (const bx of [-0.7, 0.7]) {
+      for (const bz of [-2.2, 0.4, 3.0]) {
+        const b = createDetailedBombMesh('AGM', team, track);
+        b.position.set(bx, -0.92, bz);
+        root.add(b);
+        bombMeshes.push(b);
+      }
+    }
+  } else if (unitType === 'AC130') {
+    // AC-130J Ghostrider Gunship: high-wing C-130 airframe, 4 spinning turboprops, side cannon barrels
+    const fuseGeo = track(new THREE.CylinderGeometry(1.45, 1.48, 16.5, 16).rotateX(Math.PI / 2));
+    const fuse = new THREE.Mesh(fuseGeo, hullMat);
+    shadowMeshes.push(fuse);
+
+    const noseGeo = track(new THREE.SphereGeometry(1.44, 14, 12));
+    const nose = new THREE.Mesh(noseGeo, hullMat);
+    nose.scale.set(1.0, 0.92, 2.2);
+    nose.position.set(0, -0.1, -8.3);
+
+    const tailConeGeo = track(new THREE.ConeGeometry(1.42, 5.2, 12).rotateX(Math.PI / 2));
+    const tailCone = new THREE.Mesh(tailConeGeo, hullMat);
+    tailCone.scale.set(0.9, 0.85, 1.0);
+    tailCone.position.set(0, 0.35, 10.6);
+
+    // High straight tactical wings
+    const wGeo = createExtrudedAirfoil(
+      [
+        [0, 1.75],
+        [12.6, 1.15],
+        [12.6, -0.8],
+        [0, -1.75],
+      ],
+      0.28,
+      track,
+    );
+    const rw = new THREE.Mesh(wGeo, hullMat);
+    rw.position.set(0, 1.25, -1.0);
+    const lw = rw.clone();
+    lw.scale.x = -1;
+    shadowMeshes.push(rw, lw);
+
+    // 4 Turboprop Nacelles + Animated 6-blade Propellers
+    const bladeGeo = track(new THREE.BoxGeometry(0.18, 2.2, 0.04));
+    for (const px of [-7.4, -3.9, 3.9, 7.4]) {
+      const nac = new THREE.Mesh(track(new THREE.CylinderGeometry(0.42, 0.38, 3.4, 10).rotateX(Math.PI / 2)), darkMat);
+      nac.position.set(px, 1.1, -2.1);
+      const spinnerCone = new THREE.Mesh(track(new THREE.ConeGeometry(0.28, 0.65, 10).rotateX(-Math.PI / 2)), steelMat);
+      spinnerCone.position.set(px, 1.1, -4.0);
+      root.add(nac, spinnerCone);
+
+      const propGrp = new THREE.Group();
+      propGrp.position.set(px, 1.1, -3.82);
+      for (let b = 0; b < 6; b++) {
+        const blade = new THREE.Mesh(bladeGeo, darkMat);
+        blade.rotation.z = (b * Math.PI) / 3;
+        propGrp.add(blade);
+      }
+      root.add(propGrp);
+      propellers.push(propGrp);
+    }
+
+    // Gunship port-side heavy cannons (30mm Bushmaster & 105mm Howitzer!)
+    const cannon30 = new THREE.Mesh(track(new THREE.CylinderGeometry(0.09, 0.11, 2.4, 8).rotateZ(Math.PI / 2)), steelMat);
+    cannon30.position.set(-2.1, -0.35, -1.8);
+    cannon30.rotation.z = 0.18;
+    const howitzer105 = new THREE.Mesh(track(new THREE.CylinderGeometry(0.16, 0.2, 2.8, 8).rotateZ(Math.PI / 2)), darkMat);
+    howitzer105.position.set(-2.2, -0.45, 1.6);
+    howitzer105.rotation.z = 0.18;
+    root.add(cannon30, howitzer105);
+
+    // Tall C-130 vertical fin & high straight stabilizers
+    const finGeo = createExtrudedVerticalFin(
+      [
+        [0, 0],
+        [3.2, 0],
+        [2.9, 4.8],
+        [1.3, 4.8],
+      ],
+      0.2,
+      track,
+    );
+    const fin = new THREE.Mesh(finGeo, hullMat);
+    fin.position.set(0, 1.15, 7.2);
+    rudders.push(fin);
+
+    const hGeo = createExtrudedAirfoil(
+      [
+        [0, 0.9],
+        [4.6, 0.45],
+        [4.6, -0.7],
+        [0, -1.1],
+      ],
+      0.16,
+      track,
+    );
+    rightStab = new THREE.Mesh(hGeo, hullMat);
+    rightStab.position.set(0, 1.25, 9.2);
+    leftStab = rightStab.clone();
+    leftStab.scale.x = -1;
+
+    const flpGeo = track(new THREE.BoxGeometry(4.4, 0.12, 0.7));
+    rightFlaperon = new THREE.Mesh(flpGeo, darkMat);
+    rightFlaperon.position.set(8.6, 1.22, 0.2);
+    leftFlaperon = rightFlaperon.clone();
+    leftFlaperon.position.x = -8.6;
+
+    root.add(fuse, nose, tailCone, rw, lw, fin, rightStab, leftStab, rightFlaperon, leftFlaperon);
+
+    leftWingtipLocal = new THREE.Vector3(-12.6, 1.25, -0.8);
+    rightWingtipLocal = new THREE.Vector3(12.6, 1.25, -0.8);
+    muzzleLocal = new THREE.Vector3(-2.3, -0.4, -2.5);
+    exhaustLocal = new THREE.Vector3(0, 0.8, 12.0);
+    canopyPos = new THREE.Vector3(0, 1.15, -7.8);
+    canopyScale = new THREE.Vector3(1.15, 0.65, 1.7);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.85, -7.8);
+    gearPositions = [-2.3, -1.75, -0.2];
+
+    for (const bx of [-5.6, 5.6, -9.2, 9.2]) {
+      const b = createDetailedBombMesh('GBU', team, track);
+      b.position.set(bx, 0.75, -0.8);
+      root.add(b);
+      bombMeshes.push(b);
+    }
+  } else if (unitType === 'F4E') {
+    // F-4E Phantom II: long gun nose, side box splitter-plate intakes, upturned outer wing dihedral, sharply drooped anhedral tailplane
+    const fuseGeo = track(new THREE.CylinderGeometry(0.64, 0.68, 11.4, 12).rotateX(Math.PI / 2));
+    const fuse = new THREE.Mesh(fuseGeo, hullMat);
+    fuse.scale.set(1.12, 0.94, 1.0);
+    shadowMeshes.push(fuse);
+
+    const noseGeo = track(new THREE.ConeGeometry(0.62, 4.1, 10).rotateX(-Math.PI / 2));
+    const nose = new THREE.Mesh(noseGeo, hullMat);
+    nose.position.set(0, -0.04, -7.7);
+
+    // Underslung M61A1 chin gun fairing
+    const gunPod = new THREE.Mesh(track(new THREE.CylinderGeometry(0.14, 0.18, 2.2, 8).rotateX(Math.PI / 2)), darkMat);
+    gunPod.position.set(0, -0.52, -7.1);
+
+    for (const side of [-1, 1]) {
+      const intake = new THREE.Mesh(track(new THREE.BoxGeometry(0.66, 0.84, 5.6)), hullMat);
+      intake.position.set(side * 0.9, 0.04, -1.2);
+      const lip = new THREE.Mesh(track(new THREE.BoxGeometry(0.52, 0.72, 0.2)), intakeInnerMat);
+      lip.position.set(side * 0.9, 0.04, -4.05);
+      const fan = new THREE.Mesh(track(new THREE.CircleGeometry(0.28, 12)), fanMat);
+      fan.position.set(side * 0.9, 0.04, -3.9);
+      root.add(intake, lip, fan);
+    }
+
+    // Inner flat wing + signature +12deg upturned outer wing panels
+    const inGeo = createExtrudedAirfoil(
+      [
+        [0.85, 2.2],
+        [3.8, -0.2],
+        [3.8, -1.6],
+        [0.95, -2.0],
+      ],
+      0.16,
+      track,
+    );
+    const rwIn = new THREE.Mesh(inGeo, hullMat);
+    const lwIn = rwIn.clone();
+    lwIn.scale.x = -1;
+
+    const outGeo = createExtrudedAirfoil(
+      [
+        [0, -0.2],
+        [2.15, -1.2],
+        [2.15, -2.05],
+        [0, -1.6],
+      ],
+      0.13,
+      track,
+    );
+    const rwOut = new THREE.Mesh(outGeo, hullMat);
+    rwOut.position.set(3.78, 0, 0);
+    rwOut.rotation.z = 0.22; // upturned F-4 dihedral wingtip
+    const lwOut = new THREE.Mesh(outGeo, hullMat);
+    lwOut.scale.x = -1;
+    lwOut.position.set(-3.78, 0, 0);
+    lwOut.rotation.z = -0.22;
+
+    // Signature -23deg anhedral downward-drooped tailplane
+    const stGeo = createExtrudedAirfoil(
+      [
+        [0.55, 0.65],
+        [2.85, -0.55],
+        [2.85, -1.3],
+        [0.6, -1.1],
+      ],
+      0.1,
+      track,
+    );
+    rightStab = new THREE.Mesh(stGeo, hullMat);
+    rightStab.position.set(0, 0.25, 5.05);
+    rightStab.rotation.z = -0.38; // signature Phantom anhedral
+    leftStab = new THREE.Mesh(stGeo, hullMat);
+    leftStab.scale.x = -1;
+    leftStab.position.set(0, 0.25, 5.05);
+    leftStab.rotation.z = 0.38;
+
+    // Tall single swept fin
+    const finGeo = createExtrudedVerticalFin(
+      [
+        [0, 0],
+        [2.3, 0],
+        [3.1, 2.55],
+        [1.9, 2.55],
+      ],
+      0.12,
+      track,
+    );
+    const fin = new THREE.Mesh(finGeo, hullMat);
+    fin.position.set(0, 0.45, 3.35);
+    rudders.push(fin);
+
+    const flpGeo = track(new THREE.BoxGeometry(2.5, 0.08, 0.52));
+    rightFlaperon = new THREE.Mesh(flpGeo, darkMat);
+    rightFlaperon.position.set(2.4, -0.02, 1.8);
+    leftFlaperon = rightFlaperon.clone();
+    leftFlaperon.position.x = -2.4;
+
+    addBurnerPair(-0.46, -0.08, 5.6, 0.42);
+    addBurnerPair(0.46, -0.08, 5.6, 0.42);
+    root.add(fuse, nose, gunPod, rwIn, lwIn, rwOut, lwOut, rightStab, leftStab, fin, rightFlaperon, leftFlaperon);
+
+    leftWingtipLocal = new THREE.Vector3(-5.8, 0.45, 1.6);
+    rightWingtipLocal = new THREE.Vector3(5.8, 0.45, 1.6);
+    muzzleLocal = new THREE.Vector3(0, -0.52, -8.3);
+    exhaustLocal = new THREE.Vector3(0, -0.08, 6.4);
+    canopyPos = new THREE.Vector3(0, 0.68, -4.1);
+    canopyScale = new THREE.Vector3(0.46, 0.42, 2.25);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.06, -4.3);
+    gearPositions = [-2.4, -0.95, -1.6];
+
+    for (const x of [-2.3, 2.3, -3.5, 3.5]) {
+      const m = createDetailedMissileMesh(x < 0, team, track);
+      m.position.set(x, -0.26, 0.4);
+      root.add(m);
+      ordnanceMeshes.push(m);
+    }
+    for (const x of [-1.5, 1.5]) {
+      const b = createDetailedBombMesh('MK82', team, track);
+      b.position.set(x, -0.34, 0.2);
+      root.add(b);
+      bombMeshes.push(b);
+    }
+  } else {
+    // SR-71A / YF-12 Blackbird: black titanium chined fuselage + twin massive J58 shock-cone engine nacelles + inward-canted fins
+    const fuseGeo = track(new THREE.CylinderGeometry(0.62, 0.85, 17.5, 12).rotateX(Math.PI / 2));
+    const fuse = new THREE.Mesh(fuseGeo, hullMat);
+    fuse.scale.set(1.25, 0.82, 1.0);
+    shadowMeshes.push(fuse);
+
+    const noseGeo = track(new THREE.ConeGeometry(0.6, 5.4, 10).rotateX(-Math.PI / 2));
+    const nose = new THREE.Mesh(noseGeo, hullMat);
+    nose.scale.set(1.22, 0.72, 1.0);
+    nose.position.set(0, -0.04, -11.4);
+
+    // Signature lateral stealth chines running from nose tip along fuselage
+    const wGeo = createExtrudedAirfoil(
+      [
+        [0, 11.4],
+        [1.15, 7.2],
+        [1.45, 0.5],
+        [5.85, -5.8],
+        [5.85, -8.4],
+        [0.85, -8.4],
+      ],
+      0.16,
+      track,
+    );
+    const rw = new THREE.Mesh(wGeo, hullMat);
+    const lw = rw.clone();
+    lw.scale.x = -1;
+    shadowMeshes.push(rw, lw);
+
+    // Twin massive J58 engine nacelles + conical supersonic shock inlet spikes + inward-canted fins
+    const finGeo = createExtrudedVerticalFin(
+      [
+        [0, 0],
+        [2.4, 0],
+        [3.2, 2.5],
+        [1.85, 2.5],
+      ],
+      0.12,
+      track,
+    );
+
+    for (const side of [-1, 1]) {
+      const nac = new THREE.Mesh(track(new THREE.CylinderGeometry(0.86, 0.9, 10.4, 16).rotateX(Math.PI / 2)), hullMat);
+      nac.position.set(side * 2.85, 0.04, 3.6);
+      const spike = new THREE.Mesh(track(new THREE.ConeGeometry(0.56, 2.4, 12).rotateX(-Math.PI / 2)), steelMat);
+      spike.position.set(side * 2.85, 0.04, -2.1);
+      const intakeDark = new THREE.Mesh(track(new THREE.RingGeometry(0.5, 0.82, 16)), intakeInnerMat);
+      intakeDark.rotation.y = Math.PI;
+      intakeDark.position.set(side * 2.85, 0.04, -1.62);
+
+      const fin = new THREE.Mesh(finGeo, hullMat);
+      fin.position.set(side * 2.85, 0.72, 5.4);
+      fin.rotation.z = side * 0.26; // inward canted twin tails atop nacelles
+      rudders.push(fin);
+
+      root.add(nac, spike, intakeDark, fin);
+      addBurnerPair(side * 2.85, 0.04, 8.85, 0.72);
+    }
+
+    const flpGeo = track(new THREE.BoxGeometry(2.4, 0.08, 0.55));
+    rightFlaperon = new THREE.Mesh(flpGeo, darkMat);
+    rightFlaperon.position.set(4.3, -0.02, 8.2);
+    leftFlaperon = rightFlaperon.clone();
+    leftFlaperon.position.x = -4.3;
+
+    root.add(fuse, nose, rw, lw, rightFlaperon, leftFlaperon);
+
+    leftWingtipLocal = new THREE.Vector3(-5.85, 0, 7.2);
+    rightWingtipLocal = new THREE.Vector3(5.85, 0, 7.2);
+    muzzleLocal = new THREE.Vector3(0, -0.35, -10.0);
+    exhaustLocal = new THREE.Vector3(0, 0.04, 9.8);
+    canopyPos = new THREE.Vector3(0, 0.58, -7.8);
+    canopyScale = new THREE.Vector3(0.42, 0.36, 2.2);
+    cockpitEyeLocal = new THREE.Vector3(0, 0.96, -7.8);
+    gearPositions = [-2.2, -1.05, -0.5];
+
+    for (const x of [-1.4, 1.4]) {
+      const m = createDetailedMissileMesh(true, team, track);
+      m.position.set(x, -0.45, 2.0);
+      root.add(m);
+      ordnanceMeshes.push(m);
+    }
+  }
+
+  for (const m of shadowMeshes) {
+    m.castShadow = !isSoftwareGl;
+    m.receiveShadow = !isSoftwareGl;
+  }
+
+  const cockpit = addDetailedCockpitAssembly(
+    {
+      root,
+      center: [canopyPos.x, canopyPos.y, canopyPos.z],
+      length: canopyScale.z * 2.1,
+      width: canopyScale.x * 2.0,
+      height: canopyScale.y * 2.0,
+      tandem: unitType === 'F4E' || unitType === 'SR71',
+      sideBySide: unitType === 'B2' || unitType === 'B1B' || unitType === 'TU160' || unitType === 'AC130',
+      goldTint: unitType === 'F35' || unitType === 'J20' || unitType === 'B2' || unitType === 'SR71',
+      isSoftwareGl,
+    },
+    track,
+  );
+
+  addWingtipNavLights(
+    root,
+    [leftWingtipLocal.x, leftWingtipLocal.y, leftWingtipLocal.z],
+    [rightWingtipLocal.x, rightWingtipLocal.y, rightWingtipLocal.z],
+    track,
+  );
+
+  // Landing gear rig
+  const gearGroup = new THREE.Group();
+  const noseGearPivot = new THREE.Group();
+  noseGearPivot.position.set(0, gearPositions[1] * 0.45, -4.6);
+  const ngStrut = new THREE.Mesh(track(new THREE.CylinderGeometry(0.08, 0.08, 1.15, 8)), steelMat);
+  ngStrut.position.y = -0.52;
+  const ngWheel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.28, 0.28, 0.22, 12).rotateZ(Math.PI / 2)), darkMat);
+  ngWheel.position.y = -1.1;
+  noseGearPivot.add(ngStrut, ngWheel);
+
+  const leftMainGearPivot = new THREE.Group();
+  leftMainGearPivot.position.set(gearPositions[0], gearPositions[1] * 0.45, gearPositions[2]);
+  const lgStrut = new THREE.Mesh(track(new THREE.CylinderGeometry(0.1, 0.1, 1.25, 8)), steelMat);
+  lgStrut.position.y = -0.56;
+  const lgWheel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.36, 0.36, 0.26, 12).rotateZ(Math.PI / 2)), darkMat);
+  lgWheel.position.y = -1.18;
+  leftMainGearPivot.add(lgStrut, lgWheel);
+
+  const rightMainGearPivot = new THREE.Group();
+  rightMainGearPivot.position.set(-gearPositions[0], gearPositions[1] * 0.45, gearPositions[2]);
+  const rgStrut = lgStrut.clone();
+  const rgWheel = lgWheel.clone();
+  rightMainGearPivot.add(rgStrut, rgWheel);
+
+  gearGroup.add(noseGearPivot, leftMainGearPivot, rightMainGearPivot);
+  root.add(gearGroup);
+
+  return {
+    unitType,
+    root,
+    leftFlaperon,
+    rightFlaperon,
+    leftStab,
+    rightStab,
+    rudders,
+    canards,
+    propellers,
+    leftWingPivot,
+    rightWingPivot,
+    afterburnerCones,
+    afterburnerCores,
+    canopyMesh: cockpit.canopyMesh,
+    pilotGroup: cockpit.pilotGroup,
+    gearGroup,
+    noseGearPivot,
+    leftMainGearPivot,
+    rightMainGearPivot,
+    ordnanceMeshes,
+    bombMeshes,
+    leftWingtipLocal,
+    rightWingtipLocal,
+    muzzleLocal,
+    exhaustLocal,
+    cockpitEyeLocal,
+    dispose: () => {
+      for (const d of disposables) d.dispose();
+    },
+  };
+}
+
+export function updateExpandedAircraftRigAnimation(
+  rig: ExpandedAircraftRig,
+  throttle: number,
+  afterburner: boolean,
+  pitchInput: number,
+  rollInput: number,
+  yawInput: number,
+  missilesRemaining: number,
+  bombsRemaining: number,
+  time: number,
+  isCockpitView: boolean,
+  gearAmount = 0,
+  wingSweep = 0.25,
+): void {
+  const showFlame = afterburner && throttle > 0.72 && rig.unitType !== 'AC130';
+  const pulse = 1 + Math.sin(time * 48) * 0.08 + Math.cos(time * 73) * 0.05;
+  const lenScale = showFlame ? (0.85 + throttle * 0.65) * pulse : 0.01;
+  for (const c of rig.afterburnerCones) {
+    c.visible = showFlame;
+    c.scale.set(1, 1, lenScale);
+  }
+  for (const c of rig.afterburnerCores) {
+    c.visible = showFlame;
+    c.scale.set(1, 1, lenScale * 0.9);
+  }
+
+  // Spinning AC-130J Turboprop blades
+  if (rig.propellers.length > 0) {
+    const rotAngle = time * (16 + throttle * 26);
+    for (let i = 0; i < rig.propellers.length; i++) {
+      rig.propellers[i].rotation.z = i % 2 === 0 ? rotAngle : -rotAngle;
+    }
+  }
+
+  // Variable swing wings for B-1B Lancer & Tu-160M Blackjack
+  const sweepAngle = wingSweep * 0.62;
+  if (rig.leftWingPivot) rig.leftWingPivot.rotation.y = sweepAngle;
+  if (rig.rightWingPivot) rig.rightWingPivot.rotation.y = -sweepAngle;
+
+  if (rig.leftFlaperon) rig.leftFlaperon.rotation.x = THREE.MathUtils.clamp(-pitchInput * 0.36 + rollInput * 0.42, -0.5, 0.5);
+  if (rig.rightFlaperon) rig.rightFlaperon.rotation.x = THREE.MathUtils.clamp(-pitchInput * 0.36 - rollInput * 0.42, -0.5, 0.5);
+  if (rig.leftStab) rig.leftStab.rotation.x = THREE.MathUtils.clamp(pitchInput * 0.34, -0.45, 0.45);
+  if (rig.rightStab) rig.rightStab.rotation.x = THREE.MathUtils.clamp(pitchInput * 0.34, -0.45, 0.45);
+  for (const r of rig.rudders) r.rotation.y = THREE.MathUtils.clamp(yawInput * 0.25, -0.35, 0.35);
+  for (const c of rig.canards) c.rotation.x = THREE.MathUtils.clamp(pitchInput * 0.36, -0.42, 0.42);
+
+  for (let i = 0; i < rig.ordnanceMeshes.length; i++) {
+    rig.ordnanceMeshes[i].visible = i < missilesRemaining;
+  }
+  for (let i = 0; i < rig.bombMeshes.length; i++) {
+    rig.bombMeshes[i].visible = i < bombsRemaining;
+  }
+
+  const gAmt = THREE.MathUtils.clamp(gearAmount, 0, 1);
+  rig.gearGroup.visible = gAmt > 0.04;
+  if (rig.gearGroup.visible) {
+    rig.noseGearPivot.rotation.x = (1 - gAmt) * 1.45;
+    rig.leftMainGearPivot.rotation.x = -(1 - gAmt) * 1.38;
+    rig.rightMainGearPivot.rotation.x = -(1 - gAmt) * 1.38;
+  }
+
+  rig.canopyMesh.visible = !isCockpitView;
+  rig.pilotGroup.visible = !isCockpitView;
+}

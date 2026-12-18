@@ -1,6 +1,9 @@
 import type {
+  AiDifficulty,
+  AircraftPartName,
   BombKind,
   BotAssignmentMode,
+  CampaignTheaterState,
   ClientMessage,
   GameMode,
   KillFeedItem,
@@ -13,8 +16,11 @@ import type {
   RoomStatePayload,
   ServerMessage,
   TeamId,
+  TimeOfDay,
   UnitType,
   Vec3,
+  WeatherMode,
+  WingmanOrder,
   AircraftModConfig,
 } from '../shared/protocol';
 
@@ -55,6 +61,10 @@ export interface JoinRoomConfig {
   botUnitsBlue?: UnitType[];
   botUnitsRed?: UnitType[];
   customMod?: AircraftModConfig;
+  aiDifficulty?: AiDifficulty;
+  weather?: WeatherMode;
+  timeOfDay?: TimeOfDay;
+  campaignTheater?: CampaignTheaterState;
 }
 
 export class MultiplayerClient {
@@ -115,6 +125,10 @@ export class MultiplayerClient {
           botUnitsBlue: this.joinConfig.botUnitsBlue,
           botUnitsRed: this.joinConfig.botUnitsRed,
           customMod: this.joinConfig.customMod,
+          aiDifficulty: this.joinConfig.aiDifficulty,
+          weather: this.joinConfig.weather,
+          timeOfDay: this.joinConfig.timeOfDay,
+          campaignTheater: this.joinConfig.campaignTheater,
         });
       }
       this.callbacks.onStatusChange('connected', this.pingMs);
@@ -209,12 +223,14 @@ export class MultiplayerClient {
     botUnitsBlue?: UnitType[],
     botUnitsRed?: UnitType[],
     fillBots?: boolean,
+    aiDifficulty?: AiDifficulty,
   ): void {
     if (this.joinConfig) {
       this.joinConfig.botAssignmentMode = botAssignmentMode;
       if (botUnitsBlue) this.joinConfig.botUnitsBlue = botUnitsBlue;
       if (botUnitsRed) this.joinConfig.botUnitsRed = botUnitsRed;
       if (fillBots !== undefined) this.joinConfig.fillBots = fillBots;
+      if (aiDifficulty !== undefined) this.joinConfig.aiDifficulty = aiDifficulty;
     }
     this.send({
       type: 'update_bot_config',
@@ -222,6 +238,7 @@ export class MultiplayerClient {
       botAssignmentMode,
       botUnitsBlue,
       botUnitsRed,
+      aiDifficulty,
     });
   }
 
@@ -236,6 +253,12 @@ export class MultiplayerClient {
     gearDown: boolean;
     vtolHover?: boolean;
     wingSweep?: number;
+    flapsLevel?: 0 | 1 | 2;
+    airbrake?: boolean;
+    ecmActive?: boolean;
+    radarEmitting?: boolean;
+    gStamina?: number;
+    engineTemp?: number;
     fuel: number;
     gLoad: number;
     pitchInput: number;
@@ -243,6 +266,30 @@ export class MultiplayerClient {
     yawInput: number;
   }): void {
     this.send({ type: 'flight_update', ...payload });
+  }
+
+  public sendWingmanCommand(order: WingmanOrder, targetId?: string | null): void {
+    this.send({ type: 'wingman_command', order, targetId });
+  }
+
+  public sendToggleEw(ecmActive?: boolean, radarEmitting?: boolean): void {
+    this.send({ type: 'toggle_ew', ecmActive, radarEmitting });
+  }
+
+  public sendSetEnvironment(payload: {
+    weather?: WeatherMode;
+    timeOfDay?: TimeOfDay;
+    aiDifficulty?: AiDifficulty;
+  }): void {
+    this.send({ type: 'set_environment', ...payload });
+  }
+
+  public sendStructuralDamage(
+    part: AircraftPartName,
+    damage: number,
+    reason: 'OVER_G' | 'HARD_LANDING',
+  ): void {
+    this.send({ type: 'structural_damage', part, damage, reason });
   }
 
   public sendAaUpdate(payload: {
