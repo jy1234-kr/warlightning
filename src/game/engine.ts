@@ -92,6 +92,39 @@ import { MultiplayerClient } from '../net/multiplayerClient';
 export type CameraMode = 'CHASE' | 'COCKPIT' | 'TACTICAL';
 export type GamePhase = 'TITLE' | 'PLAYING' | 'PAUSED';
 
+export interface TouchInputState {
+  active: boolean;
+  pitch: number;
+  roll: number;
+  yaw: number;
+  throttleTarget: number | null;
+  afterburner: boolean;
+  firingCannon: boolean;
+  brake: boolean;
+  zoom: boolean;
+}
+
+export type TouchAction =
+  | 'FIRE_IR'
+  | 'FIRE_RADAR'
+  | 'FIRE_BOMB'
+  | 'FLARE'
+  | 'CHAFF'
+  | 'CYCLE_TARGET'
+  | 'CYCLE_GROUND'
+  | 'TOGGLE_GEAR'
+  | 'TOGGLE_VTOL'
+  | 'TOGGLE_ECM'
+  | 'TOGGLE_RADAR_EMITTING'
+  | 'CYCLE_FLAPS'
+  | 'TOGGLE_AIRBRAKE'
+  | 'CYCLE_CAMERA'
+  | 'TOGGLE_MAP'
+  | 'PAUSE'
+  | 'CYCLE_RADAR_MODE'
+  | 'TOGGLE_RADAR_DISPLAY'
+  | 'TOGGLE_MUTE';
+
 export interface TargetIndicator {
   id: string;
   callsign: string;
@@ -664,6 +697,18 @@ export class AerialCombatEngine {
   private lastMouseY: number | null = null;
   private mousePitchImpulse = 0;
   private mouseRollImpulse = 0;
+  private touchMode = false;
+  private touchInput: TouchInputState = {
+    active: false,
+    pitch: 0,
+    roll: 0,
+    yaw: 0,
+    throttleTarget: null,
+    afterburner: false,
+    firingCannon: false,
+    brake: false,
+    zoom: false,
+  };
 
   private smoothPitch = 0;
   private smoothRoll = 0;
@@ -1198,8 +1243,136 @@ export class AerialCombatEngine {
     this.ensureWorldForMap(mapId);
   }
 
+  private isCoarsePointer(): boolean {
+    if (typeof window === 'undefined') return false;
+    return Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+  }
+
+  public setTouchMode(enabled: boolean): void {
+    this.touchMode = enabled;
+    if (enabled) {
+      this.unlockMouse();
+      this.mouseFire = false;
+      this.mousePitchImpulse = 0;
+      this.mouseRollImpulse = 0;
+    } else {
+      this.resetTouchInput(true);
+    }
+  }
+
+  public setTouchInput(partial: Partial<TouchInputState>): void {
+    if (partial.active !== undefined) this.touchInput.active = partial.active;
+    if (partial.pitch !== undefined) this.touchInput.pitch = THREE.MathUtils.clamp(partial.pitch, -1, 1);
+    if (partial.roll !== undefined) this.touchInput.roll = THREE.MathUtils.clamp(partial.roll, -1, 1);
+    if (partial.yaw !== undefined) this.touchInput.yaw = THREE.MathUtils.clamp(partial.yaw, -1, 1);
+    if (partial.throttleTarget !== undefined) {
+      this.touchInput.throttleTarget =
+        partial.throttleTarget === null ? null : THREE.MathUtils.clamp(partial.throttleTarget, 0, 1);
+    }
+    if (partial.afterburner !== undefined) this.touchInput.afterburner = partial.afterburner;
+    if (partial.firingCannon !== undefined) this.touchInput.firingCannon = partial.firingCannon;
+    if (partial.brake !== undefined) this.touchInput.brake = partial.brake;
+    if (partial.zoom !== undefined) this.touchInput.zoom = partial.zoom;
+  }
+
+  public adjustAaTurret(yawDeltaRad: number, pitchDeltaRad: number): void {
+    if (this.phase !== 'PLAYING' || this.matchWinner || this.unitType !== 'AA_VEHICLE') return;
+    this.aaTurretYaw -= yawDeltaRad;
+    this.aaTurretPitch = THREE.MathUtils.clamp(this.aaTurretPitch - pitchDeltaRad, -0.04, 1.44);
+  }
+
+  public triggerTouchAction(action: TouchAction): void {
+    this.audio.unlock();
+    if (action === 'PAUSE') {
+      if (this.mapOpen) this.toggleMapView(false);
+      else if (this.phase === 'PLAYING' && !this.matchWinner) this.setPhase('PAUSED');
+      else if (this.phase === 'PAUSED') this.setPhase('PLAYING');
+      return;
+    }
+    if (action === 'TOGGLE_MUTE') {
+      this.toggleMute();
+      return;
+    }
+    if (this.phase !== 'PLAYING' || this.matchWinner) return;
+    if (action === 'TOGGLE_MAP') {
+      this.toggleMapView();
+      return;
+    }
+    if (this.mapOpen) return;
+
+    switch (action) {
+      case 'FIRE_IR':
+        if (this.maxMissiles === 0 && this.maxBombs > 0) this.tryFireBomb();
+        else this.tryFireIrMissile();
+        break;
+      case 'FIRE_RADAR':
+        if (this.unitType !== 'AA_VEHICLE') {
+          if (this.maxRadarMissiles > 0) this.tryFireRadarMissile();
+          else if (this.maxMissiles > 0) this.tryFireIrMissile();
+        }
+        break;
+      case 'FIRE_BOMB':
+        this.tryFireBomb();
+        break;
+      case 'FLARE':
+        if (this.unitType !== 'AA_VEHICLE') this.tryDeployFlare();
+        break;
+      case 'CHAFF':
+        if (this.unitType !== 'AA_VEHICLE') this.tryDeployChaff();
+        break;
+      case 'CYCLE_TARGET':
+        this.cycleTarget();
+        break;
+      case 'CYCLE_GROUND':
+        this.cycleGroundTarget();
+        break;
+      case 'TOGGLE_GEAR':
+        if (this.unitType !== 'AA_VEHICLE') this.toggleGear();
+        break;
+      case 'TOGGLE_VTOL':
+        if (this.unitType !== 'AA_VEHICLE') this.toggleVtolHover();
+        break;
+      case 'TOGGLE_ECM':
+        if (this.unitType !== 'AA_VEHICLE') this.toggleEcm();
+        break;
+      case 'TOGGLE_RADAR_EMITTING':
+        if (this.unitType !== 'AA_VEHICLE') this.toggleRadarEmitting();
+        break;
+      case 'CYCLE_FLAPS':
+        if (this.unitType !== 'AA_VEHICLE') this.cycleFlaps();
+        break;
+      case 'TOGGLE_AIRBRAKE':
+        if (this.unitType !== 'AA_VEHICLE') this.toggleAirbrake();
+        break;
+      case 'CYCLE_CAMERA':
+        this.cycleCamera();
+        break;
+      case 'CYCLE_RADAR_MODE':
+        this.cycleRadarMode();
+        break;
+      case 'TOGGLE_RADAR_DISPLAY':
+        this.toggleRadarDisplay();
+        break;
+    }
+  }
+
+  private resetTouchInput(clearThrottle: boolean): void {
+    this.touchInput.active = false;
+    this.touchInput.pitch = 0;
+    this.touchInput.roll = 0;
+    this.touchInput.yaw = 0;
+    this.touchInput.firingCannon = false;
+    this.touchInput.brake = false;
+    this.touchInput.zoom = false;
+    if (clearThrottle) {
+      this.touchInput.throttleTarget = null;
+      this.touchInput.afterburner = false;
+    }
+  }
+
   public lockMouse(): void {
     if (this.phase !== 'PLAYING' || this.matchWinner || this.mapOpen) return;
+    if (this.touchMode || this.isCoarsePointer()) return;
     const el = this.renderer.domElement;
     if (document.pointerLockElement === el) return;
     try {
@@ -1328,6 +1501,7 @@ export class AerialCombatEngine {
     this.lastMouseY = null;
     this.mousePitchImpulse = 0;
     this.mouseRollImpulse = 0;
+    this.resetTouchInput(true);
 
     if (this.showcaseRig) this.showcaseRig.root.visible = false;
     this.rebuildLocalRigs(this.team);
@@ -1402,6 +1576,7 @@ export class AerialCombatEngine {
     this.lastMouseY = null;
     this.mousePitchImpulse = 0;
     this.mouseRollImpulse = 0;
+    this.resetTouchInput(true);
     this.rebuildLocalRigs(this.team);
     this.net.sendSwitchUnit(unitType, this.runwayIndex, this.loadoutId, this.customMod || undefined);
     this.setPhase('PLAYING');
@@ -1422,6 +1597,7 @@ export class AerialCombatEngine {
     this.heldKeys.clear();
     this.mousePitchImpulse = 0;
     this.mouseRollImpulse = 0;
+    this.resetTouchInput(true);
     this.net.sendRestartMatch();
     this.setPhase('PLAYING');
   }
@@ -1438,6 +1614,7 @@ export class AerialCombatEngine {
       this.unlockMouse();
       this.heldKeys.clear();
       this.mouseFire = false;
+      this.resetTouchInput(false);
     } else {
       this.lockMouse();
     }
@@ -1487,6 +1664,7 @@ export class AerialCombatEngine {
       this.heldKeys.clear();
       this.mouseFire = false;
       this.aaZoom = false;
+      this.resetTouchInput(false);
       this.audio.updateFlightLoop(false, 0, false, 0, false, false);
     } else if (phase === 'PLAYING') {
       this.audio.unlock();
@@ -1978,10 +2156,15 @@ export class AerialCombatEngine {
     this.lastMouseY = null;
     this.mousePitchImpulse = 0;
     this.mouseRollImpulse = 0;
+    this.resetTouchInput(false);
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
     if (this.phase !== 'PLAYING' || this.matchWinner || this.mapOpen) return;
+    if (this.touchMode) {
+      this.audio.unlock();
+      return;
+    }
     this.audio.unlock();
     this.lockMouse();
     if (e.button === 0) {
@@ -2740,15 +2923,24 @@ export class AerialCombatEngine {
     this.mousePitchImpulse *= impulseDecay;
     this.mouseRollImpulse *= impulseDecay;
 
-    const pitchCmd = THREE.MathUtils.clamp(kbPitch + this.mousePitchImpulse, -1, 1);
-    const rollCmd = THREE.MathUtils.clamp(kbRoll + this.mouseRollImpulse, -1, 1);
+    const pitchCmd = THREE.MathUtils.clamp(
+      kbPitch + this.mousePitchImpulse + this.touchInput.pitch * pitchSign,
+      -1,
+      1,
+    );
+    const rollCmd = THREE.MathUtils.clamp(
+      kbRoll + this.mouseRollImpulse + this.touchInput.roll,
+      -1,
+      1,
+    );
+    const yawTotal = THREE.MathUtils.clamp(yawCmd + this.touchInput.yaw, -1, 1);
     const burnerKey = this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight');
     const brakeKey = this.heldKeys.has('ControlLeft') || this.heldKeys.has('ControlRight');
 
     const inputDamp = 1 - Math.exp(-12 * dt);
     this.smoothPitch = THREE.MathUtils.lerp(this.smoothPitch, pitchCmd, inputDamp);
     this.smoothRoll = THREE.MathUtils.lerp(this.smoothRoll, rollCmd, inputDamp);
-    this.smoothYaw = THREE.MathUtils.lerp(this.smoothYaw, yawCmd, inputDamp);
+    this.smoothYaw = THREE.MathUtils.lerp(this.smoothYaw, yawTotal, inputDamp);
 
     const engineFlameout = this.fuel <= 0;
     const noAfterburnerAircraft =
@@ -2759,22 +2951,33 @@ export class AerialCombatEngine {
       this.unitType === 'AV8B';
     const canBurner = !noAfterburnerAircraft && !engineFlameout && this.fuel > specs.maxFuelKg * 0.03;
 
-    // Persistent Throttle Management (Shift / Ctrl hold adjusts and locks throttle level)
+    // Persistent Throttle Management (Shift/Ctrl hold OR held mobile vertical throttle slider)
     if (engineFlameout) {
       this.afterburner = false;
       this.throttle = 0;
+      this.touchInput.throttleTarget = null;
+      this.touchInput.afterburner = false;
     } else {
       if (burnerKey) {
+        this.touchInput.throttleTarget = null;
+        this.touchInput.afterburner = false;
         this.throttle = Math.min(1.0, this.throttle + 0.45 * dt);
         if (this.throttle >= 0.999 && canBurner) {
           this.afterburner = true;
         }
       } else if (brakeKey) {
+        this.touchInput.throttleTarget = null;
+        this.touchInput.afterburner = false;
         if (this.afterburner) {
           this.afterburner = false;
         } else {
           this.throttle = Math.max(0.0, this.throttle - 0.45 * dt);
         }
+      } else if (this.touchInput.throttleTarget !== null) {
+        const target = THREE.MathUtils.clamp(this.touchInput.throttleTarget, 0, 1);
+        this.throttle = THREE.MathUtils.lerp(this.throttle, target, 1 - Math.exp(-10 * dt));
+        if (Math.abs(this.throttle - target) < 0.004) this.throttle = target;
+        this.afterburner = canBurner && this.touchInput.afterburner && target >= 0.98;
       }
       if (!canBurner) {
         this.afterburner = false;
@@ -2844,7 +3047,10 @@ export class AerialCombatEngine {
       flapsLevel: this.flapsLevel,
       airbrake: this.airbrake,
       vtolHover: this.vtolHover,
-      wheelBrake: brakeKey,
+      wheelBrake:
+        brakeKey ||
+        this.touchInput.brake ||
+        (this.touchInput.throttleTarget !== null && this.touchInput.throttleTarget <= 0.02),
     };
 
     const nextS = stepFixedWingFlight(
@@ -2949,7 +3155,8 @@ export class AerialCombatEngine {
     this.vsiMps = THREE.MathUtils.lerp(this.vsiMps, rawVsi, 1 - Math.exp(-8 * dt));
 
     // Internal Cannon (blocked on ground)
-    const firingCannon = !this.onGround && (this.heldKeys.has('Space') || this.mouseFire);
+    const firingCannon =
+      !this.onGround && (this.heldKeys.has('Space') || this.mouseFire || this.touchInput.firingCannon);
     this.firingCannonLocal = firingCannon && !this.cannonOverheated;
     if (this.cannonOverheated) {
       this.cannonHeat = Math.max(0, this.cannonHeat - dt * 0.38);
@@ -3099,13 +3306,15 @@ export class AerialCombatEngine {
     if (this.heldKeys.has('KeyS')) driveCmd -= 1;
     if (this.heldKeys.has('KeyA')) steerCmd += 1;
     if (this.heldKeys.has('KeyD')) steerCmd -= 1;
+    driveCmd = THREE.MathUtils.clamp(driveCmd + this.touchInput.pitch, -1, 1);
+    steerCmd = THREE.MathUtils.clamp(steerCmd + this.touchInput.roll, -1, 1);
 
     if (this.heldKeys.has('ArrowLeft')) this.aaTurretYaw += 1.45 * dt;
     if (this.heldKeys.has('ArrowRight')) this.aaTurretYaw -= 1.45 * dt;
     if (this.heldKeys.has('ArrowUp')) this.aaTurretPitch = Math.min(1.44, this.aaTurretPitch + 1.1 * dt);
     if (this.heldKeys.has('ArrowDown')) this.aaTurretPitch = Math.max(-0.04, this.aaTurretPitch - 1.1 * dt);
 
-    this.aaZoom = this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight');
+    this.aaZoom = this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight') || this.touchInput.zoom;
 
     const targetSpeed = driveCmd > 0 ? 28 : driveCmd < 0 ? -16 : 0;
     this.speed = THREE.MathUtils.lerp(this.speed, targetSpeed, 1 - Math.exp(-5 * dt));
@@ -3155,7 +3364,7 @@ export class AerialCombatEngine {
       );
     }
 
-    const firingFlak = this.heldKeys.has('Space') || this.mouseFire;
+    const firingFlak = this.heldKeys.has('Space') || this.mouseFire || this.touchInput.firingCannon;
     if (this.cannonOverheated) {
       this.cannonHeat = Math.max(0, this.cannonHeat - dt * 0.34);
       if (this.cannonHeat <= 0.15) this.cannonOverheated = false;

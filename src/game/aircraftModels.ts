@@ -15,6 +15,7 @@ import { createF15cModel, updateF15cRigAnimation, type F15cRig } from './f15cMod
 import { createRafaleModel, updateRafaleRigAnimation, type RafaleRig } from './rafaleModel';
 import { createTyphoonModel, updateTyphoonRigAnimation, type TyphoonRig } from './typhoonModel';
 import { createKf21Model, updateKf21RigAnimation, type Kf21Rig } from './kf21Model';
+import { createF14Model, updateF14RigAnimation, type F14Rig } from './f14Model';
 import {
   createModernJetModel,
   isNewAircraftType,
@@ -33,6 +34,12 @@ import {
   updateExpandedAircraftRigAnimation,
   type ExpandedAircraftRig,
 } from './expandedAircraftModels';
+import {
+  createNavalAttackModel,
+  isNavalAttackType,
+  updateNavalAttackRigAnimation,
+  type NavalAttackRig,
+} from './navalAttackModels';
 
 export interface UnifiedAirRig {
   unitType: UnitType;
@@ -121,7 +128,8 @@ function createLowDetailProxy(unitType: UnitType, team: TeamId): { group: THREE.
     unitType === 'J20' ||
     unitType === 'SR71';
   const isStealth = unitType === 'F22' || unitType === 'SU57' || unitType === 'F35' || unitType === 'J20';
-  const span = isHeavy ? 15.5 : isStealth ? 6.8 : 5.8;
+  const isWideAttack = unitType === 'A6' || unitType === 'EA6B' || unitType === 'EA18G';
+  const span = isHeavy ? 15.5 : isStealth ? 6.8 : isWideAttack ? 6.8 : 5.8;
   const len = isHeavy ? 21 : isStealth ? 15.2 : 13.5;
   const color =
     unitType === 'F117' || unitType === 'B2' || unitType === 'SR71'
@@ -267,6 +275,57 @@ export function createUnifiedAircraftRig(
         p.wingSweep,
       );
     innerDispose = rig.dispose;
+  } else if (unitType === 'F14') {
+    const rig: F14Rig = createF14Model(team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = rig.exhaustLocal;
+    cockpitEyeLocal = rig.cockpitEyeLocal;
+    chaseDistance = 24;
+    chaseHeight = 6.2;
+    updateFn = (p) =>
+      updateF14RigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.missilesRemaining,
+        p.bombsRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+        p.wingSweep,
+      );
+    innerDispose = rig.dispose;
+  } else if (isNavalAttackType(unitType)) {
+    const rig: NavalAttackRig = createNavalAttackModel(unitType, team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = rig.exhaustLocal;
+    cockpitEyeLocal = rig.cockpitEyeLocal;
+    chaseDistance = unitType === 'EA6B' ? 25 : 23;
+    chaseHeight = 6.0;
+    updateFn = (p) =>
+      updateNavalAttackRigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.pitchInput,
+        p.rollInput,
+        p.yawInput,
+        p.missilesRemaining,
+        p.bombsRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+      );
+    innerDispose = rig.dispose;
   } else if (isNewAircraftType(unitType)) {
     const rig: ModernJetRig = createModernJetModel(unitType, team, isSoftwareGl, maxAnisotropy);
     highDetailGroup = rig.root;
@@ -278,7 +337,7 @@ export function createUnifiedAircraftRig(
     if (unitType === 'E3' || unitType === 'KC135') {
       chaseDistance = 38;
       chaseHeight = 10.5;
-    } else if (unitType === 'F14' || unitType === 'SU34' || unitType === 'SU35S') {
+    } else if (unitType === 'SU34' || unitType === 'SU35S') {
       chaseDistance = 24;
       chaseHeight = 6.2;
     }

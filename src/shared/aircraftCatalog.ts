@@ -4,6 +4,7 @@ export type UnitType =
   | 'F16'
   | 'FA18'
   | 'FA18E'
+  | 'EA18G'
   | 'F14'
   | 'F15C'
   | 'F22'
@@ -18,6 +19,8 @@ export type UnitType =
   | 'TORNADO'
   | 'KF21'
   | 'A10'
+  | 'A6'
+  | 'EA6B'
   | 'AC130'
   | 'AV8B'
   | 'B52'
@@ -52,6 +55,7 @@ export const FLYABLE_AIRCRAFT: UnitType[] = [
   'F16',
   'FA18',
   'FA18E',
+  'EA18G',
   'F14',
   'F15C',
   'F22',
@@ -66,6 +70,8 @@ export const FLYABLE_AIRCRAFT: UnitType[] = [
   'TORNADO',
   'KF21',
   'A10',
+  'A6',
+  'EA6B',
   'AC130',
   'AV8B',
   'B52',
@@ -477,6 +483,102 @@ export const AIRCRAFT_LOADOUTS: Record<UnitType, LoadoutPreset[]> = {
       maxBombs: 4,
       maxFlares: 12,
       maxChaff: 12,
+    },
+  ],
+  EA18G: [
+    {
+      id: 'EA18G_SEAD',
+      unitType: 'EA18G',
+      labelKo: '방공망 제압 (SEAD 전자전)',
+      descKo: 'AIM-120D ×2 · AGM-88 HARM ×4 · AN/ALQ-99 재머',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: 'AIM-120',
+      maxRadarMissiles: 2,
+      bombKind: 'HARM',
+      maxBombs: 4,
+      maxFlares: 16,
+      maxChaff: 26,
+    },
+    {
+      id: 'EA18G_ESCORT',
+      unitType: 'EA18G',
+      labelKo: '편대 호위 전자교란형',
+      descKo: 'AIM-120D ×4 · HARM ×2 · 고출력 ECM 보호막',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: 'AIM-120',
+      maxRadarMissiles: 4,
+      bombKind: 'HARM',
+      maxBombs: 2,
+      maxFlares: 18,
+      maxChaff: 28,
+    },
+  ],
+  A6: [
+    {
+      id: 'A6_STRIKE',
+      unitType: 'A6',
+      labelKo: '전천후 정밀폭격 (인트루더)',
+      descKo: 'GBU-12 ×8 · AIM-9X ×2 · 대량 폭장',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'GBU-12',
+      maxBombs: 8,
+      maxFlares: 12,
+      maxChaff: 14,
+    },
+    {
+      id: 'A6_CARPET',
+      unitType: 'A6',
+      labelKo: '중폭장 융단폭격 (Mk-82)',
+      descKo: 'Mk-82 무유도폭탄 ×16 · 저고도 침투',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'MK-82',
+      maxBombs: 16,
+      maxFlares: 12,
+      maxChaff: 14,
+    },
+  ],
+  EA6B: [
+    {
+      id: 'EA6B_JAMMER',
+      unitType: 'EA6B',
+      labelKo: '전자전 재밍 & SEAD (프라울러)',
+      descKo: 'AGM-88 HARM ×4 · AN/ALQ-99 ×3 재밍 포드',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'HARM',
+      maxBombs: 4,
+      maxFlares: 18,
+      maxChaff: 30,
+    },
+    {
+      id: 'EA6B_STRIKE',
+      unitType: 'EA6B',
+      labelKo: '전천후 유도폭탄 전자전 타격',
+      descKo: 'JDAM ×4 · 강화 채프/플레어 포드',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'JDAM',
+      maxBombs: 4,
+      maxFlares: 18,
+      maxChaff: 30,
     },
   ],
   F14: [
@@ -1938,6 +2040,8 @@ export function getUnitNameKo(unitType: UnitType): string {
       return 'F/A-18C 호넷';
     case 'FA18E':
       return 'F/A-18E 슈퍼 호넷';
+    case 'EA18G':
+      return 'EA-18G 그라울러 전자전기';
     case 'F14':
       return 'F-14D 톰캣';
     case 'F15C':
@@ -1956,6 +2060,10 @@ export function getUnitNameKo(unitType: UnitType): string {
       return 'KF-21 보라매';
     case 'A10':
       return 'A-10C 썬더볼트 II';
+    case 'A6':
+      return 'A-6E 인트루더';
+    case 'EA6B':
+      return 'EA-6B 프라울러 전자전기';
     case 'AV8B':
       return 'AV-8B 해리어 II';
     case 'B52':
@@ -2014,6 +2122,8 @@ export function getUnitShortKo(unitType: UnitType): string {
       return 'F/A-18C';
     case 'FA18E':
       return 'F/A-18E';
+    case 'EA18G':
+      return 'EA-18G';
     case 'F14':
       return 'F-14 톰캣';
     case 'F15C':
@@ -2048,6 +2158,10 @@ export function getUnitShortKo(unitType: UnitType): string {
       return 'KF-21';
     case 'A10':
       return 'A-10C';
+    case 'A6':
+      return 'A-6E';
+    case 'EA6B':
+      return 'EA-6B';
     case 'AC130':
       return 'AC-130J';
     case 'AV8B':
@@ -2097,6 +2211,7 @@ function getTacticalRoleForUnit(unitType: UnitType, base: AircraftFlightSpec): T
     case 'F14':
       return 'INTERCEPTOR';
     case 'A10':
+    case 'A6':
     case 'AV8B':
     case 'SU24':
     case 'TORNADO':
@@ -2110,6 +2225,8 @@ function getTacticalRoleForUnit(unitType: UnitType, base: AircraftFlightSpec): T
     case 'SU34':
       return 'BOMBER';
     case 'E3':
+    case 'EA6B':
+    case 'EA18G':
       return 'AWACS';
     case 'KC135':
       return 'TANKER';
@@ -2140,6 +2257,10 @@ function getTacticalRoleForUnit(unitType: UnitType, base: AircraftFlightSpec): T
 
 function getEcmPowerForUnit(unitType: UnitType, tacticalRole: TacticalAircraftRole): number {
   switch (unitType) {
+    case 'EA18G':
+      return 0.94;
+    case 'EA6B':
+      return 0.9;
     case 'E3':
       return 0.85;
     case 'F22':
@@ -2300,6 +2421,105 @@ function getBaseAircraftFlightSpecs(unitType: UnitType): AircraftFlightSpec {
         thrustVectoring: false,
         carrierCapable: true,
         awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'EA18G':
+      return {
+        role: 'AWACS',
+        aircraftClass: 'SUPPORT',
+        classLabelKo: '조기경보 · 전자전 지원기',
+        roleLabelKo: '함재 전자전 공격기',
+        specialLabelKo: '항모 이착함 · ALQ-99 재밍 · SEAD',
+        factionHint: 'WEST',
+        maxHp: 132,
+        cruiseSpeed: 176,
+        burnerSpeed: 262,
+        minSpeed: 64,
+        maxSpeed: 308,
+        accelRate: 1.04,
+        climbRate: 1.05,
+        maxPosG: 7.8,
+        maxNegG: -3.0,
+        pitchRate: 2.02,
+        rollRate: 2.95,
+        yawRate: 0.94,
+        maxFuelKg: 6530,
+        milFuelBurnPerSec: 21,
+        abFuelBurnPerSec: 72,
+        radarRange: 8800,
+        radarFovCos: 0.44,
+        rcs: 0.85,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: true,
+        awacsRadius: 6800,
+        tankerRadius: 0,
+      };
+    case 'A6':
+      return {
+        role: 'ATTACKER',
+        aircraftClass: 'ATTACKER',
+        classLabelKo: '공격기 · 전폭기',
+        roleLabelKo: '함재 전천후 중공격기',
+        specialLabelKo: '항모 이착함 · 8t 폭장 · 저고도 침투',
+        factionHint: 'WEST',
+        maxHp: 158,
+        cruiseSpeed: 146,
+        burnerSpeed: 172,
+        minSpeed: 54,
+        maxSpeed: 192,
+        accelRate: 0.82,
+        climbRate: 0.72,
+        maxPosG: 5.5,
+        maxNegG: -2.0,
+        pitchRate: 1.38,
+        rollRate: 2.1,
+        yawRate: 0.82,
+        maxFuelKg: 7230,
+        milFuelBurnPerSec: 17,
+        abFuelBurnPerSec: 24,
+        radarRange: 4800,
+        radarFovCos: 0.6,
+        rcs: 1.25,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: true,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'EA6B':
+      return {
+        role: 'AWACS',
+        aircraftClass: 'SUPPORT',
+        classLabelKo: '조기경보 · 전자전 지원기',
+        roleLabelKo: '함재 4인승 전자전기',
+        specialLabelKo: '항모 이착함 · ALQ-99×3 재밍 · HARM',
+        factionHint: 'WEST',
+        maxHp: 154,
+        cruiseSpeed: 144,
+        burnerSpeed: 168,
+        minSpeed: 56,
+        maxSpeed: 186,
+        accelRate: 0.78,
+        climbRate: 0.68,
+        maxPosG: 5.0,
+        maxNegG: -1.8,
+        pitchRate: 1.3,
+        rollRate: 1.95,
+        yawRate: 0.78,
+        maxFuelKg: 7000,
+        milFuelBurnPerSec: 18,
+        abFuelBurnPerSec: 25,
+        radarRange: 8400,
+        radarFovCos: 0.3,
+        rcs: 1.3,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: true,
+        awacsRadius: 7200,
         tankerRadius: 0,
       };
     case 'F14':

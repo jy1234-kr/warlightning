@@ -439,63 +439,167 @@ export function createExpandedAircraftModel(
       bombMeshes.push(b);
     }
   } else if (unitType === 'B2') {
-    // B-2A Spirit Flying Wing: iconic continuous sawtooth flying wing, zero vertical tails, dorsal recessed quad engines
+    // === B-2A Spirit Flying Wing (matching both side profile & front 3/4 reference photos!) ===
+    const wingOuterMat = track(
+      new THREE.MeshStandardMaterial({
+        map: hullTex,
+        color: 0x3b424d,
+        roughness: 0.64,
+        metalness: 0.2,
+      }),
+    );
+    const windowMat = track(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x0b1018,
+        roughness: 0.08,
+        metalness: 0.85,
+        clearcoat: 1.0,
+        side: THREE.DoubleSide,
+      }),
+    );
+
+    // 1. Ultra-flat razor-sleek flying-wing planform (matches side profile flatness in photo 4!)
     const wingGeo = createExtrudedAirfoil(
       [
-        [0, 6.8],
-        [13.8, -1.8],
-        [13.8, -3.6],
-        [9.4, -1.2],
-        [5.6, -4.4],
-        [2.4, -1.8],
-        [0, -4.8],
+        [0.0, 6.85], // Hawk-beak center nose tip
+        [14.4, -1.65], // Swept 33.3° continuous leading edge
+        [14.4, -3.15], // Narrow clean wingtip
+        [9.8, -0.9], // Outer W sawtooth trailing notch
+        [6.1, -4.15], // Inner trailing chevron
+        [2.65, -1.75], // Exhaust notch
+        [0.0, -4.65], // Center beaver point
       ],
-      0.56,
+      0.24,
       track,
+      0.03,
     );
-    const rWing = new THREE.Mesh(wingGeo, hullMat);
+    const rWing = new THREE.Mesh(wingGeo, wingOuterMat);
+    rWing.position.set(0, -0.06, 0);
     const lWing = rWing.clone();
     lWing.scale.x = -1;
     shadowMeshes.push(rWing, lWing);
 
-    // Center blended dorsal spine & recessed crew deck bulge
-    const humpGeo = track(new THREE.SphereGeometry(1.8, 16, 12));
-    const hump = new THREE.Mesh(humpGeo, hullMat);
-    hump.scale.set(1.25, 0.48, 3.6);
-    hump.position.set(0, 0.42, -1.2);
+    // 2. Smoothly Blended Aerodynamic Center Cockpit Hump (teardrop crest curving smoothly to hawk-beak!)
+    const humpPos: number[] = [];
+    const segZ = 14;
+    const segX = 12;
+    const humpLen = 10.6;
+    const humpW = 2.65;
+    const humpAt = (t: number, u: number): [number, number, number] => {
+      // t: 0 (front nose tip z=-6.65) -> 1 (rear blend z=+3.95)
+      // u: -1 (left root) -> +1 (right root)
+      const z = -6.65 + t * humpLen;
+      const halfW = humpW * (0.18 + 0.82 * Math.sin(Math.pow(t, 0.72) * Math.PI * 0.92));
+      const x = u * halfW;
+      const longH =
+        t < 0.3
+          ? Math.sin((t / 0.3) * Math.PI * 0.5) ** 0.75
+          : Math.cos(((t - 0.3) / 0.7) * Math.PI * 0.5) ** 1.28;
+      const crossH = Math.cos(u * Math.PI * 0.5) ** 1.45;
+      const y = 0.08 + 1.06 * longH * crossH;
+      return [x, y, z];
+    };
+    const humpIdx: number[] = [];
+    for (let iz = 0; iz <= segZ; iz++) {
+      for (let ix = 0; ix <= segX; ix++) {
+        const p = humpAt(iz / segZ, (ix / segX) * 2 - 1);
+        humpPos.push(...p);
+      }
+    }
+    const stride = segX + 1;
+    for (let iz = 0; iz < segZ; iz++) {
+      for (let ix = 0; ix < segX; ix++) {
+        const a = iz * stride + ix;
+        const b = a + 1;
+        const c = (iz + 1) * stride + ix;
+        const d = c + 1;
+        humpIdx.push(a, c, b, b, c, d);
+      }
+    }
+    const humpGeo = track(new THREE.BufferGeometry());
+    humpGeo.setAttribute('position', new THREE.Float32BufferAttribute(humpPos, 3));
+    humpGeo.setIndex(humpIdx);
+    humpGeo.computeVertexNormals();
+    const hump = new THREE.Mesh(humpGeo, wingOuterMat);
+    shadowMeshes.push(hump);
 
-    // Over-wing dual serrated intake nacelles (4 engines total)
+    // 3. Signature 4-Pane Dark Wraparound Windshield inset onto Hump Brow (matches photo 5!)
+    const paneVerts: number[] = [];
+    const pushQuad = (a: number[], b: number[], c: number[], d: number[]) => {
+      paneVerts.push(...a, ...b, ...c, ...a, ...c, ...d);
+    };
+    // Center pair of flat angled panes + outer cheek side panes wrapping the crest
+    const ws = [
+      // Center-left & center-right forward panes
+      [[-0.05, 0.96, -4.65], [-0.56, 0.88, -4.52], [-0.62, 0.56, -5.22], [-0.05, 0.62, -5.36]],
+      [[0.05, 0.96, -4.65], [0.05, 0.62, -5.36], [0.62, 0.56, -5.22], [0.56, 0.88, -4.52]],
+      // Outer left & outer right angled cheek panes
+      [[-0.64, 0.84, -4.45], [-1.06, 0.64, -3.95], [-1.14, 0.4, -4.45], [-0.7, 0.54, -5.12]],
+      [[0.64, 0.84, -4.45], [0.7, 0.54, -5.12], [1.14, 0.4, -4.45], [1.06, 0.64, -3.95]],
+    ];
+    for (const q of ws) pushQuad(q[0], q[1], q[2], q[3]);
+    const wsGeo = track(new THREE.BufferGeometry());
+    wsGeo.setAttribute('position', new THREE.Float32BufferAttribute(paneVerts, 3));
+    wsGeo.computeVertexNormals();
+    const windshield = new THREE.Mesh(wsGeo, windowMat);
+    windshield.renderOrder = 4;
+    root.add(windshield);
+
+    // 4. Sculpted Twin Recessed Sawtooth Dorsal S-Duct Engine Intakes flanking the Hump (photo 5!)
+    const cowlGeo = track(new THREE.CylinderGeometry(0.95, 1.05, 4.6, 14, 1, false, 0, Math.PI));
+    cowlGeo.rotateZ(Math.PI / 2);
+    cowlGeo.rotateY(Math.PI / 2);
+    cowlGeo.scale(1.18, 0.64, 1.0);
     for (const side of [-1, 1]) {
-      const nacelle = new THREE.Mesh(track(new THREE.BoxGeometry(2.1, 0.62, 5.2)), hullMat);
-      nacelle.position.set(side * 2.95, 0.46, 0.2);
-      const intakeFace = new THREE.Mesh(track(new THREE.BoxGeometry(1.8, 0.44, 0.2)), intakeInnerMat);
-      intakeFace.position.set(side * 2.95, 0.5, -2.42);
-      const trough = new THREE.Mesh(track(new THREE.BoxGeometry(1.7, 0.14, 1.5)), darkMat);
-      trough.position.set(side * 2.95, 0.42, 3.3);
-      root.add(nacelle, intakeFace, trough);
+      const cowl = new THREE.Mesh(cowlGeo, wingOuterMat);
+      cowl.position.set(side * 2.55, 0.14, -0.65);
+      cowl.rotation.y = side * -0.14;
+      // Dark curved recessed mouth + serrated splitter rib
+      const mouth = new THREE.Mesh(
+        track(new THREE.CircleGeometry(0.86, 12, 0, Math.PI)),
+        intakeInnerMat,
+      );
+      mouth.scale.set(1.12, 0.6, 1.0);
+      mouth.position.set(side * 2.48, 0.14, -2.92);
+      mouth.rotation.y = Math.PI + side * -0.14;
+      const divider = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, 0.48, 0.85)), wingOuterMat);
+      divider.position.set(side * 2.5, 0.34, -2.62);
+      divider.rotation.y = side * -0.14;
+      // Flush recessed rear exhaust trough along inner trailing V-notch
+      const trough = new THREE.Mesh(track(new THREE.BoxGeometry(1.75, 0.12, 1.65)), darkMat);
+      trough.position.set(side * 2.75, 0.18, 2.38);
+      root.add(cowl, mouth, divider, trough);
     }
 
-    // Split drag rudders on wingtips
-    const flpGeo = track(new THREE.BoxGeometry(3.2, 0.12, 0.65));
+    // 5. Split Clamshell Drag Rudders at Wingtips (iconic open twin-flap silhouette in photo 4!)
+    const flpGeo = track(new THREE.BoxGeometry(3.25, 0.08, 0.62));
     rightFlaperon = new THREE.Mesh(flpGeo, darkMat);
-    rightFlaperon.position.set(11.4, 0.18, 2.4);
-    rightFlaperon.rotation.y = 0.52;
+    rightFlaperon.position.set(12.0, 0.12, 2.35);
+    rightFlaperon.rotation.y = 0.5;
+    rightFlaperon.rotation.x = 0.22;
+    const rightDragBot = rightFlaperon.clone();
+    rightDragBot.position.y = -0.14;
+    rightDragBot.rotation.x = -0.22;
+
     leftFlaperon = rightFlaperon.clone();
-    leftFlaperon.position.x = -11.4;
-    leftFlaperon.rotation.y = -0.52;
+    leftFlaperon.position.x = -12.0;
+    leftFlaperon.rotation.y = -0.5;
+    const leftDragBot = leftFlaperon.clone();
+    leftDragBot.position.y = -0.14;
+    leftDragBot.rotation.x = -0.22;
 
-    addBurnerPair(-2.95, 0.38, 2.75, 0.36);
-    addBurnerPair(2.95, 0.38, 2.75, 0.36);
-    root.add(rWing, lWing, hump, rightFlaperon, leftFlaperon);
+    addBurnerPair(-2.75, 0.18, 2.75, 0.28);
+    addBurnerPair(2.75, 0.18, 2.75, 0.28);
+    root.add(rWing, lWing, hump, rightFlaperon, leftFlaperon, rightDragBot, leftDragBot);
 
-    leftWingtipLocal = new THREE.Vector3(-13.8, 0.2, 2.6);
-    rightWingtipLocal = new THREE.Vector3(13.8, 0.2, 2.6);
-    muzzleLocal = new THREE.Vector3(0, -0.2, -6.5);
-    exhaustLocal = new THREE.Vector3(0, 0.4, 4.0);
-    canopyPos = new THREE.Vector3(0, 0.88, -3.55);
-    canopyScale = new THREE.Vector3(1.05, 0.28, 1.15);
-    cockpitEyeLocal = new THREE.Vector3(0, 1.32, -3.45);
-    gearPositions = [-4.2, -1.35, -0.8];
+    leftWingtipLocal = new THREE.Vector3(-14.4, 0.08, 2.45);
+    rightWingtipLocal = new THREE.Vector3(14.4, 0.08, 2.45);
+    muzzleLocal = new THREE.Vector3(0, -0.18, -6.7);
+    exhaustLocal = new THREE.Vector3(0, 0.18, 3.6);
+    canopyPos = new THREE.Vector3(0, 0.42, -4.15);
+    canopyScale = new THREE.Vector3(0.42, 0.08, 0.45);
+    cockpitEyeLocal = new THREE.Vector3(0, 1.18, -4.25);
+    gearPositions = [-4.2, -1.15, -0.75];
 
     for (const bx of [-1.2, 1.2]) {
       for (const bz of [-0.5, 1.2]) {

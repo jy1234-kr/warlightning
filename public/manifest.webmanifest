@@ -1,0 +1,11 @@
+{
+  "name": "Falcon Strike — 3D Aerial Combat",
+  "short_name": "Falcon Strike",
+  "description": "3D multiplayer combined-arms aerial combat simulator with desktop and mobile touch flight controls.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#09111a",
+  "theme_color": "#09111a",
+  "categories": ["games", "action", "simulation"]
+}

@@ -463,8 +463,8 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
   );
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#09111a]/88 p-4 pointer-events-auto">
-      <div className="w-full max-w-5xl bg-[#0d1722] border border-slate-700 rounded p-4 font-mono-hud text-slate-200 flex flex-col gap-3 max-h-[94vh] overflow-y-auto">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#09111a]/88 p-2 sm:p-4 safe-area-p pointer-events-auto">
+      <div className="w-full max-w-5xl bg-[#0d1722] border border-slate-700 rounded p-2.5 sm:p-4 font-mono-hud text-slate-200 flex flex-col gap-2.5 sm:gap-3 max-h-[94dvh] overflow-y-auto scroll-touch">
         <div className="flex items-center justify-between border-b border-slate-700/80 pb-2.5">
           <div className="flex items-center gap-2">
             <MapIcon className="w-4 h-4 text-[#39ff88]" />

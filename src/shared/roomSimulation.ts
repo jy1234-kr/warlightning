@@ -471,7 +471,9 @@ export function pickBotUnit(room: RoomState, team: TeamId, slotIdx: number): Uni
   }
   if (room.mode === 'CARRIER_WARFARE') {
     const roster: UnitType[] =
-      team === 'BLUE' ? ['FA18E', 'F35', 'F14', 'AV8B'] : ['RAFALE', 'SU30SM', 'FA18', 'AV8B'];
+      team === 'BLUE'
+        ? ['FA18E', 'EA18G', 'F14', 'A6', 'EA6B', 'F35']
+        : ['RAFALE', 'SU30SM', 'FA18', 'AV8B'];
     return roster[slotIdx % roster.length];
   }
   if (room.mode === 'STRATEGIC_BOMBING') {
