@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Copy,
   Check,
@@ -15,9 +15,16 @@ import {
   Radar,
   Globe,
   Coins,
+  Smartphone,
 } from 'lucide-react';
-import { AerialCombatEngine, type HudTelemetry } from './game/engine';
+import {
+  AerialCombatEngine,
+  type HudTelemetry,
+  type TouchAction,
+  type TouchInputState,
+} from './game/engine';
 import { HudOverlay } from './components/HudOverlay';
+import { MobileControls } from './components/MobileControls';
 import { TacticalMapModal } from './components/TacticalMapModal';
 import { AircraftModdingModal } from './components/AircraftModdingModal';
 import {
@@ -385,17 +392,64 @@ export default function App() {
   );
   const matchRecordedRef = useRef(false);
 
+  // Mobile / Touch Controls detection with manual toggle override
+  const detectTouchDevice = () => {
+    if (typeof window === 'undefined') return false;
+    const coarse = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    const hasTouch = (navigator.maxTouchPoints ?? 0) > 0;
+    const narrow = window.innerWidth <= 960;
+    return coarse || (hasTouch && narrow) || narrow;
+  };
+  const [touchOverride, setTouchOverride] = useState<boolean | null>(null);
+  const [autoTouchDetected, setAutoTouchDetected] = useState<boolean>(() => detectTouchDevice());
+  const touchControlsEnabled = touchOverride !== null ? touchOverride : autoTouchDetected;
+
+  useEffect(() => {
+    const onResize = () => setAutoTouchDetected(detectTouchDevice());
+    const mq = window.matchMedia?.('(pointer: coarse)');
+    window.addEventListener('resize', onResize);
+    mq?.addEventListener?.('change', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      mq?.removeEventListener?.('change', onResize);
+    };
+  }, []);
+
   useEffect(() => {
     if (!mountRef.current) return;
     const engine = new AerialCombatEngine(mountRef.current, (nextHud) => {
       setHud(nextHud);
     });
+    engine.setTouchMode(touchControlsEnabled);
     engineRef.current = engine;
     return () => {
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    engineRef.current?.setTouchMode(touchControlsEnabled);
+  }, [touchControlsEnabled]);
+
+  const handleTouchInput = useCallback((partial: Partial<TouchInputState>) => {
+    engineRef.current?.setTouchInput(partial);
+  }, []);
+
+  const handleTouchAction = useCallback((action: TouchAction) => {
+    engineRef.current?.triggerTouchAction(action);
+  }, []);
+
+  const handleAdjustAaTurret = useCallback((yawDeltaRad: number, pitchDeltaRad: number) => {
+    engineRef.current?.adjustAaTurret(yawDeltaRad, pitchDeltaRad);
+  }, []);
+
+  const handleToggleTouchControls = useCallback(() => {
+    setTouchOverride((prev) => {
+      const current = prev !== null ? prev : autoTouchDetected;
+      return !current;
+    });
+  }, [autoTouchDetected]);
 
   useEffect(() => {
     if (hud.phase === 'PLAYING' && hud.matchWinner !== null) {
@@ -621,14 +675,15 @@ export default function App() {
   };
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#09111a]">
+    <div className="relative w-full h-full h-[100dvh] overflow-hidden bg-[#09111a]">
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Title Screen / Command Hangar */}
       {hud.phase === 'TITLE' && (
-        <div className="absolute inset-0 flex flex-col justify-between p-3 md:p-5 pointer-events-none overflow-y-auto">
-          <div className="max-w-3xl shrink-0">
-            <svg viewBox="0 0 680 86" className="w-full max-w-[520px] drop-shadow-md">
+        <div className="absolute inset-0 flex flex-col justify-between p-2.5 sm:p-4 safe-area-p pointer-events-none overflow-y-auto scroll-touch">
+          <div className="flex flex-wrap items-start justify-between gap-2 w-full max-w-5xl shrink-0">
+            <div className="max-w-3xl min-w-0 flex-1">
+              <svg viewBox="0 0 680 86" className="w-full max-w-[460px] drop-shadow-md">
               <path d="M12 20 L38 20 L48 10 L24 10 Z M4 34 L52 34 L46 42 L10 42 Z" fill="#38bdf8" />
               <text
                 x="64"
@@ -652,7 +707,20 @@ export default function App() {
               >
                 현대 공중전 통합 전쟁 시뮬레이션 · {FLYABLE_AIRCRAFT.length}종 군용 항공기 · {ALL_GAME_MODES.length}개 작전 모드 · {ALL_MAP_IDS.length}개 전장
               </text>
-            </svg>
+              </svg>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleTouchControls}
+              className={`pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded border font-mono-hud text-[10.5px] font-bold cursor-pointer shrink-0 ${
+                touchControlsEnabled
+                  ? 'bg-cyan-950/90 border-cyan-400 text-cyan-200'
+                  : 'bg-slate-900/90 border-slate-700 text-slate-300'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>{touchControlsEnabled ? '모바일 터치 ON' : 'PC 키보드/마우스'}</span>
+            </button>
           </div>
 
           <div className="w-full max-w-5xl pointer-events-auto flex flex-col gap-2 my-auto">
@@ -1212,7 +1280,9 @@ export default function App() {
             </div>
 
             <div className="font-mono-hud text-[10.5px] text-slate-200 bg-[#09111a]/82 border border-slate-800 px-3 py-1.5 rounded">
-              {titleKeyHints()}
+              {touchControlsEnabled
+                ? '모바일 조작: 좌측 조종간 · 좌측 쓰로틀 슬라이더(손 떼도 출력 유지) · 우측 기관포(홀드)/미사일/폭탄/플레어/채프 · 상단 기어/VTOL/플랩/ECM/시점/지도'
+                : titleKeyHints()}
             </div>
           </div>
         </div>
@@ -1222,6 +1292,8 @@ export default function App() {
       {hud.phase === 'PLAYING' && !hud.matchWinner && (
         <HudOverlay
           hud={hud}
+          touchMode={touchControlsEnabled}
+          onToggleTouchControls={handleToggleTouchControls}
           onCycleCamera={() => engineRef.current?.cycleCamera()}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onOpenMap={() => engineRef.current?.toggleMapView()}
@@ -1238,6 +1310,17 @@ export default function App() {
         />
       )}
 
+      {/* Multi-Touch Mobile Flight Controls */}
+      {hud.phase === 'PLAYING' && !hud.matchWinner && !hud.mapOpen && touchControlsEnabled && (
+        <MobileControls
+          hud={hud}
+          onTouchInput={handleTouchInput}
+          onTouchAction={handleTouchAction}
+          onAdjustAaTurret={handleAdjustAaTurret}
+          onDisableTouchUi={() => setTouchOverride(false)}
+        />
+      )}
+
       {/* 'M' Key Tactical Map Modal */}
       {hud.phase === 'PLAYING' && hud.mapOpen && !hud.matchWinner && (
         <TacticalMapModal
@@ -1248,8 +1331,8 @@ export default function App() {
 
       {/* Victory / Defeat Match-End Modal */}
       {hud.phase === 'PLAYING' && hud.matchWinner !== null && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#09111a]/84 p-4">
-          <div className="w-full max-w-lg bg-[#0d1722] border border-slate-700 rounded p-6 flex flex-col gap-4 font-mono-hud text-center">
+        <div className="absolute inset-0 flex items-center justify-center bg-[#09111a]/84 p-3 sm:p-4 safe-area-p">
+          <div className="w-full max-w-lg bg-[#0d1722] border border-slate-700 rounded p-4 sm:p-6 flex flex-col gap-3 sm:gap-4 font-mono-hud text-center max-h-[94dvh] overflow-y-auto scroll-touch">
             <div className="flex flex-col items-center gap-2 border-b border-slate-800 pb-4">
               <Trophy
                 className={`w-10 h-10 ${
@@ -1347,8 +1430,8 @@ export default function App() {
 
       {/* Pause Modal */}
       {hud.phase === 'PAUSED' && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#09111a]/80 p-4">
-          <div className="w-full max-w-2xl bg-[#0d1722] border border-slate-700 rounded p-5 flex flex-col gap-3 font-mono-hud max-h-[92vh] overflow-y-auto">
+        <div className="absolute inset-0 flex items-center justify-center bg-[#09111a]/80 p-3 sm:p-4 safe-area-p">
+          <div className="w-full max-w-2xl bg-[#0d1722] border border-slate-700 rounded p-3.5 sm:p-5 flex flex-col gap-3 font-mono-hud max-h-[94dvh] overflow-y-auto scroll-touch">
             <div className="text-center border-b border-slate-800 pb-3">
               <div className="text-base font-bold tracking-widest text-slate-100">작전 일시정지</div>
               <div className="text-xs text-slate-400 mt-0.5">
@@ -1597,6 +1680,19 @@ export default function App() {
                 피치 축 설정: {hud.invertPitch ? '반전 (S=기수 상승)' : '표준 (W=기수 상승)'}
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={handleToggleTouchControls}
+              className={`w-full py-2 rounded border text-xs tracking-wider flex items-center justify-center gap-2 cursor-pointer ${
+                touchControlsEnabled
+                  ? 'bg-cyan-950/80 border-cyan-400 text-cyan-200'
+                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              모바일 터치 컨트롤: {touchControlsEnabled ? 'ON' : 'OFF'}
+            </button>
 
             <button
               type="button"

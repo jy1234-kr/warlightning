@@ -522,16 +522,17 @@ export const AircraftModdingModal: React.FC<Props> = ({
   }, [selectedClassTab]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#070d14]/96 backdrop-blur-md flex flex-col md:flex-row overflow-hidden font-mono-hud text-slate-100 select-none">
+    <div className="fixed inset-0 h-[100dvh] z-50 bg-[#070d14]/96 flex flex-col md:flex-row overflow-hidden font-mono-hud text-slate-100 select-none">
       {/* 3D Viewport (Left Area) */}
-      <div className="relative flex-1 h-[44vh] md:h-full bg-gradient-to-b from-[#0a1420] via-[#08101a] to-[#04080e] overflow-hidden flex flex-col">
+      <div className="relative flex-1 h-[40dvh] md:h-full bg-gradient-to-b from-[#0a1420] via-[#08101a] to-[#04080e] overflow-hidden flex flex-col">
         {/* Three.js Canvas Container */}
         <div
           ref={canvasMountRef}
-          className="w-full h-full cursor-grab active:cursor-grabbing outline-none"
+          className="w-full h-full cursor-grab active:cursor-grabbing outline-none touch-none"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
           onContextMenu={(e) => e.preventDefault()}
           onWheel={handleWheel}
         />
@@ -840,7 +841,7 @@ export const AircraftModdingModal: React.FC<Props> = ({
         </div>
 
         {/* Parameters Form Scroll Area */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs font-mono-hud scrollbar-thin scrollbar-thumb-slate-700">
+        <div className="flex-1 overflow-y-auto scroll-touch p-3 sm:p-4 space-y-4 text-xs font-mono-hud scrollbar-thin scrollbar-thumb-slate-700">
           {/* TAB 1: FLIGHT & ENGINE DYNAMICS */}
           {activeTab === 'FLIGHT' && (
             <div className="space-y-4">

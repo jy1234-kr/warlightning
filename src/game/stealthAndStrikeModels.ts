@@ -960,125 +960,265 @@ export function createStealthStrikeModel(
     gearMainX = 1.6;
     gearMainY = -0.62;
   } else {
-    // === F-117A NIGHTHAWK (Faceted Obsidian Stealth Arrowhead + V-Tail) ===
-    // 1. Sharp Faceted Flying-Wing Arrowhead Planform with 'W' Sawtooth Trailing Edge
+    // === F-117A NIGHTHAWK (Pure Faceted Obsidian Stealth Diamond matching reference photo) ===
+    const facetHullMat = track(
+      new THREE.MeshStandardMaterial({
+        map: hullTex,
+        color: 0x262c36,
+        roughness: 0.74,
+        metalness: 0.24,
+        flatShading: true,
+      }),
+    );
+    const edgeGreyMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x47515e,
+        roughness: 0.68,
+        metalness: 0.28,
+        flatShading: true,
+      }),
+    );
+    const gridBarMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x0b0e13,
+        roughness: 0.85,
+        metalness: 0.35,
+      }),
+    );
+
+    // 1. Razor-flat Arrowhead Flying-Wing Planform with Signature 'W' Sawtooth Trailing Edge
     const deltaWingGeo = createExtrudedAirfoil(
       [
-        [0.0, 7.6], // Faceted sharp chisel nose tip
-        [6.6, -2.5], // 67.5 deg swept leading edge to wingtip
-        [6.6, -3.7], // Faceted wingtip edge
-        [4.1, -2.4], // Outer 'W' sawtooth notch
-        [2.05, -5.1], // Inner trailing chevron
-        [0.0, -4.1], // Center 'W' rear notch
+        [0.0, 7.85], // Sharp chisel nose apex
+        [6.65, -2.55], // 67.5 deg swept leading edge
+        [6.65, -3.72], // Faceted wingtip
+        [4.12, -2.42], // Outer 'W' sawtooth notch
+        [2.05, -5.05], // Inner trailing chevron
+        [0.0, -4.02], // Center rear notch
       ],
-      0.16,
+      0.13,
       track,
       0.01,
     );
-    const rw = new THREE.Mesh(deltaWingGeo, hullMat);
-    rw.position.set(0, -0.06, 0);
+    const rw = new THREE.Mesh(deltaWingGeo, facetHullMat);
+    rw.position.set(0, -0.05, 0);
     rw.castShadow = !isSoftwareGl;
+    rw.receiveShadow = true;
     const lw = rw.clone();
     lw.scale.x = -1;
     root.add(rw, lw);
 
-    // Upper Faceted Spine Pyramid (4-sided flat stealth fuselage crest)
-    const upperDeckGeo = track(new THREE.CylinderGeometry(0.18, 2.1, 11.4, 4, 1));
-    upperDeckGeo.rotateY(Math.PI / 4);
-    upperDeckGeo.rotateX(Math.PI / 2);
-    upperDeckGeo.scale(1.15, 0.44, 1.0);
-    const upperDeck = new THREE.Mesh(upperDeckGeo, hullMat);
-    upperDeck.position.set(0, 0.42, -0.9);
-    root.add(upperDeck);
+    // 2. True Flat-Faceted Stealth Pyramid Upper Centerbody (crisp sharp planar triangles!)
+    const V = {
+      nose: [0, 0.08, -7.75],
+      winApex: [0, 0.96, -3.35],
+      spineMid: [0, 0.84, -1.15],
+      spineAft: [0, 0.44, 1.85],
+      tailCtr: [0, 0.11, 4.02],
+      // Right-hand side chine & facet knee vertices
+      rNoseSh: [0.85, 0.11, -5.65],
+      rWinKnee: [0.76, 0.48, -3.45],
+      rIntakeIn: [1.18, 0.32, -2.85],
+      rIntakeOut: [2.35, 0.12, -1.55],
+      rMidKnee: [2.85, 0.12, 0.45],
+      rTailOut: [2.02, 0.11, 4.88],
+      rChineMid: [1.85, 0.09, -3.55],
+      rChineAft: [3.8, 0.09, 1.25],
+    };
+    const pyrPos: number[] = [];
+    const pushTri = (a: number[], b: number[], c: number[]) => {
+      pyrPos.push(...a, ...b, ...c);
+    };
+    for (const s of [1, -1]) {
+      const m = (p: number[]) => [p[0] * s, p[1], p[2]];
+      const tri = (a: number[], b: number[], c: number[]) => {
+        if (s === 1) pushTri(m(a), m(b), m(c));
+        else pushTri(m(a), m(c), m(b));
+      };
+      // Forward stealth diamond prow facets (catches dramatic two-tone glint like photo!)
+      tri(V.nose, V.rNoseSh, V.winApex);
+      tri(V.rNoseSh, V.rWinKnee, V.winApex);
+      tri(V.rNoseSh, V.rChineMid, V.rWinKnee);
+      tri(V.rWinKnee, V.rChineMid, V.rIntakeIn);
+      tri(V.winApex, V.rWinKnee, V.spineMid);
+      tri(V.rWinKnee, V.rIntakeIn, V.spineMid);
+      // Mid-body intake shoulder deck & dorsal spine slopes
+      tri(V.rChineMid, V.rIntakeOut, V.rIntakeIn);
+      tri(V.rIntakeIn, V.rIntakeOut, V.spineMid);
+      tri(V.spineMid, V.rIntakeOut, V.rMidKnee);
+      tri(V.spineMid, V.rMidKnee, V.spineAft);
+      // Aft deck tapering down cleanly to rear V-tail & W trailing edge
+      tri(V.spineAft, V.rMidKnee, V.rTailOut);
+      tri(V.spineAft, V.rTailOut, V.tailCtr);
+      tri(V.rMidKnee, V.rChineAft, V.rTailOut);
+    }
+    const pyrGeo = track(new THREE.BufferGeometry());
+    pyrGeo.setAttribute('position', new THREE.Float32BufferAttribute(pyrPos, 3));
+    pyrGeo.computeVertexNormals();
+    const upperPyramid = new THREE.Mesh(pyrGeo, facetHullMat);
+    upperPyramid.castShadow = !isSoftwareGl;
+    upperPyramid.receiveShadow = true;
+    root.add(upperPyramid);
 
-    // Faceted Angular Cockpit Canopy Windows integrated flush into spine facet
-    const canopyShellMat = track(
+    // Subtle crisp edge RAM-tape contrast strips along forward pyramid ridge & sawtooth nose
+    const noseTapeGeo = track(new THREE.BoxGeometry(0.05, 0.025, 4.35));
+    const ridgeTape = new THREE.Mesh(noseTapeGeo, edgeGreyMat);
+    ridgeTape.position.set(0, 0.54, -5.52);
+    ridgeTape.rotation.x = 0.2;
+    root.add(ridgeTape);
+
+    // 4 Signature Nose Air-Data / Pitot Spikes flanking the chisel prow (clearly visible in photo!)
+    const spikeGeo = track(new THREE.ConeGeometry(0.032, 0.65, 4).rotateX(-Math.PI / 2));
+    for (const [sx, sy, sz] of [
+      [-0.36, 0.08, -7.45],
+      [0.36, 0.08, -7.45],
+      [-0.78, 0.08, -6.75],
+      [0.78, 0.08, -6.75],
+    ]) {
+      const sp = new THREE.Mesh(spikeGeo, edgeGreyMat);
+      sp.position.set(sx, sy, sz);
+      root.add(sp);
+    }
+
+    // 3. Flush Recessed 5-Pane Angular Cockpit Windows (matte gold-tinted stealth glazing!)
+    const glassPaneMat = track(
       new THREE.MeshPhysicalMaterial({
-        color: 0xd4ad52,
-        roughness: 0.1,
-        metalness: 0.45,
+        color: 0x3b3524,
+        emissive: 0x1a150b,
+        emissiveIntensity: 0.35,
+        roughness: 0.08,
+        metalness: 0.72,
         clearcoat: 1.0,
         transparent: true,
-        opacity: isSoftwareGl ? 0.65 : 0.82,
+        opacity: isSoftwareGl ? 0.78 : 0.88,
+        side: THREE.DoubleSide,
       }),
     );
-    const glassPrism = track(new THREE.CylinderGeometry(0.24, 0.68, 2.2, 4, 1));
-    glassPrism.rotateY(Math.PI / 4);
-    glassPrism.rotateX(Math.PI / 2);
-    glassPrism.scale(1.06, 0.42, 1.0);
-    canopyMesh = new THREE.Mesh(glassPrism, canopyShellMat);
-    canopyMesh.position.set(0, 0.56, -3.55);
+    const paneGeo = new THREE.BufferGeometry();
+    const pVerts: number[] = [];
+    const addPane = (a: number[], b: number[], c: number[], d: number[]) => {
+      pVerts.push(...a, ...b, ...c, ...a, ...c, ...d);
+    };
+    // Left & right forward windscreen panes flush against upper prow slope
+    for (const s of [1, -1]) {
+      addPane(
+        [0.03 * s, 0.94, -3.55],
+        [0.32 * s, 0.72, -3.65],
+        [0.24 * s, 0.44, -4.95],
+        [0.03 * s, 0.56, -5.05],
+      );
+      // Angled side quarter windows
+      addPane(
+        [0.36 * s, 0.7, -3.5],
+        [0.64 * s, 0.48, -3.28],
+        [0.72 * s, 0.42, -2.15],
+        [0.32 * s, 0.68, -2.25],
+      );
+    }
+    paneGeo.setAttribute('position', new THREE.Float32BufferAttribute(pVerts, 3));
+    paneGeo.computeVertexNormals();
+    canopyMesh = new THREE.Mesh(track(paneGeo), glassPaneMat);
+    canopyMesh.renderOrder = 5;
     root.add(canopyMesh);
 
     pilotGroup = new THREE.Group();
     const helm = new THREE.Mesh(
-      track(new THREE.SphereGeometry(0.125, 10, 8)),
-      track(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25 })),
+      track(new THREE.SphereGeometry(0.11, 10, 8)),
+      track(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3 })),
     );
-    helm.position.set(0, 0.54, -3.6);
+    helm.position.set(0, 0.58, -3.45);
     pilotGroup.add(helm);
     root.add(pilotGroup);
 
-    // Signature Twin Recessed RAM-Grid Intake Hoods on Upper Forward Chines
-    const gridGeo = track(new THREE.BoxGeometry(0.95, 0.34, 1.65));
-    const gridFaceGeo = track(new THREE.BoxGeometry(0.86, 0.24, 0.08));
+    // 4. Iconic Recessed RAM-Grid Rectangular Intake Apertures on Forward Cheek Facets
     for (const s of [-1, 1]) {
-      const hood = new THREE.Mesh(gridGeo, hullMat);
-      hood.position.set(s * 1.18, 0.24, -1.65);
-      hood.rotation.y = s * -0.45;
-      const grill = new THREE.Mesh(gridFaceGeo, darkMetalMat);
-      grill.position.set(s * 1.18, 0.24, -2.45);
-      grill.rotation.y = s * -0.45;
-      root.add(hood, grill);
+      const intakeGrp = new THREE.Group();
+      intakeGrp.position.set(s * 1.48, 0.24, -2.72);
+      intakeGrp.rotation.y = s * -0.58;
+      // Dark interior pit
+      const pit = new THREE.Mesh(track(new THREE.BoxGeometry(1.18, 0.38, 0.14)), gridBarMat);
+      // Crisp outer bevel frame bezel
+      const topBar = new THREE.Mesh(track(new THREE.BoxGeometry(1.26, 0.055, 0.24)), edgeGreyMat);
+      topBar.position.y = 0.2;
+      const botBar = topBar.clone();
+      botBar.position.y = -0.2;
+      const inBar = new THREE.Mesh(track(new THREE.BoxGeometry(0.055, 0.44, 0.24)), edgeGreyMat);
+      inBar.position.x = -0.6;
+      const outBar = inBar.clone();
+      outBar.position.x = 0.6;
+      intakeGrp.add(pit, topBar, botBar, inBar, outBar);
+      // Radar-blocking intake mesh grid bars (highly recognizable in F117 photo!)
+      for (const gx of [-0.36, -0.12, 0.12, 0.36]) {
+        const vBar = new THREE.Mesh(track(new THREE.BoxGeometry(0.025, 0.38, 0.18)), facetHullMat);
+        vBar.position.set(gx, 0, -0.02);
+        intakeGrp.add(vBar);
+      }
+      for (const gy of [-0.08, 0.08]) {
+        const hBar = new THREE.Mesh(track(new THREE.BoxGeometry(1.16, 0.022, 0.18)), facetHullMat);
+        hBar.position.set(0, gy, -0.02);
+        intakeGrp.add(hBar);
+      }
+      root.add(intakeGrp);
     }
 
-    // Twin Outward-Canted V-Tail Fins (Butterfly Tail, ~36 deg cant)
+    // 5. Twin Outward-Canted Butterfly V-Tail Fins (~36° cant) with Swept Matching Rudders
     const vFinGeo = createExtrudedVerticalFin(
       [
-        [0, 0],
-        [2.25, 0],
-        [2.95, 2.05],
-        [1.95, 2.05],
-        [0.25, 0.25],
+        [0.0, 0.0],
+        [2.25, 0.0],
+        [3.15, 2.2],
+        [2.15, 2.2],
+        [0.25, 0.28],
       ],
       0.08,
       track,
-      0.015,
+      0.014,
     );
-    const vRudGeo = track(new THREE.BoxGeometry(0.07, 1.55, 0.44));
+    const vRudGeo = createExtrudedVerticalFin(
+      [
+        [0.0, 0.0],
+        [0.36, 0.0],
+        [0.92, 1.56],
+        [0.54, 1.56],
+      ],
+      0.062,
+      track,
+      0.01,
+    );
     for (const s of [-1, 1]) {
       const vg = new THREE.Group();
-      vg.position.set(s * 0.92, 0.16, 2.55);
-      vg.rotation.z = -s * 0.62;
-      const fin = new THREE.Mesh(vFinGeo, hullMat);
-      const band = new THREE.Mesh(track(new THREE.BoxGeometry(0.1, 0.18, 0.95)), accentMat);
-      band.position.set(0, 1.94, 2.42);
-      const rud = new THREE.Mesh(vRudGeo, hullMat);
-      rud.position.set(0, 1.02, 2.5);
+      vg.position.set(s * 0.88, 0.16, 2.48);
+      vg.rotation.z = -s * 0.64;
+      const fin = new THREE.Mesh(vFinGeo, facetHullMat);
+      fin.castShadow = !isSoftwareGl;
+      const band = new THREE.Mesh(track(new THREE.BoxGeometry(0.095, 0.15, 0.92)), accentMat);
+      band.position.set(0, 2.1, 2.6);
+      const rud = new THREE.Mesh(vRudGeo, edgeGreyMat);
+      rud.position.set(0, 0.34, 2.12);
       vg.add(fin, band, rud);
       root.add(vg);
       rudders.push(rud);
     }
 
-    // Outboard Elevons
-    const elevGeo = track(new THREE.BoxGeometry(2.5, 0.06, 0.42));
-    leftFlaperon = new THREE.Mesh(elevGeo, hullMat);
-    leftFlaperon.position.set(-4.35, 0, 2.95);
-    leftFlaperon.rotation.y = 0.45;
-    rightFlaperon = new THREE.Mesh(elevGeo, hullMat);
-    rightFlaperon.position.set(4.35, 0, 2.95);
-    rightFlaperon.rotation.y = -0.45;
+    // 6. Flush Angled Outboard Elevons
+    const elevGeo = track(new THREE.BoxGeometry(2.45, 0.06, 0.38));
+    leftFlaperon = new THREE.Mesh(elevGeo, edgeGreyMat);
+    leftFlaperon.position.set(-4.35, -0.01, 2.98);
+    leftFlaperon.rotation.y = 0.48;
+    rightFlaperon = new THREE.Mesh(elevGeo, edgeGreyMat);
+    rightFlaperon.position.set(4.35, -0.01, 2.98);
+    rightFlaperon.rotation.y = -0.48;
     root.add(leftFlaperon, rightFlaperon);
 
-    // Signature F-117 Slotted Platypus IR-Suppressed Exhaust Shrouds (No round nozzles!)
-    const slotGeo = track(new THREE.BoxGeometry(1.15, 0.16, 0.9));
-    for (const ex of [-0.72, 0.72]) {
-      const shroud = new THREE.Mesh(slotGeo, darkMetalMat);
-      shroud.position.set(ex, 0.08, 4.15);
-      const glow = new THREE.Mesh(track(new THREE.BoxGeometry(0.95, 0.09, 0.65)), abMat);
-      glow.position.set(ex, 0.08, 4.6);
-      const core = new THREE.Mesh(track(new THREE.BoxGeometry(0.65, 0.06, 0.38)), abCoreMat);
-      core.position.set(ex, 0.08, 4.55);
+    // 7. Recessed Slotted Platypus IR-Suppressed Exhaust Shrouds
+    const slotGeo = track(new THREE.BoxGeometry(1.18, 0.14, 0.85));
+    for (const ex of [-0.7, 0.7]) {
+      const shroud = new THREE.Mesh(slotGeo, gridBarMat);
+      shroud.position.set(ex, 0.06, 4.08);
+      const glow = new THREE.Mesh(track(new THREE.BoxGeometry(0.92, 0.075, 0.58)), abMat);
+      glow.position.set(ex, 0.06, 4.48);
+      const core = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.05, 0.34)), abCoreMat);
+      core.position.set(ex, 0.06, 4.44);
       root.add(shroud, glow, core);
       afterburnerCones.push(glow);
       afterburnerCores.push(core);
@@ -1086,8 +1226,8 @@ export function createStealthStrikeModel(
 
     // Internal Bomb Bay carrying Twin GBU-12 Paveway II Laser-Guided Bombs
     for (const [bx, by, bz] of [
-      [-0.44, -0.25, 0.0],
-      [0.44, -0.25, 0.0],
+      [-0.44, -0.24, 0.0],
+      [0.44, -0.24, 0.0],
     ] as Array<[number, number, number]>) {
       const b = createDetailedBombMesh('GBU', team, track);
       b.position.set(bx, by, bz);
@@ -1095,11 +1235,11 @@ export function createStealthStrikeModel(
       bombMeshes.push(b);
     }
 
-    leftWingtipLocal = new THREE.Vector3(-6.6, -0.05, 3.1);
-    rightWingtipLocal = new THREE.Vector3(6.6, -0.05, 3.1);
-    muzzleLocal = new THREE.Vector3(0, -0.1, -6.5);
-    exhaustLocal = new THREE.Vector3(0, 0.08, 4.65);
-    cockpitEyeLocal = new THREE.Vector3(0, 0.95, -3.55);
+    leftWingtipLocal = new THREE.Vector3(-6.65, -0.04, 3.12);
+    rightWingtipLocal = new THREE.Vector3(6.65, -0.04, 3.12);
+    muzzleLocal = new THREE.Vector3(0, -0.08, -6.8);
+    exhaustLocal = new THREE.Vector3(0, 0.06, 4.55);
+    cockpitEyeLocal = new THREE.Vector3(0, 0.92, -3.55);
     gearFuseZ = -4.2;
     gearMainX = 1.55;
     gearMainY = -0.26;

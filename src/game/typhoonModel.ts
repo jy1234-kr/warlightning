@@ -5,6 +5,7 @@ import {
   addWingtipNavLights,
   createCompressorFanTexture,
   createDetailedBombMesh,
+  createDetailedMissileMesh,
   createExtrudedAirfoil,
   createExtrudedVerticalFin,
   createFeatheredNozzleGroup,
@@ -41,11 +42,15 @@ function createTyphoonTexture(team: TeamId, maxAnisotropy: number): THREE.Canvas
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = team === 'BLUE' ? '#818c98' : '#737c86';
+  // RAF Barley Grey / Camouflage Grey matching reference photo
+  ctx.fillStyle = team === 'BLUE' ? '#a5adb5' : '#8d949c';
   ctx.fillRect(0, 0, 512, 512);
 
-  ctx.strokeStyle = 'rgba(20, 26, 36, 0.24)';
-  ctx.lineWidth = 1.1;
+  // Subtle metallic/matte panel variation
+  ctx.fillStyle = 'rgba(130, 140, 150, 0.22)';
+  ctx.fillRect(0, 0, 512, 180);
+  ctx.strokeStyle = 'rgba(24, 30, 38, 0.22)';
+  ctx.lineWidth = 1.05;
   for (let p = 0; p < 512; p += 32) {
     ctx.beginPath();
     ctx.moveTo(p, 0);
@@ -57,8 +62,8 @@ function createTyphoonTexture(team: TeamId, maxAnisotropy: number): THREE.Canvas
     ctx.stroke();
   }
 
-  ctx.fillStyle = team === 'BLUE' ? '#0284c7' : '#dc2626';
-  ctx.fillRect(0, 488, 512, 12);
+  ctx.fillStyle = team === 'BLUE' ? '#1e40af' : '#b91c1c';
+  ctx.fillRect(0, 492, 512, 10);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -66,27 +71,6 @@ function createTyphoonTexture(team: TeamId, maxAnisotropy: number): THREE.Canvas
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = Math.min(8, maxAnisotropy || 4);
   return tex;
-}
-
-function createMeteorMissileMesh(teamAccent: number): THREE.Group {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.088, 0.088, 3.05, 10).rotateX(Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: 0xe6ecf2, roughness: 0.34, metalness: 0.26 }),
-  );
-  const nose = new THREE.Mesh(
-    new THREE.ConeGeometry(0.088, 0.34, 10).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.2, metalness: 0.8 }),
-  );
-  nose.position.z = -1.68;
-  const finGeo = new THREE.BoxGeometry(0.42, 0.02, 0.28);
-  const finMat = new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.45 });
-  const f1 = new THREE.Mesh(finGeo, finMat);
-  f1.position.z = 1.1;
-  const f2 = f1.clone();
-  f2.rotation.z = Math.PI / 2;
-  g.add(body, nose, f1, f2);
-  return g;
 }
 
 export function createTyphoonModel(
@@ -105,217 +89,311 @@ export function createTyphoonModel(
   const hullTex = track(createTyphoonTexture(team, maxAnisotropy));
 
   const hullMat = track(
-    new THREE.MeshStandardMaterial({ map: hullTex, roughness: 0.42, metalness: 0.38 }),
+    new THREE.MeshStandardMaterial({ map: hullTex, roughness: 0.44, metalness: 0.34 }),
+  );
+  // Signature darker slate vertical tail fin contrast (visible in RAF photo!)
+  const finMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x5c636b, roughness: 0.5, metalness: 0.28 }),
   );
   const radomeMat = track(
-    new THREE.MeshStandardMaterial({ color: 0x3b434d, roughness: 0.38, metalness: 0.3 }),
+    new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.48, metalness: 0.16 }),
   );
   const darkMetalMat = track(
-    new THREE.MeshStandardMaterial({ color: 0x1c222b, roughness: 0.24, metalness: 0.86 }),
+    new THREE.MeshStandardMaterial({ color: 0x1a2028, roughness: 0.24, metalness: 0.86 }),
   );
   const titaniumMat = track(
-    new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.28, metalness: 0.84 }),
+    new THREE.MeshStandardMaterial({ color: 0x6b675e, roughness: 0.28, metalness: 0.86 }),
   );
   const accentMat = track(
-    new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.42, metalness: 0.3 }),
+    new THREE.MeshStandardMaterial({ color: teamAccent, roughness: 0.42, metalness: 0.28 }),
   );
+  const fanTex = createCompressorFanTexture(track);
+  const fanMat = track(new THREE.MeshBasicMaterial({ map: fanTex }));
 
-  // Lofted slender Typhoon fuselage (-Z forward)
+  // 1. Sleek Continuous Straight-Dorsal Typhoon Fuselage (matches crisp side profile photo!)
   const fuseProfile = [
     new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.22, 0.85),
-    new THREE.Vector2(0.46, 2.2),
-    new THREE.Vector2(0.68, 4.2),
-    new THREE.Vector2(0.76, 7.2),
-    new THREE.Vector2(0.74, 11.2),
-    new THREE.Vector2(0.56, 13.6),
-    new THREE.Vector2(0.42, 14.3),
+    new THREE.Vector2(0.14, 0.48),
+    new THREE.Vector2(0.32, 1.3),
+    new THREE.Vector2(0.54, 2.55),
+    new THREE.Vector2(0.68, 4.15),
+    new THREE.Vector2(0.74, 6.2),
+    new THREE.Vector2(0.75, 10.6),
+    new THREE.Vector2(0.66, 13.0),
+    new THREE.Vector2(0.54, 14.15),
   ];
-  const fuseGeo = track(new THREE.LatheGeometry(fuseProfile, 22));
+  const fuseGeo = track(new THREE.LatheGeometry(fuseProfile, 24));
   fuseGeo.rotateX(Math.PI / 2);
-  fuseGeo.translate(0, 0.06, -8.3);
-  fuseGeo.scale(1.12, 0.82, 1.0);
+  fuseGeo.translate(0, 0.08, -8.35);
+  fuseGeo.scale(1.06, 0.9, 1.0);
   fuseGeo.computeVertexNormals();
   const fuseMesh = new THREE.Mesh(fuseGeo, hullMat);
   fuseMesh.castShadow = !isSoftwareGl;
   fuseMesh.receiveShadow = true;
   root.add(fuseMesh);
 
-  const radome = new THREE.Mesh(
-    track(new THREE.ConeGeometry(0.28, 2.05, 16).rotateX(-Math.PI / 2)),
+  // Clean pointed nose cone + tiny PIRATE IRST blister in front of windscreen
+  const radomeCap = new THREE.Mesh(
+    track(new THREE.ConeGeometry(0.28, 1.25, 20).rotateX(-Math.PI / 2)),
     radomeMat,
   );
-  radome.position.set(0, 0.04, -7.6);
-  root.add(radome);
+  radomeCap.scale.set(1.05, 0.88, 1.0);
+  radomeCap.position.set(0, 0.08, -7.75);
+  const irstBlister = new THREE.Mesh(track(new THREE.SphereGeometry(0.085, 10, 8)), darkMetalMat);
+  irstBlister.scale.set(0.85, 0.72, 1.85);
+  irstBlister.position.set(0.18, 0.44, -5.65);
+  root.add(radomeCap, irstBlister);
 
-  // Dorsal spine behind cockpit
-  const spineGeo = track(new THREE.CapsuleGeometry(0.27, 5.4, 6, 12).rotateX(Math.PI / 2));
-  spineGeo.scale(1.0, 0.64, 1.0);
-  const spine = new THREE.Mesh(spineGeo, hullMat);
-  spine.position.set(0, 0.48, 0.7);
-  root.add(spine);
+  // Flat straight dorsal avionics spine deck running smoothly behind canopy to base of tail fin
+  const spineGeo = createExtrudedAirfoil(
+    [
+      [0.0, 2.85],
+      [0.36, 2.45],
+      [0.44, -1.85],
+      [0.34, -4.4],
+      [0.0, -4.75],
+    ],
+    0.22,
+    track,
+    0.04,
+  );
+  const rSpine = new THREE.Mesh(spineGeo, hullMat);
+  rSpine.position.set(0, 0.46, 0.15);
+  const lSpine = rSpine.clone();
+  lSpine.scale.x = -1;
+  root.add(rSpine, lSpine);
 
-  // Signature Eurofighter divided ventral twin-chin intake fairing + fan faces
-  const fanTex = createCompressorFanTexture(track);
-  const fanMat = track(new THREE.MeshBasicMaterial({ map: fanTex }));
-  const chinIntake = new THREE.Mesh(track(new THREE.BoxGeometry(1.32, 0.54, 6.2)), hullMat);
-  chinIntake.position.set(0, -0.42, -0.2);
-  const chinRamp = new THREE.Mesh(track(new THREE.CylinderGeometry(0.42, 0.66, 1.8, 4).rotateY(Math.PI / 4).rotateX(Math.PI / 2)), hullMat);
-  chinRamp.scale.set(1.22, 0.48, 1.0);
-  chinRamp.position.set(0, -0.4, -3.55);
-  const intakeLip = new THREE.Mesh(track(new THREE.BoxGeometry(1.24, 0.44, 0.16)), darkMetalMat);
-  intakeLip.position.set(0, -0.42, -3.32);
-  const splitter = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 0.48, 0.4)), darkMetalMat);
-  splitter.position.set(0, -0.42, -3.26);
-  root.add(chinIntake, chinRamp, intakeLip, splitter);
+  // 2. Signature Divided Ventral Chin Box Intake with Splitter Wall & Diverter Gap
+  const chinBody = new THREE.Mesh(track(new THREE.BoxGeometry(1.18, 0.48, 6.45)), hullMat);
+  chinBody.position.set(0, -0.5, -0.35);
+  chinBody.castShadow = !isSoftwareGl;
+  // Tapered bottom intake scoop ramp under nose
+  const chinScoop = new THREE.Mesh(track(new THREE.BoxGeometry(1.12, 0.36, 1.55)), hullMat);
+  chinScoop.position.set(0, -0.42, -3.55);
+  chinScoop.rotation.x = 0.24;
+  // Dark recessed twin intake cavity faces + central vertical splitter wall
+  const cavity = new THREE.Mesh(track(new THREE.BoxGeometry(1.08, 0.38, 0.18)), darkMetalMat);
+  cavity.position.set(0, -0.5, -3.58);
+  const splitter = new THREE.Mesh(track(new THREE.BoxGeometry(0.06, 0.44, 0.65)), hullMat);
+  splitter.position.set(0, -0.5, -3.45);
+  // Subtle ventral boundary-layer diverter gap strut
+  const diverter = new THREE.Mesh(track(new THREE.BoxGeometry(0.75, 0.14, 0.72)), darkMetalMat);
+  diverter.position.set(0, -0.22, -3.28);
+  root.add(chinBody, chinScoop, cavity, splitter, diverter);
   for (const s of [-1, 1]) {
-    const fan = new THREE.Mesh(track(new THREE.CircleGeometry(0.22, 12)), fanMat);
-    fan.position.set(s * 0.34, -0.42, -3.18);
+    const fan = new THREE.Mesh(track(new THREE.CircleGeometry(0.2, 12)), fanMat);
+    fan.position.set(s * 0.28, -0.5, -3.38);
+    fan.rotation.y = Math.PI;
     root.add(fan);
   }
 
-  // Twin closely-spaced EJ200 exhaust nozzles
+  // 3. Rear Tapered Engine Bay Collar + Twin Closely-Spaced Bronze-Titanium EJ200 Nozzles
+  const rearHousing = new THREE.Mesh(track(new THREE.BoxGeometry(1.36, 0.72, 2.35)), hullMat);
+  rearHousing.position.set(0, 0.04, 4.7);
+  root.add(rearHousing);
+
   const afterburnerCones: THREE.Mesh[] = [];
   const afterburnerCores: THREE.Mesh[] = [];
   const abMat = track(
-    new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false }),
+    new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
   );
   const coreMat = track(
-    new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }),
+    new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
   );
-  const coneGeo = track(new THREE.ConeGeometry(0.37, 3.3, 12).rotateX(Math.PI / 2).translate(0, 0, 1.65));
-  const coreGeo = track(new THREE.ConeGeometry(0.21, 1.8, 10).rotateX(Math.PI / 2).translate(0, 0, 0.9));
+  const coneGeo = track(new THREE.ConeGeometry(0.36, 3.3, 12).rotateX(Math.PI / 2).translate(0, 0, 1.65));
+  const coreGeo = track(new THREE.ConeGeometry(0.2, 1.8, 10).rotateX(Math.PI / 2).translate(0, 0, 0.9));
 
   for (const s of [-1, 1]) {
-    const noz = createFeatheredNozzleGroup(0.39, 0.92, track, darkMetalMat, titaniumMat);
-    noz.position.set(s * 0.38, 0.04, 5.7);
+    const noz = createFeatheredNozzleGroup(0.38, 0.95, track, darkMetalMat, titaniumMat);
+    noz.position.set(s * 0.35, 0.04, 5.82);
     const ab = new THREE.Mesh(coneGeo, abMat);
-    ab.position.set(s * 0.38, 0.04, 6.15);
+    ab.position.set(s * 0.35, 0.04, 6.26);
     const core = new THREE.Mesh(coreGeo, coreMat);
-    core.position.set(s * 0.38, 0.04, 6.15);
+    core.position.set(s * 0.35, 0.04, 6.26);
     root.add(noz, ab, core);
     afterburnerCones.push(ab);
     afterburnerCores.push(core);
   }
 
-  // Flush Framed Bubble Canopy & Pilot
+  // 4. High-Visibility Large Teardrop Bubble Canopy (matches photo side profile!)
   const { canopyMesh, pilotGroup } = addDetailedCockpitAssembly(
     {
       root,
-      center: [0, 0.48, -3.8],
-      length: 2.7,
-      width: 0.78,
-      height: 0.56,
-      style: 'FRAMED',
+      center: [0, 0.56, -4.05],
+      length: 2.95,
+      width: 0.82,
+      height: 0.62,
+      style: 'BUBBLE',
       isSoftwareGl,
     },
     track,
   );
 
-  // Signature Eurofighter nose-mounted foreplane canards (far forward ahead of cockpit!)
+  // 5. Far-Forward Close-Coupled Canards right below the cockpit flank (signature Typhoon profile!)
   const canardGeo = createExtrudedAirfoil(
     [
-      [0, 0.48],
-      [1.48, -0.32],
-      [1.48, -0.8],
-      [0, -0.45],
+      [0.0, 0.55],
+      [1.56, -0.35],
+      [1.56, -0.78],
+      [0.0, -0.38],
     ],
-    0.06,
+    0.055,
     track,
-    0.015,
+    0.014,
   );
-
   const leftCanard = new THREE.Mesh(canardGeo, hullMat);
   leftCanard.scale.x = -1;
-  leftCanard.position.set(-0.42, 0.04, -5.85);
+  leftCanard.position.set(-0.46, 0.02, -5.25);
   const rightCanard = new THREE.Mesh(canardGeo, hullMat);
-  rightCanard.position.set(0.42, 0.04, -5.85);
+  rightCanard.position.set(0.46, 0.02, -5.25);
   root.add(leftCanard, rightCanard);
 
-  // Cropped-delta Typhoon wing + signature wingtip DASS ECM pods
+  // 6. Low-Mounted Cropped-Delta Main Wing + Signature Long Wingtip DASS ECM Pods
   const wingGeo = createExtrudedAirfoil(
     [
-      [0.64, 2.45],
-      [4.95, -1.55],
-      [4.95, -2.55],
-      [0.64, -2.35],
+      [0.62, 2.35],
+      [5.02, -1.55],
+      [5.02, -2.55],
+      [0.62, -2.35],
     ],
     0.11,
     track,
     0.02,
   );
-
   const rightWing = new THREE.Mesh(wingGeo, hullMat);
-  rightWing.position.set(0, -0.05, 1.35);
+  rightWing.position.set(0, -0.22, 1.32);
   rightWing.castShadow = !isSoftwareGl;
   const leftWing = rightWing.clone();
   leftWing.scale.x = -1;
   root.add(leftWing, rightWing);
 
-  // Signature Wingtip DASS pods aligned along wingtip chord
-  const ecmGeo = track(new THREE.CylinderGeometry(0.1, 0.1, 2.25, 10).rotateX(Math.PI / 2));
-  const leftEcm = new THREE.Mesh(ecmGeo, darkMetalMat);
-  leftEcm.position.set(-5.02, -0.05, 3.35);
-  const rightEcm = new THREE.Mesh(ecmGeo, darkMetalMat);
-  rightEcm.position.set(5.02, -0.05, 3.35);
-  root.add(leftEcm, rightEcm);
-  addWingtipNavLights(root, [-5.08, -0.05, 3.5], [5.08, -0.05, 3.5], track, 0.075);
+  // Sleek tapered wingtip Praetorian DASS ECM pods (seen clearly on both tips in photo!)
+  const ecmBodyGeo = track(new THREE.CylinderGeometry(0.11, 0.11, 2.05, 12).rotateX(Math.PI / 2));
+  const ecmNoseGeo = track(new THREE.ConeGeometry(0.11, 0.45, 12).rotateX(-Math.PI / 2));
+  const ecmTailGeo = track(new THREE.ConeGeometry(0.11, 0.45, 12).rotateX(Math.PI / 2));
+  for (const s of [-1, 1]) {
+    const podGrp = new THREE.Group();
+    podGrp.position.set(s * 5.08, -0.18, 3.35);
+    const body = new THREE.Mesh(ecmBodyGeo, hullMat);
+    const nose = new THREE.Mesh(ecmNoseGeo, radomeMat);
+    nose.position.z = -1.25;
+    const tail = new THREE.Mesh(ecmTailGeo, radomeMat);
+    tail.position.z = 1.25;
+    podGrp.add(body, nose, tail);
+    root.add(podGrp);
+  }
+  addWingtipNavLights(root, [-5.14, -0.18, 3.5], [5.14, -0.18, 3.5], track, 0.068);
 
-  // Elevons flush on trailing edge
-  const elevonGeo = track(new THREE.BoxGeometry(2.9, 0.07, 0.54));
+  // Flush trailing-edge elevons aligned cleanly along delta TE
+  const elevonGeo = track(new THREE.BoxGeometry(2.95, 0.065, 0.48));
   const leftElevon = new THREE.Mesh(elevonGeo, hullMat);
-  leftElevon.position.set(-2.75, -0.05, 3.8);
+  leftElevon.position.set(-2.75, -0.19, 3.72);
   const rightElevon = new THREE.Mesh(elevonGeo, hullMat);
-  rightElevon.position.set(2.75, -0.05, 3.8);
+  rightElevon.position.set(2.75, -0.19, 3.72);
   root.add(leftElevon, rightElevon);
 
-  // Tall swept single tail fin with top DASS sensor fairing & rudder
+  // 7. Tall Swept Single Vertical Tail (darker contrast grey!) + Dorsal Root ECM Pod + Swept Rudder
   const finGeo = createExtrudedVerticalFin(
     [
-      [0, 0],
-      [2.4, 0],
-      [3.05, 2.4],
-      [2.02, 2.4],
-      [0.24, 0.35],
+      [0.0, 0.0],
+      [2.38, 0.0],
+      [3.32, 2.38],
+      [2.28, 2.38],
+      [0.24, 0.3],
     ],
-    0.09,
+    0.095,
     track,
-    0.02,
+    0.018,
   );
-  const finMesh = new THREE.Mesh(finGeo, hullMat);
-  finMesh.position.set(0, 0.44, 2.25);
+  const finMesh = new THREE.Mesh(finGeo, finMat);
+  finMesh.position.set(0, 0.56, 2.28);
   finMesh.castShadow = !isSoftwareGl;
 
-  const finPod = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 0.24, 1.08)), accentMat);
-  finPod.position.set(0, 2.84, 4.78);
-  const rudder = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 1.68, 0.46)), hullMat);
-  rudder.position.set(0, 1.56, 5.02);
-  root.add(finMesh, finPod, rudder);
+  // Signature horizontal ECM pod bullet fairing sitting at base of vertical tail leading edge (matches photo!)
+  const basePod = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.11, 0.14, 1.85, 10).rotateX(Math.PI / 2)),
+    hullMat,
+  );
+  basePod.position.set(0, 0.72, 3.65);
 
-  // Semi-recessed Meteor + Underwing Missiles
+  // Small horizontal top tip fairing on vertical fin peak
+  const finPod = new THREE.Mesh(track(new THREE.BoxGeometry(0.13, 0.18, 1.05)), finMat);
+  finPod.position.set(0, 2.94, 5.18);
+  const finBand = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 0.12, 0.72)), accentMat);
+  finBand.position.set(0, 2.74, 4.95);
+
+  // Swept rudder matching vertical tail trailing edge slope!
+  const rudderGeo = createExtrudedVerticalFin(
+    [
+      [0.0, 0.0],
+      [0.42, 0.0],
+      [1.06, 1.62],
+      [0.64, 1.62],
+    ],
+    0.072,
+    track,
+    0.012,
+  );
+  const rudder = new THREE.Mesh(rudderGeo, finMat);
+  rudder.position.set(0, 0.88, 4.62);
+  root.add(finMesh, basePod, finPod, finBand, rudder);
+
+  // 8. Centerline Drop Fuel Tank (prominent belly silhouette in photo!)
+  const tankBody = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.28, 0.28, 2.9, 12).rotateX(Math.PI / 2)),
+    hullMat,
+  );
+  const tankNose = new THREE.Mesh(
+    track(new THREE.ConeGeometry(0.28, 0.88, 12).rotateX(-Math.PI / 2)),
+    hullMat,
+  );
+  tankNose.position.z = -1.89;
+  const tankTail = new THREE.Mesh(
+    track(new THREE.ConeGeometry(0.28, 0.78, 12).rotateX(Math.PI / 2)),
+    hullMat,
+  );
+  tankTail.position.z = 1.84;
+  const cTank = new THREE.Group();
+  cTank.position.set(0, -0.96, 0.55);
+  cTank.add(tankBody, tankNose, tankTail);
+  root.add(cTank);
+
+  // 9. Semi-Recessed Meteor + Underwing IRIS-T/AMRAAM Missiles
   const missileMeshes: THREE.Group[] = [];
-  const mounts: Array<[number, number, number]> = [
-    [-0.78, -0.72, 0.65],
-    [0.78, -0.72, 0.65],
-    [-2.25, -0.24, 1.75],
-    [2.25, -0.24, 1.75],
-    [-3.45, -0.24, 2.45],
-    [3.45, -0.24, 2.45],
+  const mounts: Array<[number, number, number, boolean]> = [
+    [-0.78, -0.78, 0.55, true],
+    [0.78, -0.78, 0.55, true],
+    [-2.25, -0.4, 1.68, true],
+    [2.25, -0.4, 1.68, true],
+    [-3.48, -0.4, 2.38, false],
+    [3.48, -0.4, 2.38, false],
   ];
-  for (const [mx, my, mz] of mounts) {
-    const m = createMeteorMissileMesh(teamAccent);
+  for (const [mx, my, mz, isLong] of mounts) {
+    const m = createDetailedMissileMesh(isLong, team, track);
     m.position.set(mx, my, mz);
     root.add(m);
     missileMeshes.push(m);
   }
 
-  // Underwing Paveway IV / Storm Shadow Ordnance
+  // 10. Underwing Paveway IV / Storm Shadow Ordnance
   const bombMeshes: THREE.Group[] = [];
   const bombMounts: Array<[number, number, number]> = [
-    [-1.65, -0.32, 1.35],
-    [1.65, -0.32, 1.35],
-    [-2.85, -0.32, 2.05],
-    [2.85, -0.32, 2.05],
+    [-1.65, -0.46, 1.28],
+    [1.65, -0.46, 1.28],
+    [-2.85, -0.46, 1.98],
+    [2.85, -0.46, 1.98],
   ];
   for (const [bx, by, bz] of bombMounts) {
     const b = createDetailedBombMesh('GBU', team, track);
@@ -324,13 +402,13 @@ export function createTyphoonModel(
     bombMeshes.push(b);
   }
 
-  // Retractable Tricycle Gear
+  // 11. Retractable Tricycle Landing Gear
   const gearGroup = new THREE.Group();
   const strutMat = track(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.72 }));
   const tireMat = track(new THREE.MeshStandardMaterial({ color: 0x161a1f, roughness: 0.86 }));
 
   const noseGearPivot = new THREE.Group();
-  noseGearPivot.position.set(0, -0.58, -4.3);
+  noseGearPivot.position.set(0, -0.68, -4.3);
   const noseStrut = new THREE.Mesh(track(new THREE.CylinderGeometry(0.06, 0.05, 0.88, 8)), strutMat);
   noseStrut.position.y = -0.44;
   const noseWheel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.22, 0.22, 0.18, 12).rotateZ(Math.PI / 2)), tireMat);
@@ -338,7 +416,7 @@ export function createTyphoonModel(
   noseGearPivot.add(noseStrut, noseWheel);
 
   const leftMainGearPivot = new THREE.Group();
-  leftMainGearPivot.position.set(-1.35, -0.28, 1.35);
+  leftMainGearPivot.position.set(-1.35, -0.34, 1.35);
   const lmStrut = new THREE.Mesh(track(new THREE.CylinderGeometry(0.08, 0.07, 1.02, 8)), strutMat);
   lmStrut.position.y = -0.51;
   const lmWheel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.32, 0.32, 0.24, 14).rotateZ(Math.PI / 2)), tireMat);
@@ -346,7 +424,7 @@ export function createTyphoonModel(
   leftMainGearPivot.add(lmStrut, lmWheel);
 
   const rightMainGearPivot = new THREE.Group();
-  rightMainGearPivot.position.set(1.35, -0.28, 1.35);
+  rightMainGearPivot.position.set(1.35, -0.34, 1.35);
   const rmStrut = lmStrut.clone();
   const rmWheel = lmWheel.clone();
   rmWheel.position.x = 0.08;
@@ -372,11 +450,11 @@ export function createTyphoonModel(
     rightMainGearPivot,
     missileMeshes,
     bombMeshes,
-    leftWingtipLocal: new THREE.Vector3(-5.08, -0.05, 3.5),
-    rightWingtipLocal: new THREE.Vector3(5.08, -0.05, 3.5),
-    muzzleLocal: new THREE.Vector3(0.75, -0.1, -2.2),
-    exhaustLocal: new THREE.Vector3(0, 0.04, 6.25),
-    cockpitEyeLocal: new THREE.Vector3(0, 0.9, -3.85),
+    leftWingtipLocal: new THREE.Vector3(-5.14, -0.18, 3.5),
+    rightWingtipLocal: new THREE.Vector3(5.14, -0.18, 3.5),
+    muzzleLocal: new THREE.Vector3(0.75, -0.12, -2.2),
+    exhaustLocal: new THREE.Vector3(0, 0.04, 6.32),
+    cockpitEyeLocal: new THREE.Vector3(0, 1.02, -4.1),
     dispose: () => {
       for (const d of disposables) d.dispose();
     },
@@ -410,15 +488,15 @@ export function updateTyphoonRigAnimation(
   if (rig.gearGroup.visible) {
     const tuckScale = THREE.MathUtils.clamp(g * 1.45, 0.22, 1);
     rig.noseGearPivot.rotation.x = -retract * 1.48;
-    rig.noseGearPivot.position.y = -0.58 + retract * 0.28;
+    rig.noseGearPivot.position.y = -0.68 + retract * 0.28;
     rig.noseGearPivot.scale.setScalar(tuckScale);
 
     rig.leftMainGearPivot.rotation.z = retract * 1.42;
-    rig.leftMainGearPivot.position.y = -0.28 + retract * 0.24;
+    rig.leftMainGearPivot.position.y = -0.34 + retract * 0.24;
     rig.leftMainGearPivot.scale.setScalar(tuckScale);
 
     rig.rightMainGearPivot.rotation.z = -retract * 1.42;
-    rig.rightMainGearPivot.position.y = -0.28 + retract * 0.24;
+    rig.rightMainGearPivot.position.y = -0.34 + retract * 0.24;
     rig.rightMainGearPivot.scale.setScalar(tuckScale);
   }
 
