@@ -2,7 +2,7 @@ import type { MissileSeekerKind, RwrWarningKind, TeamId } from './protocol';
 
 export type RadarFcrMode = 'TWS' | 'RWS' | 'STT' | 'GMT';
 
-export const RADAR_SCALE_STEPS_KM = [4, 8, 14, 24] as const;
+export const RADAR_SCALE_STEPS_KM = [6, 12, 20, 36] as const;
 
 export const RADAR_TRACK_MEMORY_SEC = 1.85;
 

@@ -51,13 +51,26 @@ import {
   type AircraftModConfig,
 } from '../shared/aircraftMods';
 import { createUnifiedAircraftRig, type UnifiedAirRig } from '../game/aircraftModels';
+import {
+  ALL_BOMB_LIST,
+  ALL_CANNON_LIST,
+  ALL_MISSILE_LIST,
+} from '../shared/weaponStats';
+import {
+  EquippedWeaponDamageSummary,
+  WeaponStatsCatalogPanel,
+} from './WeaponStatsPanel';
 
 const HEAVY_PREVIEW_UNITS = new Set<UnitType>([
   'B52',
   'B2',
+  'B21',
   'B1B',
+  'B36',
   'TU160',
   'AC130',
+  'C17',
+  'C130',
   'E3',
   'KC135',
 ]);
@@ -69,43 +82,14 @@ interface Props {
   onApplySortieMod?: (mod: AircraftModConfig) => void;
 }
 
-const CANNON_OPTIONS: Array<{ id: CannonWeaponName; label: string; desc: string }> = [
-  { id: 'CANNON', label: 'M61A1/A2 20mm 발칸', desc: '분당 6,000발 · 6열 개틀링 고속 기관포 (F-22, F-15, F-16, F-14, F/A-18)' },
-  { id: 'GSH-30-1', label: 'GSh-30-1 30mm', desc: '단열 30mm 중기관포 · 치명적 단발 위력 (Su-57, Su-27, Su-34, Su-35, MiG-29)' },
-  { id: 'GAU-8', label: 'GAU-8/A 30mm 어벤저', desc: '분당 3,900발 · 열화우라늄 대전차 중기관포 (A-10C 썬더볼트)' },
-  { id: 'GAU-12', label: 'GAU-12 25mm 이퀄라이저', desc: '5열 25mm 고화력 개틀링 (AV-8B 해리어)' },
-  { id: 'BK-27', label: 'BK-27 27mm 마우저', desc: '리볼버 캐논 · 고속 탄막 (타이푼, 그리펜, 토네이도)' },
-  { id: 'DEFA-554', label: 'DEFA 554 30mm', desc: '프랑스 제식 30mm 리볼버 기관포 (미라주 2000, 라팔)' },
-  { id: 'GSH-6-23', label: 'GSh-6-23M 23mm 6열', desc: '분당 10,000발 극초음속 요격용 로터리 기관포 (MiG-31, Su-24)' },
-];
-
-const IR_MISSILE_OPTIONS: Array<{ id: MissileKind; label: string; desc: string }> = [
-  { id: 'AIM-9X', label: 'AIM-9X 사이드와인더', desc: '열영상 IIR 탐색기 · 고오프보어사이트 TVC 독파이트 미사일' },
-  { id: 'R-73', label: 'R-73 아처 (Archer)', desc: '추력편향 고기동 헬멧조준 단거리 열추적 미사일' },
-  { id: 'IRIS-T', label: 'IRIS-T 단거리 미사일', desc: '유럽형 고기동 적외선 공대공 미사일 (타이푼, 그리펜)' },
-  { id: 'MAGIC-2', label: 'R.550 매직 2', desc: '전방향 적외선 유도 단거리 근접전 미사일 (라팔, 미라주)' },
-];
-
-const RADAR_MISSILE_OPTIONS: Array<{ id: MissileKind | 'NONE'; label: string; desc: string }> = [
-  { id: 'AIM-120', label: 'AIM-120D 암람 (AMRAAM)', desc: '능동레이더 호밍(ARH) 160km BVR 미사일' },
-  { id: 'R-77-1', label: 'R-77-1 아더 (Adder)', desc: '격자익 제어 고기동 능동 BVR 공대공 미사일' },
-  { id: 'METEOR', label: '미티어 (Meteor)', desc: '램제트 가변추진 200km+ 극장거리 공대공 미사일 (타이푼, 라팔, KF-21)' },
-  { id: 'AIM-54', label: 'AIM-54C 피닉스 (Phoenix)', desc: '마하 5.0 극초음속 190km 장거리 함대 방공 미사일 (F-14)' },
-  { id: 'R-37M', label: 'R-37M 악스헤드 (Axehead)', desc: '마하 6.0 극초음속 300km 초대형 장거리 요격 미사일 (MiG-31, Su-57, Su-35)' },
-  { id: 'NONE', label: '미탑재 (None)', desc: '레이더 유도 미사일 미장착' },
-];
-
-const BOMB_OPTIONS: Array<{ id: BombKind | 'NONE'; label: string; desc: string }> = [
-  { id: 'MK-82', label: 'Mk.82 500lb 스네이크아이', desc: '고저항 감속핀 자유낙하 범용 폭탄 (밀집 지상군 융단폭격)' },
-  { id: 'FAB-250', label: 'FAB-250 고폭 폭탄', desc: '대량 탑재 가능 자유낙하 고폭 폭탄 (Su-24, Su-34)' },
-  { id: 'GBU-12', label: 'GBU-12 페이브웨이 II', desc: '레이저 유도 정밀폭탄 (F-117A, 벙커/레이더 정밀타격)' },
-  { id: 'JDAM', label: 'GBU-31 JDAM 유도폭탄', desc: 'GPS/INS 전천후 정밀유도폭탄 (F-22, F-15, F/A-18)' },
-  { id: 'KAB-500', label: 'KAB-500 정밀유도폭탄', desc: 'TV/레이저 유도 500kg 정밀폭탄 (Su-57, Su-34, Su-24)' },
-  { id: 'AGM-86', label: 'AGM-86C ALCM 순항미사일', desc: '터보팬 엔진 탑재 스탠드오프 장거리 공중발사 순항미사일 (B-52H)' },
-  { id: 'KH-31', label: 'Kh-31P/A 크립톤 (Krypton)', desc: '마하 3.5 램제트 초음속 대함·대레이더 미사일 (Su-34, Su-24, Su-30)' },
-  { id: 'TAURUS', label: '타우루스 KEPD 350', desc: '스텔스 장거리 공대지 순항미사일 500km 사거리 (F-15K, KF-21, 토네이도)' },
-  { id: 'NONE', label: '미탑재 (None)', desc: '공대지 무장 미장착' },
-];
+const CANNON_OPTIONS = ALL_CANNON_LIST;
+const IR_MISSILE_OPTIONS = ALL_MISSILE_LIST.filter(
+  (m) => m.category === 'IR' || m.category === 'SAM_SHORAD',
+);
+const RADAR_MISSILE_OPTIONS = ALL_MISSILE_LIST.filter(
+  (m) => m.category === 'BVR' || m.category === 'SAM_LONG',
+);
+const BOMB_OPTIONS = ALL_BOMB_LIST;
 
 export const AircraftModdingModal: React.FC<Props> = ({
   initialUnitType = 'F15C',
@@ -116,7 +100,7 @@ export const AircraftModdingModal: React.FC<Props> = ({
   const [selectedUnit, setSelectedUnit] = useState<UnitType>(initialUnitType);
   const [selectedClassTab, setSelectedClassTab] = useState<AircraftClassId | 'ALL'>('ALL');
   const [previewTeam, setPreviewTeam] = useState<TeamId>(team);
-  const [activeTab, setActiveTab] = useState<'FLIGHT' | 'WEAPONS' | 'AVIONICS'>('FLIGHT');
+  const [activeTab, setActiveTab] = useState<'FLIGHT' | 'WEAPONS' | 'STATS' | 'AVIONICS'>('FLIGHT');
 
   // Mod config & pilot economy state
   const [credits, setCredits] = useState<number>(() => getPilotCredits());
@@ -516,10 +500,11 @@ export const AircraftModdingModal: React.FC<Props> = ({
   const defaultFlight = useMemo(() => getAircraftFlightSpecs(selectedUnit), [selectedUnit]);
   const isSwingWing = Boolean(defaultFlight.swingWing);
 
-  // Filtered aircraft list
+  // Filtered aircraft list (includes AA_VEHICLE when ALL or GROUND_AA is selected)
   const filteredAircraft = useMemo(() => {
-    if (selectedClassTab === 'ALL') return FLYABLE_AIRCRAFT;
-    return FLYABLE_AIRCRAFT.filter(
+    const allUnits: UnitType[] = [...FLYABLE_AIRCRAFT, 'AA_VEHICLE'];
+    if (selectedClassTab === 'ALL') return allUnits;
+    return allUnits.filter(
       (u) => getAircraftFlightSpecs(u).aircraftClass === selectedClassTab,
     );
   }, [selectedClassTab]);
@@ -730,7 +715,7 @@ export const AircraftModdingModal: React.FC<Props> = ({
             >
               전체 기체
             </button>
-            {ALL_AIRCRAFT_CLASSES.filter((c) => c !== 'GROUND_AA').map((cls) => (
+            {ALL_AIRCRAFT_CLASSES.map((cls) => (
               <button
                 key={cls}
                 type="button"
@@ -810,42 +795,54 @@ export const AircraftModdingModal: React.FC<Props> = ({
         </div>
 
         {/* Parameter Category Tabs */}
-        <div className="flex border-b border-cyan-900/40 bg-[#091420] shrink-0 text-xs font-bold">
+        <div className="flex border-b border-cyan-900/40 bg-[#091420] shrink-0 text-[11px] font-bold">
           <button
             type="button"
             onClick={() => setActiveTab('FLIGHT')}
-            className={`flex-1 py-2 text-center border-b-2 transition-colors flex items-center justify-center gap-1.5 ${
+            className={`flex-1 py-2 text-center border-b-2 transition-colors flex items-center justify-center gap-1 cursor-pointer ${
               activeTab === 'FLIGHT'
                 ? 'border-cyan-400 text-cyan-300 bg-cyan-950/30'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
             <Gauge className="w-3.5 h-3.5" />
-            비행 & 엔진 성능
+            비행/엔진
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('WEAPONS')}
-            className={`flex-1 py-2 text-center border-b-2 transition-colors flex items-center justify-center gap-1.5 ${
+            className={`flex-1 py-2 text-center border-b-2 transition-colors flex items-center justify-center gap-1 cursor-pointer ${
               activeTab === 'WEAPONS'
                 ? 'border-cyan-400 text-cyan-300 bg-cyan-950/30'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
             <Crosshair className="w-3.5 h-3.5" />
-            무장 및 탄약 탑재
+            무장/데미지
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('STATS')}
+            className={`flex-1 py-2 text-center border-b-2 transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+              activeTab === 'STATS'
+                ? 'border-amber-400 text-amber-300 bg-amber-950/25'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            무장 도감
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('AVIONICS')}
-            className={`flex-1 py-2 text-center border-b-2 transition-colors flex items-center justify-center gap-1.5 ${
+            className={`flex-1 py-2 text-center border-b-2 transition-colors flex items-center justify-center gap-1 cursor-pointer ${
               activeTab === 'AVIONICS'
                 ? 'border-cyan-400 text-cyan-300 bg-cyan-950/30'
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
             <Radio className="w-3.5 h-3.5" />
-            레이더 & 스텔스 & 연료
+            레이더/연료
           </button>
         </div>
 
@@ -1121,29 +1118,39 @@ export const AircraftModdingModal: React.FC<Props> = ({
           {/* TAB 2: WEAPONS & PAYLOAD */}
           {activeTab === 'WEAPONS' && (
             <div className="space-y-4">
-              {/* Cannon Model & Ammo */}
+              <EquippedWeaponDamageSummary modConfig={modConfig} />
+
+              {/* Cannon & AA Gun Model & Ammo */}
               <div className="bg-[#0c1826] border border-cyan-900/40 rounded-lg p-3 space-y-3">
                 <div className="text-cyan-400 font-bold flex items-center gap-1.5 border-b border-cyan-900/30 pb-1.5">
                   <Crosshair className="w-4 h-4 text-cyan-400" />
-                  주무장 기관포 및 탄약수 (Main Cannon & Ammo)
+                  주무장 기관포 / 대공포 ({CANNON_OPTIONS.length}종)
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-slate-400 block">기관포 모델 선택</label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-56 overflow-y-auto pr-1">
                     {CANNON_OPTIONS.map((opt) => (
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => setModConfig({ ...modConfig, cannonWeapon: opt.id })}
-                        className={`p-2 rounded border text-left transition-colors ${
+                        onClick={() => setModConfig({ ...modConfig, cannonWeapon: opt.id as CannonWeaponName })}
+                        className={`p-2 rounded border text-left transition-colors cursor-pointer ${
                           modConfig.cannonWeapon === opt.id
-                            ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
+                            ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
                             : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:border-slate-700'
                         }`}
                       >
-                        <div className="font-bold text-xs">{opt.label}</div>
-                        <div className="text-[10px] text-slate-400 truncate">{opt.desc}</div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-bold text-[11px] truncate">{opt.labelKo}</span>
+                          <span className="text-[9px] px-1 rounded bg-slate-950/70 text-amber-300 shrink-0">
+                            {opt.category === 'AA' ? '대공' : opt.category === 'DUAL' ? '다목적' : '항공'}
+                          </span>
+                        </div>
+                        <div className="text-[9.5px] text-slate-300 mt-0.5 tabular-nums">
+                          대공 <b className="text-amber-300">{opt.playerDamage}</b> · 지갑{' '}
+                          <b className="text-emerald-300">{opt.vehicleDamage}</b> · 시설{' '}
+                          <b className="text-rose-300">{opt.facilityDamage}</b> · {opt.muzzleVelocity}m/s
+                        </div>
                       </button>
                     ))}
                   </div>
@@ -1166,29 +1173,39 @@ export const AircraftModdingModal: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Air-to-Air Missiles */}
+              {/* Air-to-Air & Surface-to-Air Missiles */}
               <div className="bg-[#0c1826] border border-cyan-900/40 rounded-lg p-3 space-y-3">
                 <div className="text-cyan-400 font-bold flex items-center gap-1.5 border-b border-cyan-900/30 pb-1.5">
                   <Flame className="w-4 h-4 text-cyan-400" />
-                  공대공 미사일 (IR Heat & Radar BVR Missiles)
+                  미사일 무장 (IR · BVR · 지대공 SAM)
                 </div>
 
                 <div className="space-y-3">
                   <div>
-                    <label className="text-slate-400 block mb-1.5">단거리 열추적 미사일 (IR Dogfight)</label>
-                    <div className="grid grid-cols-3 gap-1.5 mb-2">
+                    <label className="text-slate-400 block mb-1.5">
+                      단거리 열추적 / 근거리 SAM ({IR_MISSILE_OPTIONS.length}종)
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5 mb-2 max-h-48 overflow-y-auto pr-1">
                       {IR_MISSILE_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => setModConfig({ ...modConfig, irMissileKind: opt.id })}
-                          className={`p-1.5 rounded border text-center transition-colors ${
+                          onClick={() => setModConfig({ ...modConfig, irMissileKind: opt.id as MissileKind })}
+                          className={`p-1.5 rounded border text-left transition-colors cursor-pointer ${
                             modConfig.irMissileKind === opt.id
-                              ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200 font-bold'
-                              : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                              ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                              : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:text-white'
                           }`}
                         >
-                          {opt.label}
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-bold text-[10.5px] truncate">{opt.labelKo}</span>
+                            <span className="text-[8.5px] text-amber-300 shrink-0">
+                              {opt.category === 'SAM_SHORAD' ? 'SAM' : 'IR'}
+                            </span>
+                          </div>
+                          <div className="text-[9px] text-slate-400 tabular-nums">
+                            피해 <b className="text-rose-300">{opt.damage}</b> · 속도 {opt.maxSpeed} · {opt.rangeKmLabel}
+                          </div>
                         </button>
                       ))}
                     </div>
@@ -1197,7 +1214,7 @@ export const AircraftModdingModal: React.FC<Props> = ({
                       <input
                         type="range"
                         min="0"
-                        max="8"
+                        max="12"
                         step="1"
                         value={modConfig.maxIrMissiles}
                         onChange={(e) => setModConfig({ ...modConfig, maxIrMissiles: parseInt(e.target.value, 10) })}
@@ -1208,8 +1225,28 @@ export const AircraftModdingModal: React.FC<Props> = ({
                   </div>
 
                   <div className="pt-2 border-t border-cyan-900/30">
-                    <label className="text-slate-400 block mb-1.5">중·장거리 레이더 유도 미사일 (BVR Radar)</label>
-                    <div className="grid grid-cols-3 gap-1.5 mb-2">
+                    <label className="text-slate-400 block mb-1.5">
+                      중·장거리 레이더 BVR / 장거리 SAM ({RADAR_MISSILE_OPTIONS.length}종)
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5 mb-2 max-h-52 overflow-y-auto pr-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setModConfig({
+                            ...modConfig,
+                            radarMissileKind: null,
+                            maxRadarMissiles: 0,
+                          })
+                        }
+                        className={`p-1.5 rounded border text-left transition-colors cursor-pointer ${
+                          !modConfig.radarMissileKind
+                            ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100 font-bold'
+                            : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <div className="text-[10.5px]">미탑재 (None)</div>
+                        <div className="text-[9px] text-slate-500">레이더 미사일 미장착</div>
+                      </button>
                       {RADAR_MISSILE_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}
@@ -1217,18 +1254,25 @@ export const AircraftModdingModal: React.FC<Props> = ({
                           onClick={() =>
                             setModConfig({
                               ...modConfig,
-                              radarMissileKind: opt.id === 'NONE' ? null : (opt.id as MissileKind),
-                              maxRadarMissiles: opt.id === 'NONE' ? 0 : Math.max(modConfig.maxRadarMissiles, 2),
+                              radarMissileKind: opt.id as MissileKind,
+                              maxRadarMissiles: Math.max(modConfig.maxRadarMissiles, 2),
                             })
                           }
-                          className={`p-1.5 rounded border text-center transition-colors truncate ${
-                            (opt.id === 'NONE' && !modConfig.radarMissileKind) ||
+                          className={`p-1.5 rounded border text-left transition-colors cursor-pointer ${
                             modConfig.radarMissileKind === opt.id
-                              ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200 font-bold'
-                              : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                              ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                              : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:text-white'
                           }`}
                         >
-                          {opt.label}
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-bold text-[10.5px] truncate">{opt.labelKo}</span>
+                            <span className="text-[8.5px] text-rose-300 shrink-0">
+                              {opt.category === 'SAM_LONG' ? 'SAM' : 'BVR'}
+                            </span>
+                          </div>
+                          <div className="text-[9px] text-slate-400 tabular-nums">
+                            피해 <b className="text-rose-300">{opt.damage}</b> · 속도 {opt.maxSpeed} · {opt.rangeKmLabel}
+                          </div>
                         </button>
                       ))}
                     </div>
@@ -1238,7 +1282,7 @@ export const AircraftModdingModal: React.FC<Props> = ({
                         <input
                           type="range"
                           min="0"
-                          max="10"
+                          max="12"
                           step="1"
                           value={modConfig.maxRadarMissiles}
                           onChange={(e) =>
@@ -1253,15 +1297,33 @@ export const AircraftModdingModal: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Air-to-Ground Bombs & Standoff */}
+              {/* Air-to-Ground Bombs, ATGMs, Rockets & Cruise */}
               <div className="bg-[#0c1826] border border-cyan-900/40 rounded-lg p-3 space-y-3">
                 <div className="text-cyan-400 font-bold flex items-center gap-1.5 border-b border-cyan-900/30 pb-1.5">
                   <Shield className="w-4 h-4 text-cyan-400" />
-                  공대지 폭탄 & 순항미사일 (Bombs & Standoff Cruise)
+                  공대지 폭탄 · ATGM · 로켓 · 순항미사일 ({BOMB_OPTIONS.length}종)
                 </div>
 
                 <div className="space-y-3">
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5 max-h-60 overflow-y-auto pr-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setModConfig({
+                          ...modConfig,
+                          bombKind: null,
+                          maxBombs: 0,
+                        })
+                      }
+                      className={`p-1.5 rounded border text-left transition-colors cursor-pointer ${
+                        !modConfig.bombKind
+                          ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100 font-bold'
+                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <div className="text-[10.5px]">미탑재 (None)</div>
+                      <div className="text-[9px] text-slate-500">공대지 무장 미장착</div>
+                    </button>
                     {BOMB_OPTIONS.map((opt) => (
                       <button
                         key={opt.id}
@@ -1269,17 +1331,24 @@ export const AircraftModdingModal: React.FC<Props> = ({
                         onClick={() =>
                           setModConfig({
                             ...modConfig,
-                            bombKind: opt.id === 'NONE' ? null : (opt.id as BombKind),
-                            maxBombs: opt.id === 'NONE' ? 0 : Math.max(modConfig.maxBombs, 4),
+                            bombKind: opt.id as BombKind,
+                            maxBombs: Math.max(modConfig.maxBombs, 4),
                           })
                         }
-                        className={`p-1.5 rounded border text-left transition-colors truncate ${
-                          (opt.id === 'NONE' && !modConfig.bombKind) || modConfig.bombKind === opt.id
-                            ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200 font-bold'
-                            : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                        className={`p-1.5 rounded border text-left transition-colors cursor-pointer ${
+                          modConfig.bombKind === opt.id
+                            ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                            : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:text-white'
                         }`}
                       >
-                        <div className="text-xs">{opt.label}</div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-bold text-[10.5px] truncate">{opt.labelKo}</span>
+                          <span className="text-[8.5px] text-emerald-300 shrink-0">{opt.category}</span>
+                        </div>
+                        <div className="text-[9px] text-slate-400 tabular-nums">
+                          시설 <b className="text-rose-300">{opt.facilityDamage}</b> · 지갑{' '}
+                          <b className="text-emerald-300">{opt.vehicleDamage}</b> · 폭발 {opt.blastRadius}m
+                        </div>
                       </button>
                     ))}
                   </div>
@@ -1346,7 +1415,17 @@ export const AircraftModdingModal: React.FC<Props> = ({
             </div>
           )}
 
-          {/* TAB 3: AVIONICS, STEALTH & FUEL */}
+          {/* TAB 3: FULL WEAPON STATS CATALOG */}
+          {activeTab === 'STATS' && (
+            <WeaponStatsCatalogPanel
+              selectedCannon={modConfig.cannonWeapon}
+              selectedIr={modConfig.irMissileKind}
+              selectedRadar={modConfig.radarMissileKind}
+              selectedBomb={modConfig.bombKind}
+            />
+          )}
+
+          {/* TAB 4: AVIONICS, STEALTH & FUEL */}
           {activeTab === 'AVIONICS' && (
             <div className="space-y-4">
               <div className="bg-[#0c1826] border border-cyan-900/40 rounded-lg p-3 space-y-3">

@@ -11,10 +11,14 @@ import {
   createInitialFacilities,
   createInitialSectors,
   getAircraftFlightSpecs,
+  getBombStats,
+  getCannonStats,
+  getCannonStatsByProjectileKind,
   getEffectiveLoadoutPreset,
   getGameModeMeta,
   getLoadoutPreset,
   getMapRunways,
+  getMissileStats,
   isOverRunway,
   terrainHeightAt,
   type AiDifficulty,
@@ -1290,44 +1294,53 @@ function updateFacilityDefenses(
     z: target.pos.z + target.vel.z * leadT - fac.z,
   };
 
-  if (fac.aiFireCooldown <= 0 && bestDist < 1550) {
-    fac.aiFireCooldown = fac.kind === 'CARRIER' ? 0.22 : 0.34;
+  if (fac.aiFireCooldown <= 0 && bestDist < (fac.kind === 'CARRIER' ? 2100 : 1850)) {
+    const gunId = fac.kind === 'CARRIER' ? 'AK630_30MM' : fac.kind === 'FLEET' ? 'BOFORS_40MM' : 'FLAK_35MM';
+    const gs = getCannonStats(gunId);
+    fac.aiFireCooldown = fac.kind === 'CARRIER' ? 0.16 : fac.kind === 'FLEET' ? 0.34 : 0.28;
     const dir = vecNorm({
-      x: aim.x + (Math.random() - 0.5) * 48,
-      y: aim.y + (Math.random() - 0.5) * 48,
-      z: aim.z + (Math.random() - 0.5) * 48,
+      x: aim.x + (Math.random() - 0.5) * 44,
+      y: aim.y + (Math.random() - 0.5) * 44,
+      z: aim.z + (Math.random() - 0.5) * 44,
     });
     room.projectiles.push({
       id: uid('flk'),
       ownerId: fac.id,
       team: fac.team,
-      kind: 'FLAK',
+      kind: gs.projectileKind,
       pos: { x: fac.x + dir.x * 12, y: fac.y + 14 + dir.y * 12, z: fac.z + dir.z * 12 },
-      vel: { x: dir.x * 710, y: dir.y * 710, z: dir.z * 710 },
-      ttl: 2.1,
+      vel: { x: dir.x * gs.muzzleVelocity, y: dir.y * gs.muzzleVelocity, z: dir.z * gs.muzzleVelocity },
+      ttl: gs.ttl,
     });
   }
 
   if (fac.aiMissileCooldown <= 0 && !target.stealthLowAlt && bestDist > 480) {
-    fac.aiMissileCooldown = fac.kind === 'CARRIER' ? 11 : 15;
+    const samKind: MissileKind =
+      fac.kind === 'CARRIER'
+        ? 'SM-6'
+        : fac.kind === 'FLEET'
+          ? 'PATRIOT-PAC3'
+          : 'S-400';
+    const bal = getMissileBallistics(samKind, 'RADAR');
+    fac.aiMissileCooldown = fac.kind === 'CARRIER' ? 10 : 14;
     const dir = vecNorm(aim);
     room.missiles.push({
       id: uid('sam'),
       ownerId: fac.id,
       team: fac.team,
-      kind: 'SAM',
+      kind: samKind,
       seeker: 'RADAR',
       targetId: target.id,
       pos: { x: fac.x, y: fac.y + 16, z: fac.z },
       quat: quatFromForwardAndUp(dir),
-      vel: { x: dir.x * 360, y: dir.y * 360, z: dir.z * 360 },
-      speed: 360,
-      maxSpeed: 540,
-      maxTurnRate: 3.2,
-      boostTime: 3.0,
-      damage: 66,
-      ttl: 9.5,
-      maxTtl: 9.5,
+      vel: { x: dir.x * (320 + bal.startBonus * 0.4), y: dir.y * (320 + bal.startBonus * 0.4), z: dir.z * (320 + bal.startBonus * 0.4) },
+      speed: 320 + bal.startBonus * 0.4,
+      maxSpeed: bal.maxSpeed,
+      maxTurnRate: bal.maxTurnRate,
+      boostTime: bal.boostTime,
+      damage: bal.damage,
+      ttl: bal.maxTtl,
+      maxTtl: bal.maxTtl,
     });
     if (!target.isBot) {
       transport.sendToPlayer(target.id, {
@@ -1432,11 +1445,11 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
   }
 
   let target: ServerPlayer | null = null;
-  let bestDist = v.unitKind === 'SPAAG' ? 2300 : 1200;
+  let bestDist = v.unitKind === 'SPAAG' ? 3200 : 1500;
   for (const p of room.players.values()) {
     if (!p.alive || p.team === v.team || p.unitType === 'AA_VEHICLE' || p.onGround) continue;
     const d = Math.hypot(p.pos.x - v.pos.x, p.pos.y - v.pos.y, p.pos.z - v.pos.z);
-    if (p.stealthLowAlt && d > 420) continue;
+    if (p.stealthLowAlt && d > 450) continue;
     if (d < bestDist) {
       bestDist = d;
       target = p;
@@ -1449,7 +1462,7 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
     return;
   }
 
-  const leadT = bestDist / 680;
+  const leadT = bestDist / 720;
   const aimX = target.pos.x + target.vel.x * leadT - v.pos.x;
   const aimY = target.pos.y + target.vel.y * leadT - (v.pos.y + 3.2);
   const aimZ = target.pos.z + target.vel.z * leadT - v.pos.z;
@@ -1457,21 +1470,33 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
   v.turretYaw = worldYaw - v.heading;
   v.turretPitch = clamp(Math.atan2(aimY, Math.hypot(aimX, aimZ)), 0.05, 1.38);
 
-  if (v.aiFireCooldown <= 0 && bestDist < (v.unitKind === 'SPAAG' ? 1350 : 950)) {
-    v.aiFireCooldown = v.unitKind === 'SPAAG' ? 0.28 : 0.48;
+  if (v.aiFireCooldown <= 0 && bestDist < (v.unitKind === 'SPAAG' ? 2200 : 1100)) {
+    const hash = v.id.charCodeAt(v.id.length - 1);
+    const aaGunId =
+      v.unitKind === 'SPAAG'
+        ? hash % 4 === 0
+          ? 'FLAK_88MM'
+          : hash % 3 === 0
+            ? 'AK630_30MM'
+            : hash % 2 === 0
+              ? 'BOFORS_40MM'
+              : 'FLAK_35MM'
+        : 'VULCAN-20-AA';
+    const gs = getCannonStats(aaGunId);
+    v.aiFireCooldown = v.unitKind === 'SPAAG' ? (aaGunId === 'FLAK_88MM' ? 0.58 : aaGunId === 'AK630_30MM' ? 0.14 : 0.24) : 0.4;
     const dir = vecNorm({
-      x: aimX + (Math.random() - 0.5) * 45,
-      y: aimY + (Math.random() - 0.5) * 45,
-      z: aimZ + (Math.random() - 0.5) * 45,
+      x: aimX + (Math.random() - 0.5) * 35,
+      y: aimY + (Math.random() - 0.5) * 35,
+      z: aimZ + (Math.random() - 0.5) * 35,
     });
     room.projectiles.push({
       id: uid('flk'),
       ownerId: v.id,
       team: v.team,
-      kind: 'FLAK',
+      kind: gs.projectileKind,
       pos: { x: v.pos.x + dir.x * 4.5, y: v.pos.y + 3.4 + dir.y * 4.5, z: v.pos.z + dir.z * 4.5 },
-      vel: { x: dir.x * 680, y: dir.y * 680, z: dir.z * 680 },
-      ttl: 2.0,
+      vel: { x: dir.x * gs.muzzleVelocity, y: dir.y * gs.muzzleVelocity, z: dir.z * gs.muzzleVelocity },
+      ttl: gs.ttl,
     });
   }
 
@@ -1480,29 +1505,39 @@ function updateAiVehicle(room: RoomState, transport: RoomTransport, v: ServerVeh
     v.aiMissileCooldown <= 0 &&
     v.missiles > 0 &&
     !target.stealthLowAlt &&
-    bestDist > 420 &&
-    bestDist < 2200
+    bestDist > 350 &&
+    bestDist < 3600
   ) {
     v.missiles -= 1;
-    v.aiMissileCooldown = 14 + Math.random() * 5;
+    v.aiMissileCooldown = 8.5 + Math.random() * 4;
+    const hash = v.id.charCodeAt(v.id.length - 1);
+    const samKind: MissileKind =
+      hash % 4 === 0
+        ? 'PATRIOT-PAC3'
+        : hash % 3 === 0
+          ? 'PANTSIR-57E6'
+          : hash % 2 === 0
+            ? 'NASAMS-AMRAAM'
+            : 'IRON-DOME';
+    const bal = getMissileBallistics(samKind, 'RADAR');
     const dir = vecNorm({ x: aimX, y: aimY, z: aimZ });
     room.missiles.push({
       id: uid('sam'),
       ownerId: v.id,
       team: v.team,
-      kind: 'SAM',
+      kind: samKind,
       seeker: 'RADAR',
       targetId: target.id,
       pos: { x: v.pos.x, y: v.pos.y + 3.6, z: v.pos.z },
       quat: quatFromForwardAndUp(dir),
-      vel: { x: dir.x * 340, y: dir.y * 340, z: dir.z * 340 },
-      speed: 350,
-      maxSpeed: 500,
-      maxTurnRate: 3.1,
-      boostTime: 2.8,
-      damage: 70,
-      ttl: 9.0,
-      maxTtl: 9.0,
+      vel: { x: dir.x * (360 + bal.startBonus * 0.3), y: dir.y * (360 + bal.startBonus * 0.3), z: dir.z * (360 + bal.startBonus * 0.3) },
+      speed: 360 + bal.startBonus * 0.3,
+      maxSpeed: bal.maxSpeed,
+      maxTurnRate: bal.maxTurnRate,
+      boostTime: bal.boostTime,
+      damage: bal.damage,
+      ttl: bal.maxTtl,
+      maxTtl: bal.maxTtl,
     });
     if (!target.isBot) {
       transport.sendToPlayer(target.id, {
@@ -1929,16 +1964,11 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     const attackerCallsign =
       ownerPlayer?.callsign || ownerVehicle?.callsign || ownerFacility?.labelKo || 'AA-GUN';
     const attackerTeam = ownerPlayer?.team || ownerVehicle?.team || ownerFacility?.team || p.team;
-    const hitRadius = p.kind === 'FLAK' ? 24 : p.kind === 'GAU8' ? 15.5 : 13.5;
-    const projWeapon = getCannonWeaponName(p.kind);
-    const projPlayerDamage =
-      p.kind === 'FLAK'
-        ? 16
-        : p.kind === 'GAU8'
-          ? 24
-          : p.kind === 'GAU12' || p.kind === 'DEFA554' || p.kind === 'GSH30' || p.kind === 'GIAT30'
-            ? 18
-            : 15;
+    const cStats = getCannonStatsByProjectileKind(p.kind);
+    const isFlak = p.kind === 'FLAK' || p.kind.startsWith('FLAK_') || p.kind === 'M102';
+    const hitRadius = cStats.hitRadius;
+    const projWeapon = cStats.id;
+    const projPlayerDamage = cStats.playerDamage;
 
     let hit = false;
     for (const target of room.players.values()) {
@@ -1957,7 +1987,7 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
       const cy = prevY + segY * t;
       const cz = prevZ + segZ * t;
       if (Math.hypot(target.pos.x - cx, target.pos.y - cy, target.pos.z - cz) <= hitRadius) {
-        if (p.kind === 'FLAK') transport.broadcast({ type: 'flak_burst', pos: { x: cx, y: cy, z: cz } });
+        if (isFlak) transport.broadcast({ type: 'flak_burst', pos: { x: cx, y: cy, z: cz } });
         applyPlayerDamage(
           room,
           transport,
@@ -1983,7 +2013,7 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
             transport,
             veh,
             ownerPlayer,
-            p.kind === 'GAU8' ? 32 : p.kind === 'GAU12' ? 24 : 16,
+            cStats.vehicleDamage,
             projWeapon,
             { ...p.pos },
           );
@@ -1993,7 +2023,7 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
       }
     }
 
-    if (!hit && p.kind !== 'FLAK') {
+    if (!hit && (!isFlak || p.kind === 'M102')) {
       for (const fac of room.facilities.values()) {
         if (fac.destroyed || fac.team === p.team) continue;
         if (
@@ -2005,7 +2035,7 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
             transport,
             fac,
             ownerPlayer,
-            p.kind === 'GAU8' ? 24 : p.kind === 'GAU12' ? 18 : 11,
+            cStats.facilityDamage,
             projWeapon,
             { ...p.pos },
           );
@@ -2158,11 +2188,13 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     const attackerTeam = ownerPlayer?.team || ownerVehicle?.team || ownerFacility?.team || m.team;
     const weaponName: Exclude<WeaponName, 'TERRAIN'> = m.kind;
 
+    const mStats = getMissileStats(m.kind);
+    const fuzeRadius = Math.max(20, mStats.splashRadius);
     let detonated = false;
     for (const target of room.players.values()) {
       if (!target.alive || target.id === m.ownerId || target.team === m.team) continue;
       if (m.seeker === 'RADAR' && target.stealthLowAlt && !m.targetId) continue;
-      if (Math.hypot(target.pos.x - m.pos.x, target.pos.y - m.pos.y, target.pos.z - m.pos.z) <= 23) {
+      if (Math.hypot(target.pos.x - m.pos.x, target.pos.y - m.pos.y, target.pos.z - m.pos.z) <= fuzeRadius) {
         transport.broadcast({ type: 'explosion', pos: { ...m.pos }, scale: 1.9 });
         applyPlayerDamage(
           room,
@@ -2234,7 +2266,8 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
     b.ttl -= dt;
     b.elapsed += dt;
     const enemyTeam: TeamId = b.team === 'BLUE' ? 'RED' : 'BLUE';
-    const standoff = isStandoffBomb(b.kind);
+    const bStats = getBombStats(b.kind);
+    const standoff = bStats.standoff;
 
     if (standoff) {
       let targetPt: Vec3 = { x: 0, y: 12, z: enemyTeam === 'RED' ? -5200 : 5200 };
@@ -2249,7 +2282,7 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
           targetPt = { x: lockedFac.x, y: lockedFac.y + 6, z: lockedFac.z };
         }
       } else {
-        let bestDist = b.kind === 'AGM-65' ? 2200 : 5500;
+        let bestDist = bStats.category === 'ATGM' || bStats.category === 'ROCKET' ? 2600 : 7500;
         for (const fac of room.facilities.values()) {
           if (fac.destroyed || fac.team !== enemyTeam) continue;
           const rel = { x: fac.x - b.pos.x, y: fac.y - b.pos.y, z: fac.z - b.pos.z };
@@ -2270,10 +2303,10 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
         }
       }
 
-      const maxSpd = b.kind === 'KH-31' ? 520 : b.kind === 'AGM-86' || b.kind === 'TAURUS' ? 450 : 415;
-      b.speed = Math.min(maxSpd, b.speed + 100 * dt);
+      const maxSpd = Math.max(260, bStats.cruiseSpeed || 420);
+      b.speed = Math.min(maxSpd, b.speed + 115 * dt);
       const wantDir = vecNorm({ x: targetPt.x - b.pos.x, y: targetPt.y - b.pos.y, z: targetPt.z - b.pos.z });
-      const steer = vecDot(curDir, wantDir) > 0.45 ? Math.min(1, 3.0 * dt) : 0;
+      const steer = vecDot(curDir, wantDir) > 0.45 ? Math.min(1, 3.2 * dt) : 0;
       const newDir = vecNorm({
         x: curDir.x + (wantDir.x - curDir.x) * steer,
         y: curDir.y + (wantDir.y - curDir.y) * steer,
@@ -2313,26 +2346,18 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
         transport.broadcast({
           type: 'explosion',
           pos: { ...b.pos },
-          scale: b.kind === 'AGM-86' || b.kind === 'TAURUS' ? 5.2 : 4.4,
+          scale: bStats.explosionScale,
         });
 
-        const baseDmg =
-          b.kind === 'AGM-86' || b.kind === 'TAURUS'
-            ? 380
-            : b.kind === 'EXOCET' || b.kind === 'KH-31'
-              ? 350
-              : b.kind === 'AGM-65' || b.kind === 'HARM' || b.kind === 'JDAM' || b.kind === 'KAB-500'
-                ? 315
-                : b.kind === 'AASM' || b.kind === 'PAVEWAY'
-                  ? 290
-                  : 265;
+        const baseDmg = bStats.facilityDamage;
+        const blastR = bStats.blastRadius;
 
         // Splash damage to all enemy facilities within blast radius
         for (const fac of room.facilities.values()) {
           if (fac.destroyed || fac.team !== enemyTeam) continue;
           const d = Math.hypot(fac.x - b.pos.x, fac.z - b.pos.z);
-          if (d <= fac.radius + 115) {
-            const falloff = d <= fac.radius ? 1.0 : Math.max(0.35, 1 - (d - fac.radius) / 140);
+          if (d <= fac.radius + blastR + 25) {
+            const falloff = d <= fac.radius ? 1.0 : Math.max(0.35, 1 - (d - fac.radius) / (blastR + 50));
             applyFacilityDamage(room, transport, fac, ownerPlayer, baseDmg * falloff, b.kind, { ...b.pos });
           }
         }
@@ -2340,8 +2365,8 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
         for (const veh of room.vehicles.values()) {
           if (!veh.alive || veh.team === b.team) continue;
           const d = Math.hypot(veh.pos.x - b.pos.x, veh.pos.y - b.pos.y, veh.pos.z - b.pos.z);
-          if (d <= 90) {
-            const splash = Math.round(240 * (1 - d / 100));
+          if (d <= blastR) {
+            const splash = Math.round(bStats.vehicleDamage * (1 - d / (blastR + 12)));
             applyVehicleDamage(room, transport, veh, ownerPlayer, splash, b.kind, { ...b.pos });
           }
         }
@@ -2349,8 +2374,9 @@ export function tickRoom(room: RoomState, transport: RoomTransport, dt: number):
         for (const target of room.players.values()) {
           if (!target.alive || target.team === b.team) continue;
           const d = Math.hypot(target.pos.x - b.pos.x, target.pos.y - b.pos.y, target.pos.z - b.pos.z);
-          if (d <= 78) {
-            const splash = Math.round(165 * (1 - d / 90));
+          if (d <= Math.max(40, blastR * 0.85)) {
+            const maxAirR = Math.max(45, blastR * 0.95);
+            const splash = Math.round(bStats.airDamage * (1 - d / maxAirR));
             applyPlayerDamage(
               room,
               transport,
@@ -2664,10 +2690,10 @@ export function handleRoomMessage(
   if (msg.type === 'fire_cannon') {
     if (!player.alive || room.matchWinner) return;
     const dir = vecNorm(msg.dir);
-    const kind = player.customMod?.cannonWeapon
-      ? getProjectileKindForWeapon(player.customMod.cannonWeapon)
-      : getCannonKindForUnit(player.unitType);
-    const muzzleVel = kind === 'GAU8' ? 840 : kind === 'GAU12' || kind === 'BK27' || kind === 'GIAT30' ? 810 : 780;
+    const preset = getEffectiveLoadoutPreset(player.unitType, player.loadoutId, player.customMod);
+    const kind = getProjectileKindForWeapon(preset.cannonWeapon);
+    const cStats = getCannonStats(preset.cannonWeapon);
+    const muzzleVel = cStats.muzzleVelocity;
     room.projectiles.push({
       id: uid('prj'),
       ownerId: player.id,
@@ -2679,7 +2705,7 @@ export function handleRoomMessage(
         y: dir.y * muzzleVel + player.vel.y * 0.25,
         z: dir.z * muzzleVel + player.vel.z * 0.25,
       },
-      ttl: kind === 'GAU8' ? 1.7 : 1.5,
+      ttl: cStats.ttl,
     });
     return;
   }
@@ -2687,14 +2713,16 @@ export function handleRoomMessage(
   if (msg.type === 'fire_flak') {
     if (!player.alive || player.unitType !== 'AA_VEHICLE' || room.matchWinner) return;
     const dir = vecNorm(msg.dir);
+    const preset = getEffectiveLoadoutPreset(player.unitType, player.loadoutId, player.customMod);
+    const cStats = getCannonStats(preset.cannonWeapon);
     room.projectiles.push({
       id: uid('flk'),
       ownerId: player.id,
       team: player.team,
-      kind: 'FLAK',
+      kind: cStats.projectileKind,
       pos: { ...msg.muzzlePos },
-      vel: { x: dir.x * 710, y: dir.y * 710, z: dir.z * 710 },
-      ttl: 2.2,
+      vel: { x: dir.x * cStats.muzzleVelocity, y: dir.y * cStats.muzzleVelocity, z: dir.z * cStats.muzzleVelocity },
+      ttl: cStats.ttl,
     });
     return;
   }
@@ -2703,7 +2731,8 @@ export function handleRoomMessage(
     const preset = getEffectiveLoadoutPreset(player.unitType, player.loadoutId, player.customMod);
     if (!player.alive || !preset.bombKind || player.bombs <= 0 || room.matchWinner) return;
     const bombKind: BombKind = preset.bombKind;
-    const standoff = isStandoffBomb(bombKind);
+    const bStats = getBombStats(bombKind);
+    const standoff = bStats.standoff;
     player.bombs -= 1;
     room.bombs.push({
       id: uid('bmb'),
@@ -2713,9 +2742,9 @@ export function handleRoomMessage(
       pos: { ...msg.pos },
       vel: { ...msg.vel },
       quat: { ...msg.quat },
-      speed: standoff ? Math.max(265, vecLen(msg.vel)) : 0,
+      speed: standoff ? Math.max(240, vecLen(msg.vel)) : 0,
       elapsed: 0,
-      ttl: standoff ? 28 : 24,
+      ttl: bStats.ttl,
       targetId: msg.targetId ?? null,
     });
     return;
@@ -2726,14 +2755,14 @@ export function handleRoomMessage(
     const preset = getEffectiveLoadoutPreset(player.unitType, player.loadoutId, player.customMod);
     const seeker: MissileSeekerKind = msg.seeker === 'RADAR' ? 'RADAR' : 'IR';
     let fireKind: MissileKind = preset.irMissileKind;
-    if (seeker === 'RADAR' && msg.kind !== 'SAM') {
+    if (seeker === 'RADAR' && msg.kind !== 'SAM' && player.unitType !== 'AA_VEHICLE') {
       if (player.radarMissiles <= 0 || !preset.radarMissileKind) return;
       player.radarMissiles -= 1;
       fireKind = preset.radarMissileKind;
     } else {
       if (player.missiles <= 0) return;
       player.missiles -= 1;
-      fireKind = player.unitType === 'AA_VEHICLE' ? 'SAM' : preset.irMissileKind;
+      fireKind = preset.irMissileKind;
     }
 
     const forward = rotateVecByQuat({ x: 0, y: 0, z: -1 }, msg.quat);

@@ -252,9 +252,9 @@ export function createWorld(
   };
 
   scene.background = new THREE.Color(mapSpec.skyColor);
-  scene.fog = new THREE.FogExp2(mapSpec.fogColor, mapId === 'DESERT' ? 0.000046 : 0.000036);
+  scene.fog = new THREE.FogExp2(mapSpec.fogColor, mapId === 'DESERT' ? 0.000032 : 0.000024);
 
-  const skyGeo = track(new THREE.SphereGeometry(38000, 32, 20));
+  const skyGeo = track(new THREE.SphereGeometry(ARENA_RADIUS * 1.68, 32, 20));
   const skyMat = track(
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
@@ -802,7 +802,7 @@ export function createWorld(
   // 5. Biome Landmarks (Urban Skyscrapers, Trees, Desert Rocks, Tactical Machinery & Infantry)
   const dummy = new THREE.Object3D();
   if (mapId === 'URBAN') {
-    const bldgCount = 340;
+    const bldgCount = 460;
     const bldgGeo = track(new THREE.BoxGeometry(1, 1, 1));
     bldgGeo.translate(0, 0.5, 0);
     const bldgMat = track(
@@ -812,17 +812,17 @@ export function createWorld(
     const bColor = new THREE.Color();
     let placed = 0;
     let attempts = 0;
-    while (placed < bldgCount && attempts < 3400) {
+    while (placed < bldgCount && attempts < 4800) {
       attempts++;
-      const bx = (Math.random() - 0.5) * 14500;
-      const bz = (Math.random() - 0.5) * 12500;
+      const bx = (Math.random() - 0.5) * 24000;
+      const bz = (Math.random() - 0.5) * 20000;
       const nearRw = runways.some((rw) => Math.abs(bx - rw.x) < 480 && Math.abs(bz - rw.z) < rw.halfLen + 320);
       if (nearRw) continue;
       const by = terrainHeightAt(bx, bz, mapId);
       if (by < 6) continue;
       dummy.position.set(bx, by - 1, bz);
-      const w = 36 + Math.random() * 58;
-      const h = 48 + Math.random() * 210;
+      const w = 36 + Math.random() * 62;
+      const h = 48 + Math.random() * 230;
       dummy.scale.set(w, h, w);
       dummy.rotation.y = (Math.floor(Math.random() * 4) * Math.PI) / 2;
       dummy.updateMatrix();
@@ -836,7 +836,7 @@ export function createWorld(
     if (bldgs.instanceColor) bldgs.instanceColor.needsUpdate = true;
     group.add(bldgs);
   } else if (mapId !== 'NAVAL') {
-    const treeCount = mapId === 'DESERT' ? 190 : 460;
+    const treeCount = mapId === 'DESERT' ? 240 : 620;
     const treeGeo =
       mapId === 'DESERT'
         ? track(new THREE.DodecahedronGeometry(14, 0))
@@ -852,10 +852,10 @@ export function createWorld(
     const treeColor = new THREE.Color();
     let placed = 0;
     let attempts = 0;
-    while (placed < treeCount && attempts < 4600) {
+    while (placed < treeCount && attempts < 6200) {
       attempts++;
-      const tx = (Math.random() - 0.5) * 26000;
-      const tz = (Math.random() - 0.5) * 26000;
+      const tx = (Math.random() - 0.5) * (ARENA_RADIUS * 1.35);
+      const tz = (Math.random() - 0.5) * (ARENA_RADIUS * 1.35);
       const nearRw = runways.some((rw) => Math.abs(tx - rw.x) < 380 && Math.abs(tz - rw.z) < rw.halfLen + 280);
       if (nearRw) continue;
       const ty = terrainHeightAt(tx, tz, mapId);
@@ -920,8 +920,140 @@ export function createWorld(
     group.add(truckMesh, infMesh);
   }
 
-  // 6. Volumetric Cloud Deck
-  const cloudCount = 320;
+  // 5b. War Thunder-style Hardened Aircraft Shelters (HAS), Frontline Bunkers, Wrecked Armor, Crossing Bridges & Smoke Columns
+  if (landRunways.length > 0) {
+    const shelterGeo = track(new THREE.CylinderGeometry(13, 15, 32, 10, 1, false, 0, Math.PI));
+    shelterGeo.rotateZ(Math.PI / 2);
+    shelterGeo.rotateY(Math.PI / 2);
+    const shelterMat = track(new THREE.MeshStandardMaterial({ color: 0x565e68, roughness: 0.88, metalness: 0.14 }));
+    const shelters = new THREE.InstancedMesh(shelterGeo, shelterMat, 36);
+    let sIdx = 0;
+    for (const rw of landRunways) {
+      const side = rw.team === 'BLUE' ? -1 : 1;
+      for (let i = 0; i < 6 && sIdx < 36; i++) {
+        const sx = rw.x + side * 125;
+        const sz = rw.z - rw.halfLen * 0.65 + i * (rw.halfLen * 0.26);
+        dummy.position.set(sx, rw.y - 0.2, sz);
+        dummy.rotation.set(0, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        shelters.setMatrixAt(sIdx++, dummy.matrix);
+      }
+    }
+    shelters.count = sIdx;
+    shelters.instanceMatrix.needsUpdate = true;
+    group.add(shelters);
+  }
+
+  // Frontline Battlefield Props (bunkers, dragon's teeth tank traps, artillery craters/wrecks)
+  const frontSmokePuffs: Array<{ x: number; baseY: number; z: number; phase: number; scale: number }> = [];
+  if (mapId !== 'NAVAL') {
+    const bunkerGeo = track(new THREE.BoxGeometry(18, 7.5, 14));
+    const bunkerMat = track(new THREE.MeshStandardMaterial({ color: 0x4b5158, roughness: 0.92, metalness: 0.08 }));
+    const bunkerInst = new THREE.InstancedMesh(bunkerGeo, bunkerMat, 48);
+
+    const trapGeo = track(new THREE.ConeGeometry(2.6, 5.2, 4));
+    const trapMat = track(new THREE.MeshStandardMaterial({ color: 0x626970, roughness: 0.95 }));
+    const trapInst = new THREE.InstancedMesh(trapGeo, trapMat, 160);
+
+    const wreckGeo = track(new THREE.BoxGeometry(4.5, 2.8, 8.2));
+    const wreckMat = track(new THREE.MeshStandardMaterial({ color: 0x262423, roughness: 0.96, metalness: 0.35 }));
+    const wreckInst = new THREE.InstancedMesh(wreckGeo, wreckMat, 52);
+
+    let bPlaced = 0;
+    let trPlaced = 0;
+    let wPlaced = 0;
+    for (let i = 0; i < 48; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      const fx = -7200 + (i / 47) * 14400 + (Math.random() - 0.5) * 420;
+      const fz = side * (420 + Math.random() * 1150);
+      const fy = terrainHeightAt(fx, fz, mapId);
+      if (fy < 3) continue;
+      dummy.position.set(fx, fy + 2.8, fz);
+      dummy.rotation.set(0, Math.random() * Math.PI, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      bunkerInst.setMatrixAt(bPlaced++, dummy.matrix);
+
+      // Dragon's teeth line flanking bunkers
+      for (let t = 0; t < 3 && trPlaced < 160; t++) {
+        const tx = fx + (t - 1) * 18;
+        const tz = fz - side * 26;
+        const ty = terrainHeightAt(tx, tz, mapId);
+        if (ty < 2) continue;
+        dummy.position.set(tx, ty + 2.2, tz);
+        dummy.rotation.set(0, Math.PI / 4, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        trapInst.setMatrixAt(trPlaced++, dummy.matrix);
+      }
+
+      if (wPlaced < 52 && Math.random() < 0.8) {
+        const wx = fx + (Math.random() - 0.5) * 280;
+        const wz = fz - side * (160 + Math.random() * 340);
+        const wy = terrainHeightAt(wx, wz, mapId);
+        if (wy >= 2) {
+          dummy.position.set(wx, wy + 1.1, wz);
+          dummy.rotation.set(0, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.2);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          wreckInst.setMatrixAt(wPlaced++, dummy.matrix);
+          if (frontSmokePuffs.length < 18 && wPlaced % 2 === 0) {
+            frontSmokePuffs.push({ x: wx, baseY: wy + 8, z: wz, phase: Math.random() * 10, scale: 14 + Math.random() * 14 });
+          }
+        }
+      }
+    }
+    bunkerInst.count = bPlaced;
+    bunkerInst.instanceMatrix.needsUpdate = true;
+    trapInst.count = trPlaced;
+    trapInst.instanceMatrix.needsUpdate = true;
+    wreckInst.count = wPlaced;
+    wreckInst.instanceMatrix.needsUpdate = true;
+    group.add(bunkerInst, trapInst, wreckInst);
+  }
+
+  // Channel Crossing Bridges (COASTAL fjord & URBAN river)
+  if (mapId === 'URBAN' || mapId === 'COASTAL') {
+    const bridgeDeckMat = track(new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.78, metalness: 0.35 }));
+    const bridgeArchMat = track(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5, metalness: 0.6 }));
+    const bridgeZs = mapId === 'URBAN' ? [-2600, 0, 2600] : [-3800, 3800];
+    for (const bz of bridgeZs) {
+      const centerShift = mapId === 'URBAN' ? Math.sin(bz * 0.00035) * 900 : -Math.sin(bz * 0.00055) * 1150;
+      const spanLen = mapId === 'URBAN' ? 1150 : 2100;
+      const bGroup = new THREE.Group();
+      bGroup.position.set(centerShift, mapSpec.waterLevel + 24, bz);
+      const deck = new THREE.Mesh(track(new THREE.BoxGeometry(spanLen, 4.5, 38)), bridgeDeckMat);
+      bGroup.add(deck);
+      for (let p = -2; p <= 2; p++) {
+        const px = p * (spanLen * 0.2);
+        const pier = new THREE.Mesh(track(new THREE.BoxGeometry(16, 48, 34)), bridgeDeckMat);
+        pier.position.set(px, -24, 0);
+        const pylon = new THREE.Mesh(track(new THREE.BoxGeometry(10, 68, 42)), bridgeArchMat);
+        if (Math.abs(p) === 1) {
+          pylon.position.set(px, 34, 0);
+          bGroup.add(pylon);
+        }
+        bGroup.add(pier);
+      }
+      group.add(bGroup);
+    }
+  }
+
+  // Animated Distant Frontline Smoke Plumes (InstancedMesh, zero per-frame allocations)
+  const smokePlumeCount = frontSmokePuffs.length * 4;
+  const smokePlumeGeo = track(new THREE.IcosahedronGeometry(1, 0));
+  const smokePlumeMat = track(
+    new THREE.MeshBasicMaterial({ color: 0x1f2429, transparent: true, opacity: 0.42, depthWrite: false }),
+  );
+  const frontSmokeMesh = smokePlumeCount > 0 ? new THREE.InstancedMesh(smokePlumeGeo, smokePlumeMat, smokePlumeCount) : null;
+  if (frontSmokeMesh) {
+    frontSmokeMesh.frustumCulled = false;
+    group.add(frontSmokeMesh);
+  }
+
+  // 6. Volumetric Cloud Deck (expanded to cover 72km x 72km theater)
+  const cloudCount = 460;
   const cloudGeo = track(new THREE.IcosahedronGeometry(1, 1));
   const cloudMat = track(
     new THREE.MeshStandardMaterial({
@@ -934,9 +1066,13 @@ export function createWorld(
   );
   const clouds = new THREE.InstancedMesh(cloudGeo, cloudMat, cloudCount);
   for (let i = 0; i < cloudCount; i++) {
-    dummy.position.set((Math.random() - 0.5) * 38000, 920 + Math.random() * 1450, (Math.random() - 0.5) * 38000);
+    dummy.position.set(
+      (Math.random() - 0.5) * (ARENA_RADIUS * 1.75),
+      920 + Math.random() * 1950,
+      (Math.random() - 0.5) * (ARENA_RADIUS * 1.75),
+    );
     dummy.rotation.set(0, Math.random() * Math.PI, 0);
-    dummy.scale.set(170 + Math.random() * 240, 36 + Math.random() * 52, 130 + Math.random() * 200);
+    dummy.scale.set(190 + Math.random() * 280, 42 + Math.random() * 58, 150 + Math.random() * 220);
     dummy.updateMatrix();
     clouds.setMatrixAt(i, dummy.matrix);
   }
@@ -980,7 +1116,7 @@ export function createWorld(
     let topHex = mapId === 'DESERT' ? 0x3b5978 : 0x143662;
     let midHex = mapSpec.skyColor;
     let botHex = mapSpec.fogColor;
-    let fogDensity = mapId === 'DESERT' ? 0.000046 : 0.000036;
+    let fogDensity = mapId === 'DESERT' ? 0.000032 : 0.000024;
     let cloudHex = 0xf4f8fc;
     let cloudOpacity = 0.74;
     let waterHex = mapId === 'ISLAND' ? 0x166985 : 0x154b70;
@@ -1119,6 +1255,22 @@ export function createWorld(
           rainPositions[base + 5] = rz - 0.4;
         }
         rainPosAttr.needsUpdate = true;
+      }
+      if (frontSmokeMesh) {
+        let sIdx = 0;
+        for (let i = 0; i < frontSmokePuffs.length; i++) {
+          const sp = frontSmokePuffs[i];
+          for (let j = 0; j < 4; j++) {
+            const life = ((elapsed * 0.14 + sp.phase + j * 0.25) % 1);
+            dummy.position.set(sp.x + life * 48, sp.baseY + life * 240, sp.z + life * 16);
+            dummy.rotation.set(0, elapsed * 0.2 + j, 0);
+            const r = sp.scale * (0.65 + life * 2.2);
+            dummy.scale.set(r, r * 0.9, r);
+            dummy.updateMatrix();
+            frontSmokeMesh.setMatrixAt(sIdx++, dummy.matrix);
+          }
+        }
+        frontSmokeMesh.instanceMatrix.needsUpdate = true;
       }
       for (const r of rotatingRadars) {
         r.rotation.y = elapsed * 1.4;

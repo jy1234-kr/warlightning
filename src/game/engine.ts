@@ -154,6 +154,8 @@ export interface TargetIndicator {
   leadX: number;
   leadY: number;
   leadVisible: boolean;
+  beyondRadar?: boolean;
+  detectSource?: 'VISUAL' | 'RADAR' | 'DATALINK';
 }
 
 export type RadarFcrMode = 'TWS' | 'RWS' | 'STT' | 'GMT';
@@ -176,6 +178,7 @@ export interface RadarBlip {
   closureKts: number;
   headingRelDeg: number;
   viaAwacs?: boolean;
+  beyondRadar?: boolean;
   staleAlpha?: number;
   notched?: boolean;
   jammed?: boolean;
@@ -317,6 +320,7 @@ export interface HudTelemetry {
   maxFuelKg: number;
   bingoFuel: boolean;
   engineFlameout: boolean;
+  fuelJettison: boolean;
   refueling: boolean;
   throttle: number;
   afterburner: boolean;
@@ -394,6 +398,9 @@ export interface HudTelemetry {
   iasSpeedKnots: number;
   iasSpeedKmh: number;
   stalled: boolean;
+  isGliding?: boolean;
+  glideRatio?: number;
+  updraftMps?: number;
   fuelLeaking: boolean;
   ecmActive: boolean;
   radarEmitting: boolean;
@@ -592,6 +599,9 @@ export class AerialCombatEngine {
   private awacsLinked = false;
   private carrierArrested = false;
   private stallWarning = false;
+  private isGliding = false;
+  private glideRatio = 10;
+  private updraftMps = 0;
   private fuel = 3200;
   private maxFuel = 3200;
   private gLoad = 1.0;
@@ -606,6 +616,7 @@ export class AerialCombatEngine {
   private engineTemp = 420;
   private iasSpeed = 0;
   private fuelLeaking = false;
+  private fuelJettison = false;
   private ecmActive = false;
   private radarEmitting = true;
   private flapsLevel: 0 | 1 | 2 = 0;
@@ -961,7 +972,7 @@ export class AerialCombatEngine {
       (this.container.clientWidth || window.innerWidth) /
         (this.container.clientHeight || window.innerHeight),
       0.4,
-      58000,
+      85000,
     );
 
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -1516,6 +1527,7 @@ export class AerialCombatEngine {
     this.engineTemp = 420;
     this.iasSpeed = 0;
     this.fuelLeaking = false;
+    this.fuelJettison = false;
     this.ecmActive = false;
     this.radarEmitting = true;
     this.flapsLevel = 0;
@@ -1621,6 +1633,7 @@ export class AerialCombatEngine {
     this.mouseRollImpulse = 0;
     this.radarTrackMemory.clear();
     this.radarJammed = false;
+    this.fuelJettison = false;
     this.resetTouchInput(true);
     this.rebuildLocalRigs(this.team);
     this.net.sendSwitchUnit(unitType, this.runwayIndex, this.loadoutId, this.customMod || undefined);
@@ -2178,6 +2191,8 @@ export class AerialCombatEngine {
         this.cycleFlaps();
       } else if (e.code === 'KeyK' && this.unitType !== 'AA_VEHICLE') {
         this.toggleAirbrake();
+      } else if (e.code === 'KeyI' && this.unitType !== 'AA_VEHICLE') {
+        this.toggleFuelJettison();
       } else if (e.code === 'Digit1') {
         this.issueWingmanCommand('FOLLOW');
       } else if (e.code === 'Digit2') {
@@ -2354,6 +2369,19 @@ export class AerialCombatEngine {
       subtext: this.airbrake ? '급감속 · 에너지 관리 모드' : '정상 공기역학 형상 복귀',
       tone: 'base',
       timer: 1.2,
+    };
+    this.emitHud();
+  }
+
+  public toggleFuelJettison(): void {
+    if (!this.alive || this.unitType === 'AA_VEHICLE') return;
+    this.fuelJettison = !this.fuelJettison;
+    this.audio.playFlapToggle();
+    this.combatBanner = {
+      text: this.fuelJettison ? '비상 연료 공중 배출 (Fuel Jettison) 가동 [I]' : '연료 배출 정지 [I]',
+      subtext: this.fuelJettison ? '피탄 연료 누출로 인한 유증기 폭발·화재 위험 긴급 차단 중' : '정상 연료 공급 재개',
+      tone: this.fuelJettison ? 'hit' : 'base',
+      timer: 1.8,
     };
     this.emitHud();
   }
@@ -3147,6 +3175,7 @@ export class AerialCombatEngine {
         brakeKey ||
         this.touchInput.brake ||
         (this.touchInput.throttleTarget !== null && this.touchInput.throttleTarget <= 0.02),
+      fuelJettison: this.fuelJettison,
     };
 
     const nextS = stepFixedWingFlight(
@@ -3183,6 +3212,9 @@ export class AerialCombatEngine {
     this.gStamina = nextS.gStamina;
     this.engineTemp = nextS.engineTemp;
     this.stallWarning = nextS.stalled;
+    this.isGliding = Boolean(nextS.isGliding);
+    this.glideRatio = nextS.glideRatio ?? 10;
+    this.updraftMps = nextS.updraftMps ?? 0;
     this.takeoffBlocked = takeoffBlocked;
     this.fuelLeaking = this.parts.fuelTank < 65;
 
@@ -3269,7 +3301,7 @@ export class AerialCombatEngine {
         } else {
           _v1.copy(this.playerPos).addScaledVector(_fwd, 7.5);
         }
-        const cannonKind: Exclude<ProjectileKind, 'FLAK'> = getCannonKindForUnit(this.unitType);
+        const cannonKind: ProjectileKind = getCannonKindForUnit(this.unitType);
         this.net.sendFireCannon(
           { x: _v1.x, y: _v1.y, z: _v1.z },
           { x: _fwd.x, y: _fwd.y, z: _fwd.z },
@@ -4034,7 +4066,11 @@ export class AerialCombatEngine {
       _dummy.position.set(prj.pos.x, prj.pos.y, prj.pos.z);
       _v1.set(prj.vel.x, prj.vel.y, prj.vel.z).normalize();
       _dummy.quaternion.setFromUnitVectors(_v2.set(0, 0, -1), _v1);
-      _dummy.scale.setScalar(prj.kind === 'FLAK' ? 1.45 : 1.0);
+      const isHeavyTracer =
+        prj.kind === 'FLAK' || prj.kind.startsWith('FLAK_') || prj.kind === 'M102';
+      _dummy.scale.setScalar(
+        prj.kind === 'FLAK_88MM' || prj.kind === 'M102' ? 2.1 : isHeavyTracer ? 1.45 : 1.0,
+      );
       _dummy.updateMatrix();
       this.tracerPool.setMatrixAt(tCount++, _dummy.matrix);
     }
@@ -4307,6 +4343,7 @@ export class AerialCombatEngine {
           closureKts: Math.round(vcMps * 1.94384),
           headingRelDeg: Math.round(hdgRelDeg),
           viaAwacs: team !== this.team && det.viaAwacs,
+          beyondRadar: team === this.team && kind === 'JET' && dist > Math.max(radarRange, scopeRange),
           staleAlpha: 1,
           notched: team !== this.team && det.notched,
           jammed: team !== this.team && det.jammed,
@@ -4318,31 +4355,38 @@ export class AerialCombatEngine {
       }
 
       if (team === this.team) {
-        if (kind !== 'JET' || dist > 2600) return;
+        if (kind !== 'JET') return;
+        const beyondRadar = dist > radarRange;
         _proj.copy(_v1).project(this.camera);
         const fInFront = _proj.z < 1;
         const fsx = (_proj.x * 0.5 + 0.5) * w;
         const fsy = (-_proj.y * 0.5 + 0.5) * h;
         const fOnScreen = fInFront && fsx >= 44 && fsx <= w - 44 && fsy >= 60 && fsy <= h - 108;
-        if (!fOnScreen) return;
+        const ftx = THREE.MathUtils.clamp(fInFront ? fsx : w - fsx, 44, w - 44);
+        let fty = THREE.MathUtils.clamp(fInFront ? fsy : h - 108, 64, h - 108);
+        if (ftx < 290 && fty > h - 165) {
+          fty = h - 168;
+        }
         targets.push({
           id,
           callsign,
           team,
           kind,
           unitType,
-          x: fsx,
-          y: fsy,
-          onScreen: true,
+          x: ftx,
+          y: fty,
+          onScreen: fOnScreen,
           distance: Math.round(dist),
           hp,
           stealthLowAlt: false,
           isLocked: false,
           lockProgress: 0,
           radarLockProgress: 0,
-          leadX: fsx,
-          leadY: fsy,
+          leadX: ftx,
+          leadY: fty,
           leadVisible: false,
+          beyondRadar,
+          detectSource: dist <= 1800 ? 'VISUAL' : beyondRadar ? 'DATALINK' : 'RADAR',
         });
         return;
       }
@@ -4398,6 +4442,8 @@ export class AerialCombatEngine {
         leadX,
         leadY,
         leadVisible,
+        beyondRadar: dist > radarRange,
+        detectSource: dist <= 1400 ? 'VISUAL' : det.viaAwacs ? 'DATALINK' : 'RADAR',
       });
     };
 
@@ -5024,7 +5070,11 @@ export class AerialCombatEngine {
       iasSpeedKnots: Math.round(this.iasSpeed * 1.94384),
       iasSpeedKmh: Math.round(this.iasSpeed * 3.6),
       stalled: this.stallWarning,
+      isGliding: this.isGliding,
+      glideRatio: Math.round(this.glideRatio * 10) / 10,
+      updraftMps: Math.round(this.updraftMps * 10) / 10,
       fuelLeaking: this.fuelLeaking,
+      fuelJettison: this.fuelJettison,
       ecmActive: this.ecmActive,
       radarEmitting: this.radarEmitting,
       flapsLevel: this.flapsLevel,

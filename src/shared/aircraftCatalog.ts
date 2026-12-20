@@ -38,6 +38,17 @@ export type UnitType =
   | 'J20'
   | 'TU160'
   | 'MIG31'
+  | 'C17'
+  | 'C130'
+  | 'P51'
+  | 'V22'
+  | 'F15E'
+  | 'B21'
+  | 'AH64'
+  | 'B36'
+  | 'SU25'
+  | 'MIG21'
+  | 'MQ9'
   | 'AA_VEHICLE';
 
 export type AiRole = 'FIGHTER' | 'INTERCEPTOR' | 'BOMBER' | 'ATTACKER' | 'AWACS' | 'TANKER';
@@ -58,6 +69,7 @@ export const FLYABLE_AIRCRAFT: UnitType[] = [
   'EA18G',
   'F14',
   'F15C',
+  'F15E',
   'F22',
   'F35',
   'F117',
@@ -74,13 +86,23 @@ export const FLYABLE_AIRCRAFT: UnitType[] = [
   'EA6B',
   'AC130',
   'AV8B',
+  'AH64',
+  'V22',
+  'P51',
+  'MQ9',
+  'C17',
+  'C130',
   'B52',
   'B2',
+  'B21',
   'B1B',
+  'B36',
   'E3',
   'KC135',
+  'MIG21',
   'MIG29',
   'SU24',
+  'SU25',
   'SU27',
   'SU30SM',
   'SU34',
@@ -100,6 +122,8 @@ export type MissileSeekerKind = 'IR' | 'RADAR';
 export type MissileKind =
   | 'AIM-9X'
   | 'AIM-120'
+  | 'AIM-120C'
+  | 'AIM-260'
   | 'AIM-7'
   | 'AIM-54'
   | 'IRIS-T'
@@ -108,6 +132,9 @@ export type MissileKind =
   | 'MICA-EM'
   | 'MAGIC-2'
   | 'SUPER-530D'
+  | 'PL-10'
+  | 'PL-15'
+  | 'PYTHON-5'
   | 'R-73'
   | 'R-27ER'
   | 'R-27T'
@@ -116,46 +143,82 @@ export type MissileKind =
   | 'R-77-1'
   | 'R-37M'
   | 'R-40TD'
+  | 'STINGER'
+  | 'IGLA-S'
+  | 'MISTRAL'
+  | 'IRON-DOME'
+  | 'PANTSIR-57E6'
+  | 'NASAMS-AMRAAM'
+  | 'PATRIOT-PAC3'
+  | 'SM-6'
+  | 'S-400'
   | 'SAM';
 
 export type BombKind =
   | 'MK-82'
+  | 'MK-84'
   | 'GBU-12'
+  | 'GBU-28'
+  | 'GBU-39'
   | 'JDAM'
   | 'PAVEWAY'
   | 'FAB-250'
   | 'KAB-500'
   | 'AASM'
   | 'AGM-65'
+  | 'AGM-114'
+  | 'BRIMSTONE'
+  | 'HYDRA-70'
   | 'KH-31'
+  | 'KH-101'
   | 'EXOCET'
+  | 'HARPOON'
   | 'HARM'
   | 'AGM-86'
-  | 'TAURUS';
+  | 'AGM-158'
+  | 'STORM-SHADOW'
+  | 'TAURUS'
+  | 'B-61';
 
 export type CannonWeaponName =
   | 'CANNON'
+  | 'M2-50CAL'
   | 'GAU-8'
   | 'GAU-12'
   | 'DEFA-554'
+  | 'ADEN-30'
   | 'GSH-30-1'
   | 'GSH-6-23'
   | 'BK-27'
   | 'GIAT-30'
-  | 'FLAK_35MM';
+  | 'M230-30MM'
+  | 'M102-105MM'
+  | 'VULCAN-20-AA'
+  | 'AK630_30MM'
+  | 'FLAK_35MM'
+  | 'BOFORS_40MM'
+  | 'FLAK_88MM';
 
 export type WeaponName = CannonWeaponName | MissileKind | BombKind | 'TERRAIN';
 
 export type ProjectileKind =
   | 'CANNON'
+  | 'M250'
   | 'GAU8'
   | 'GAU12'
   | 'DEFA554'
+  | 'ADEN30'
   | 'GSH30'
   | 'GSH23'
   | 'BK27'
   | 'GIAT30'
-  | 'FLAK';
+  | 'M230'
+  | 'M102'
+  | 'FLAK'
+  | 'FLAK_20MM'
+  | 'FLAK_30MM'
+  | 'FLAK_40MM'
+  | 'FLAK_88MM';
 
 export type LoadoutId = string;
 
@@ -212,6 +275,15 @@ const NON_AFTERBURNING_UNITS = new Set<UnitType>([
   'EA6B',
   'F117',
   'B2',
+  'B21',
+  'B36',
+  'C17',
+  'C130',
+  'P51',
+  'V22',
+  'AH64',
+  'SU25',
+  'MQ9',
   'AA_VEHICLE',
 ]);
 
@@ -1642,31 +1714,63 @@ export const AIRCRAFT_LOADOUTS: Record<UnitType, LoadoutPreset[]> = {
       id: 'J20_CAP',
       unitType: 'J20',
       labelKo: '장거리 스텔스 제공형',
-      descKo: 'GSh-30-1 30mm · R-73 ×2 · R-37M(PL-15) ×4',
+      descKo: 'GSh-30-1 30mm · PL-10 ×4 · PL-15 ×6',
       cannonWeapon: 'GSH-30-1',
-      irMissileKind: 'R-73',
-      maxIrMissiles: 2,
-      radarMissileKind: 'R-37M',
-      maxRadarMissiles: 4,
+      irMissileKind: 'PL-10',
+      maxIrMissiles: 4,
+      radarMissileKind: 'PL-15',
+      maxRadarMissiles: 6,
       bombKind: null,
       maxBombs: 0,
-      maxFlares: 14,
-      maxChaff: 14,
+      maxFlares: 16,
+      maxChaff: 16,
     },
     {
       id: 'J20_STRIKE',
       unitType: 'J20',
       labelKo: '스텔스 다목적 타격형',
-      descKo: 'GSh-30-1 30mm · R-73 ×2 · R-77 ×2 · KAB-500 ×4',
+      descKo: 'GSh-30-1 30mm · PL-10 ×2 · PL-15 ×4 · KAB-500 ×6',
       cannonWeapon: 'GSH-30-1',
-      irMissileKind: 'R-73',
+      irMissileKind: 'PL-10',
       maxIrMissiles: 2,
-      radarMissileKind: 'R-77',
-      maxRadarMissiles: 2,
+      radarMissileKind: 'PL-15',
+      maxRadarMissiles: 4,
       bombKind: 'KAB-500',
+      maxBombs: 6,
+      maxFlares: 14,
+      maxChaff: 14,
+    },
+  ],
+  F15E: [
+    {
+      id: 'F15E_STRIKE',
+      unitType: 'F15E',
+      labelKo: '전천후 정밀타격형 (스트라이크 이글)',
+      descKo: 'M61 20mm · AIM-9X ×2 · AIM-120C ×2 · GBU-28 ×4',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 2,
+      radarMissileKind: 'AIM-120C',
+      maxRadarMissiles: 2,
+      bombKind: 'GBU-28',
       maxBombs: 4,
-      maxFlares: 12,
-      maxChaff: 12,
+      maxFlares: 16,
+      maxChaff: 16,
+    },
+    {
+      id: 'F15E_STANDOFF',
+      unitType: 'F15E',
+      labelKo: '장거리 JASSM 순항타격형',
+      descKo: 'M61 20mm · AIM-9X ×2 · AIM-120 ×4 · AGM-158 ×6',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 2,
+      radarMissileKind: 'AIM-120',
+      maxRadarMissiles: 4,
+      bombKind: 'AGM-158',
+      maxBombs: 6,
+      maxFlares: 16,
+      maxChaff: 16,
     },
   ],
   B2: [
@@ -1688,17 +1792,64 @@ export const AIRCRAFT_LOADOUTS: Record<UnitType, LoadoutPreset[]> = {
     {
       id: 'B2_STANDOFF',
       unitType: 'B2',
-      labelKo: '장거리 순항미사일 전략타격',
-      descKo: 'AGM-86 순항미사일 ×12 (은밀 스탠드오프)',
+      labelKo: 'JASSM-ER 장거리 순항타격',
+      descKo: 'AGM-158 JASSM-ER ×12 · 초은밀 스탠드오프',
       cannonWeapon: 'CANNON',
       irMissileKind: 'AIM-9X',
       maxIrMissiles: 0,
       radarMissileKind: null,
       maxRadarMissiles: 0,
-      bombKind: 'AGM-86',
+      bombKind: 'AGM-158',
       maxBombs: 12,
       maxFlares: 18,
       maxChaff: 24,
+    },
+    {
+      id: 'B2_MOP',
+      unitType: 'B2',
+      labelKo: '초대형 관통 벙커버스터',
+      descKo: 'GBU-28 5,000lb ×8 · 지하 지휘소 초토화',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'GBU-28',
+      maxBombs: 8,
+      maxFlares: 18,
+      maxChaff: 24,
+    },
+  ],
+  B21: [
+    {
+      id: 'B21_RAIDER',
+      unitType: 'B21',
+      labelKo: '차세대 전익 스텔스 침투타격',
+      descKo: 'AGM-158 JASSM-ER ×14 (극초저RCS 0.04)',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'AGM-158',
+      maxBombs: 14,
+      maxFlares: 24,
+      maxChaff: 30,
+    },
+    {
+      id: 'B21_DEEP',
+      unitType: 'B21',
+      labelKo: '전략 특수관통폭격 (B61)',
+      descKo: 'B61 전략 관통 특수폭탄 ×6 · 최강 단일 화력',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'B-61',
+      maxBombs: 6,
+      maxFlares: 24,
+      maxChaff: 30,
     },
   ],
   B1B: [
@@ -1706,13 +1857,13 @@ export const AIRCRAFT_LOADOUTS: Record<UnitType, LoadoutPreset[]> = {
       id: 'B1B_LANCER',
       unitType: 'B1B',
       labelKo: '초음속 가변익 장거리 순항폭격',
-      descKo: 'AGM-86 순항미사일 ×16 · 초저공 침투',
+      descKo: 'AGM-158 JASSM-ER ×16 · 초저공 침투',
       cannonWeapon: 'CANNON',
       irMissileKind: 'AIM-9X',
       maxIrMissiles: 0,
       radarMissileKind: null,
       maxRadarMissiles: 0,
-      bombKind: 'AGM-86',
+      bombKind: 'AGM-158',
       maxBombs: 16,
       maxFlares: 24,
       maxChaff: 24,
@@ -1733,19 +1884,51 @@ export const AIRCRAFT_LOADOUTS: Record<UnitType, LoadoutPreset[]> = {
       maxChaff: 24,
     },
   ],
+  B36: [
+    {
+      id: 'B36_HEAVY',
+      unitType: 'B36',
+      labelKo: '초대형 전략 융단폭격 (피스메이커)',
+      descKo: '20mm 방어포탑 · Mk.84 2,000lb 중폭탄 ×24',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'MK-84',
+      maxBombs: 24,
+      maxFlares: 24,
+      maxChaff: 24,
+    },
+    {
+      id: 'B36_STRATEGIC',
+      unitType: 'B36',
+      labelKo: '초대형 특수폭격 사양',
+      descKo: '20mm 방어포탑 · B61 전략 특수폭탄 ×4',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'B-61',
+      maxBombs: 4,
+      maxFlares: 24,
+      maxChaff: 24,
+    },
+  ],
   TU160: [
     {
       id: 'TU160_CRUISE',
       unitType: 'TU160',
-      labelKo: '초음속 전략 미사일 폭격 (백조)',
-      descKo: 'Kh-31 / 장거리 순항타격 ×14 · 마하 2+ 질주',
+      labelKo: '초음속 전략 미사일 폭격 (블랙잭)',
+      descKo: 'Kh-101 전략 순항미사일 ×12 · 마하 2+ 질주',
       cannonWeapon: 'GSH-6-23',
       irMissileKind: 'R-73',
       maxIrMissiles: 0,
       radarMissileKind: null,
       maxRadarMissiles: 0,
-      bombKind: 'KH-31',
-      maxBombs: 14,
+      bombKind: 'KH-101',
+      maxBombs: 12,
       maxFlares: 22,
       maxChaff: 22,
     },
@@ -1769,15 +1952,15 @@ export const AIRCRAFT_LOADOUTS: Record<UnitType, LoadoutPreset[]> = {
     {
       id: 'AC130_GUNSHIP',
       unitType: 'AC130',
-      labelKo: '지상화력지원 건쉽 (스푸키)',
-      descKo: '중기관포 대량탄 · AIM-9X ×2 · GBU-12 ×10 · 플레어 최다',
-      cannonWeapon: 'GAU-8',
+      labelKo: '지상화력지원 건쉽 (고스트라이더)',
+      descKo: 'M102 105mm 곡사포 · AIM-9X ×2 · GBU-39 SDB ×12',
+      cannonWeapon: 'M102-105MM',
       irMissileKind: 'AIM-9X',
       maxIrMissiles: 2,
       radarMissileKind: null,
       maxRadarMissiles: 0,
-      bombKind: 'GBU-12',
-      maxBombs: 10,
+      bombKind: 'GBU-39',
+      maxBombs: 12,
       maxFlares: 36,
       maxChaff: 24,
     },
@@ -1785,7 +1968,7 @@ export const AIRCRAFT_LOADOUTS: Record<UnitType, LoadoutPreset[]> = {
       id: 'AC130_MAVERICK',
       unitType: 'AC130',
       labelKo: '대기갑 매버릭 화력지원형',
-      descKo: '중기관포 · AGM-65 매버릭 ×8 · 정밀포격',
+      descKo: 'GAU-8 30mm · AGM-65 매버릭 ×8 · 정밀포격',
       cannonWeapon: 'GAU-8',
       irMissileKind: 'AIM-9X',
       maxIrMissiles: 2,
@@ -1795,6 +1978,247 @@ export const AIRCRAFT_LOADOUTS: Record<UnitType, LoadoutPreset[]> = {
       maxBombs: 8,
       maxFlares: 36,
       maxChaff: 24,
+    },
+  ],
+  C17: [
+    {
+      id: 'C17_AIRLIFT',
+      unitType: 'C17',
+      labelKo: '전략 수송 / 래피드 드래곤',
+      descKo: 'AGM-158 JASSM-ER 팔레트 ×18 · 초대형 플레어',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'AGM-158',
+      maxBombs: 18,
+      maxFlares: 48,
+      maxChaff: 36,
+    },
+    {
+      id: 'C17_BOMB',
+      unitType: 'C17',
+      labelKo: '대량 투하 화력지원형',
+      descKo: 'Mk.84 2,000lb 중폭탄 ×16 · 높은 생존성',
+      cannonWeapon: 'CANNON',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'MK-84',
+      maxBombs: 16,
+      maxFlares: 48,
+      maxChaff: 36,
+    },
+  ],
+  C130: [
+    {
+      id: 'C130_SUPPORT',
+      unitType: 'C130',
+      labelKo: '전술 수송 / 저공 지원형',
+      descKo: 'GAU-12 25mm · GBU-39 SDB ×12 · 대량 기만체',
+      cannonWeapon: 'GAU-12',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'GBU-39',
+      maxBombs: 12,
+      maxFlares: 36,
+      maxChaff: 24,
+    },
+  ],
+  P51: [
+    {
+      id: 'P51_FIGHTER',
+      unitType: 'P51',
+      labelKo: 'WWII 호위 제공기 (머스탱)',
+      descKo: 'M2 12.7mm ×6 · 고기동 프로펠러 도그파이터',
+      cannonWeapon: 'M2-50CAL',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'MK-82',
+      maxBombs: 2,
+      maxFlares: 4,
+      maxChaff: 4,
+    },
+    {
+      id: 'P51_ROCKET',
+      unitType: 'P51',
+      labelKo: '지상공격 로켓 장착형',
+      descKo: 'M2 12.7mm ×6 · 히드라-70 로켓 ×8',
+      cannonWeapon: 'M2-50CAL',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 0,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'HYDRA-70',
+      maxBombs: 8,
+      maxFlares: 4,
+      maxChaff: 4,
+    },
+  ],
+  V22: [
+    {
+      id: 'V22_ASSAULT',
+      unitType: 'V22',
+      labelKo: '틸트로터 수직이착륙 강습형',
+      descKo: 'GAU-12 25mm · AIM-9X ×2 · 히드라-70 ×8',
+      cannonWeapon: 'GAU-12',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'HYDRA-70',
+      maxBombs: 8,
+      maxFlares: 24,
+      maxChaff: 16,
+    },
+    {
+      id: 'V22_HELLFIRE',
+      unitType: 'V22',
+      labelKo: '대기갑 정밀지원 오스프리',
+      descKo: 'M230 30mm · AGM-114 헬파이어 ×6',
+      cannonWeapon: 'M230-30MM',
+      irMissileKind: 'AIM-9X',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'AGM-114',
+      maxBombs: 6,
+      maxFlares: 24,
+      maxChaff: 16,
+    },
+  ],
+  AH64: [
+    {
+      id: 'AH64_TANKBUSTER',
+      unitType: 'AH64',
+      labelKo: '대기갑 롱보우 아파치',
+      descKo: 'M230 30mm 체인건 · 스팅어 ×2 · 헬파이어 ×16',
+      cannonWeapon: 'M230-30MM',
+      irMissileKind: 'STINGER',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'AGM-114',
+      maxBombs: 16,
+      maxFlares: 20,
+      maxChaff: 12,
+    },
+    {
+      id: 'AH64_CAS',
+      unitType: 'AH64',
+      labelKo: '근접항공지원 로켓형',
+      descKo: 'M230 30mm · 스팅어 ×4 · 히드라-70 ×16',
+      cannonWeapon: 'M230-30MM',
+      irMissileKind: 'STINGER',
+      maxIrMissiles: 4,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'HYDRA-70',
+      maxBombs: 16,
+      maxFlares: 20,
+      maxChaff: 12,
+    },
+  ],
+  SU25: [
+    {
+      id: 'SU25_CAS',
+      unitType: 'SU25',
+      labelKo: '장갑 근접지원기 (프로그풋)',
+      descKo: 'GSh-30-1 30mm · R-73 ×2 · KAB-500 ×8',
+      cannonWeapon: 'GSH-30-1',
+      irMissileKind: 'R-73',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'KAB-500',
+      maxBombs: 8,
+      maxFlares: 24,
+      maxChaff: 16,
+    },
+    {
+      id: 'SU25_ROCKET',
+      unitType: 'SU25',
+      labelKo: '저공 로켓 제압형',
+      descKo: 'GSh-30-1 30mm · R-73 ×2 · 히드라급 로켓 ×16',
+      cannonWeapon: 'GSH-30-1',
+      irMissileKind: 'R-73',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'HYDRA-70',
+      maxBombs: 16,
+      maxFlares: 24,
+      maxChaff: 16,
+    },
+  ],
+  MIG21: [
+    {
+      id: 'MIG21_INTERCEPT',
+      unitType: 'MIG21',
+      labelKo: '경량 초음속 요격기 (피시베드)',
+      descKo: 'GSh-6-23 23mm · R-73 ×4 · 고가속 델타익',
+      cannonWeapon: 'GSH-6-23',
+      irMissileKind: 'R-73',
+      maxIrMissiles: 4,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: null,
+      maxBombs: 0,
+      maxFlares: 8,
+      maxChaff: 8,
+    },
+    {
+      id: 'MIG21_GROUND',
+      unitType: 'MIG21',
+      labelKo: '고속 폭격형',
+      descKo: 'GSh-6-23 23mm · R-73 ×2 · FAB-250 ×4',
+      cannonWeapon: 'GSH-6-23',
+      irMissileKind: 'R-73',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'FAB-250',
+      maxBombs: 4,
+      maxFlares: 8,
+      maxChaff: 8,
+    },
+  ],
+  MQ9: [
+    {
+      id: 'MQ9_STRIKE',
+      unitType: 'MQ9',
+      labelKo: '장시간 체공 무인공격기 (리퍼)',
+      descKo: 'AGM-114 헬파이어 ×8 · 초저RCS 정찰타격',
+      cannonWeapon: 'M2-50CAL',
+      irMissileKind: 'STINGER',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'AGM-114',
+      maxBombs: 8,
+      maxFlares: 8,
+      maxChaff: 8,
+    },
+    {
+      id: 'MQ9_SDB',
+      unitType: 'MQ9',
+      labelKo: '소구경 정밀폭탄 무장형',
+      descKo: 'GBU-39 SDB ×8 · 초정밀 활공타격',
+      cannonWeapon: 'M2-50CAL',
+      irMissileKind: 'STINGER',
+      maxIrMissiles: 2,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: 'GBU-39',
+      maxBombs: 8,
+      maxFlares: 8,
+      maxChaff: 8,
     },
   ],
   F4E: [
@@ -1850,10 +2274,100 @@ export const AIRCRAFT_LOADOUTS: Record<UnitType, LoadoutPreset[]> = {
     {
       id: 'AA_STD',
       unitType: 'AA_VEHICLE',
-      labelKo: '표준 대공 방어',
-      descKo: '35mm 대공포 · 지대공 미사일 ×4',
+      labelKo: '표준 게파르트 방공체계',
+      descKo: '35mm 오리콘 대공포 · 표준 SAM ×4',
       cannonWeapon: 'FLAK_35MM',
       irMissileKind: 'SAM',
+      maxIrMissiles: 4,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: null,
+      maxBombs: 0,
+      maxFlares: 0,
+      maxChaff: 0,
+    },
+    {
+      id: 'AA_PANTSIR',
+      unitType: 'AA_VEHICLE',
+      labelKo: '판치르-S1 복합 방공체계',
+      descKo: '30mm 2A38M CIWS · 판치르 57E6 SAM ×8',
+      cannonWeapon: 'AK630_30MM',
+      irMissileKind: 'PANTSIR-57E6',
+      maxIrMissiles: 8,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: null,
+      maxBombs: 0,
+      maxFlares: 0,
+      maxChaff: 0,
+    },
+    {
+      id: 'AA_PATRIOT',
+      unitType: 'AA_VEHICLE',
+      labelKo: '패트리어트 PAC-3 MSE 포대',
+      descKo: '20mm 근접방어포 · PAC-3 MSE ×6 (초장거리)',
+      cannonWeapon: 'VULCAN-20-AA',
+      irMissileKind: 'PATRIOT-PAC3',
+      maxIrMissiles: 6,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: null,
+      maxBombs: 0,
+      maxFlares: 0,
+      maxChaff: 0,
+    },
+    {
+      id: 'AA_S400',
+      unitType: 'AA_VEHICLE',
+      labelKo: 'S-400 트리움프 장거리 방공',
+      descKo: '30mm AK-630 CIWS · S-400 48N6DM ×4',
+      cannonWeapon: 'AK630_30MM',
+      irMissileKind: 'S-400',
+      maxIrMissiles: 4,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: null,
+      maxBombs: 0,
+      maxFlares: 0,
+      maxChaff: 0,
+    },
+    {
+      id: 'AA_NASAMS',
+      unitType: 'AA_VEHICLE',
+      labelKo: 'NASAMS 중거리 방공포대',
+      descKo: '35mm 오리콘 · NASAMS AMRAAM ×6',
+      cannonWeapon: 'FLAK_35MM',
+      irMissileKind: 'NASAMS-AMRAAM',
+      maxIrMissiles: 6,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: null,
+      maxBombs: 0,
+      maxFlares: 0,
+      maxChaff: 0,
+    },
+    {
+      id: 'AA_IRONDOME',
+      unitType: 'AA_VEHICLE',
+      labelKo: '아이언돔 근접 요격체계',
+      descKo: '40mm 보포스 L/70 · 타미르 요격미사일 ×10',
+      cannonWeapon: 'BOFORS_40MM',
+      irMissileKind: 'IRON-DOME',
+      maxIrMissiles: 10,
+      radarMissileKind: null,
+      maxRadarMissiles: 0,
+      bombKind: null,
+      maxBombs: 0,
+      maxFlares: 0,
+      maxChaff: 0,
+    },
+    {
+      id: 'AA_HEAVY_FLAK',
+      unitType: 'AA_VEHICLE',
+      labelKo: '88mm 시한신관 중고사포',
+      descKo: '88mm 초광역 폭발포탄 · 미스트랄 SAM ×4',
+      cannonWeapon: 'FLAK_88MM',
+      irMissileKind: 'MISTRAL',
       maxIrMissiles: 4,
       radarMissileKind: null,
       maxRadarMissiles: 0,
@@ -1889,11 +2403,31 @@ export function getWeaponNameKo(weapon: WeaponName | BombKind | MissileKind | st
     case 'GIAT-30':
       return 'GIAT 30M791 30mm';
     case 'FLAK_35MM':
-      return '35mm 대공기관포';
+      return '35mm 오리콘 대공기관포';
+    case 'VULCAN-20-AA':
+      return '20mm 팰랭스/벌컨 대공포';
+    case 'AK630_30MM':
+      return '30mm 2A38M/AK-630 CIWS';
+    case 'BOFORS_40MM':
+      return '40mm 보포스 L/70 대공포';
+    case 'FLAK_88MM':
+      return '88mm 시한신관 중고사포';
+    case 'M2-50CAL':
+      return 'M2 브라우닝 12.7mm ×6';
+    case 'ADEN-30':
+      return 'ADEN 30mm 중기관포';
+    case 'M230-30MM':
+      return 'M230 30mm 체인건';
+    case 'M102-105MM':
+      return 'M102 105mm 건쉽 곡사포';
     case 'AIM-9X':
       return 'AIM-9X 사이드와인더';
     case 'AIM-120':
-      return 'AIM-120 암람';
+      return 'AIM-120D 암람';
+    case 'AIM-120C':
+      return 'AIM-120C-7 암람';
+    case 'AIM-260':
+      return 'AIM-260 JATM 차세대 BVR';
     case 'AIM-7':
       return 'AIM-7 스패로우';
     case 'AIM-54':
@@ -1910,6 +2444,12 @@ export function getWeaponNameKo(weapon: WeaponName | BombKind | MissileKind | st
       return 'R.550 매직-2';
     case 'SUPER-530D':
       return '슈퍼 530D 반능동';
+    case 'PL-10':
+      return 'PL-10 광각 적외선';
+    case 'PL-15':
+      return 'PL-15 초장거리 AESA';
+    case 'PYTHON-5':
+      return '파이썬-5 고기동 IIR';
     case 'R-73':
       return 'R-73 아처';
     case 'R-27ER':
@@ -1926,10 +2466,34 @@ export function getWeaponNameKo(weapon: WeaponName | BombKind | MissileKind | st
       return 'R-37M 초장거리 요격';
     case 'R-40TD':
       return 'R-40TD 아크리드';
+    case 'STINGER':
+      return 'FIM-92 스팅어 MANPADS';
+    case 'IGLA-S':
+      return '9K338 이글라-S MANPADS';
+    case 'MISTRAL':
+      return '미스트랄 근거리 SAM';
+    case 'IRON-DOME':
+      return '아이언돔 타미르 요격미사일';
+    case 'PANTSIR-57E6':
+      return '판치르 57E6 초음속 SAM';
+    case 'NASAMS-AMRAAM':
+      return 'NASAMS 지상형 AMRAAM';
+    case 'PATRIOT-PAC3':
+      return '패트리어트 PAC-3 MSE';
+    case 'SM-6':
+      return 'RIM-174 SM-6 이지스 SAM';
+    case 'S-400':
+      return 'S-400 트리움프 (48N6DM)';
     case 'MK-82':
       return 'Mk.82 500lb 폭탄';
+    case 'MK-84':
+      return 'Mk.84 2,000lb 중폭탄';
     case 'GBU-12':
       return 'GBU-12 페이브웨이';
+    case 'GBU-28':
+      return 'GBU-28 5,000lb 벙커버스터';
+    case 'GBU-39':
+      return 'GBU-39 SDB 소구경 폭탄';
     case 'JDAM':
       return 'GBU-31 JDAM 유도폭탄';
     case 'PAVEWAY':
@@ -1942,18 +2506,34 @@ export function getWeaponNameKo(weapon: WeaponName | BombKind | MissileKind | st
       return 'AASM 해머 유도폭탄';
     case 'AGM-65':
       return 'AGM-65 매버릭';
+    case 'AGM-114':
+      return 'AGM-114 헬파이어 ATGM';
+    case 'BRIMSTONE':
+      return '브림스톤 대전차 미사일';
+    case 'HYDRA-70':
+      return '히드라-70 로켓 포드';
     case 'KH-31':
       return 'Kh-31P 대함/대레이더';
+    case 'KH-101':
+      return 'Kh-101 전략 순항미사일';
     case 'EXOCET':
       return 'AM-39 엑조세 대함미사일';
+    case 'HARPOON':
+      return 'AGM-84 하푼 대함미사일';
     case 'HARM':
       return 'AGM-88 함 대레이더';
     case 'AGM-86':
       return 'AGM-86 순항미사일';
+    case 'AGM-158':
+      return 'AGM-158 JASSM-ER 순항';
+    case 'STORM-SHADOW':
+      return '스톰 섀도우 / SCALP-EG';
     case 'TAURUS':
       return '타우러스 KEPD-350 순항미사일';
+    case 'B-61':
+      return 'B61 전략 관통 특수폭탄';
     case 'SAM':
-      return '지대공 미사일 (SAM)';
+      return '표준 지대공 미사일 (SAM)';
     case 'TERRAIN':
       return '지형 충돌';
     default:
@@ -1965,12 +2545,16 @@ export function getWeaponShortKo(weapon: WeaponName | BombKind | MissileKind | s
   switch (weapon) {
     case 'CANNON':
       return 'M61 발칸';
+    case 'M2-50CAL':
+      return '12.7mm ×6';
     case 'GAU-8':
       return 'GAU-8';
     case 'GAU-12':
       return 'GAU-12';
     case 'DEFA-554':
       return 'DEFA 554';
+    case 'ADEN-30':
+      return 'ADEN 30';
     case 'GSH-30-1':
       return 'GSh-30-1';
     case 'GSH-6-23':
@@ -1979,16 +2563,32 @@ export function getWeaponShortKo(weapon: WeaponName | BombKind | MissileKind | s
       return 'BK-27';
     case 'GIAT-30':
       return 'GIAT 30';
+    case 'M230-30MM':
+      return 'M230 30mm';
+    case 'M102-105MM':
+      return '105mm 포';
+    case 'VULCAN-20-AA':
+      return '20mm CIWS';
+    case 'AK630_30MM':
+      return '30mm CIWS';
     case 'FLAK_35MM':
       return '35mm 대공포';
+    case 'BOFORS_40MM':
+      return '40mm 보포스';
+    case 'FLAK_88MM':
+      return '88mm 고사포';
     case 'AIM-9X':
       return 'AIM-9X';
     case 'AIM-120':
-      return 'AIM-120 암람';
+      return 'AIM-120D';
+    case 'AIM-120C':
+      return 'AIM-120C';
+    case 'AIM-260':
+      return 'AIM-260';
     case 'AIM-7':
-      return 'AIM-7 스패로우';
+      return 'AIM-7';
     case 'AIM-54':
-      return 'AIM-54 피닉스';
+      return 'AIM-54';
     case 'IRIS-T':
       return 'IRIS-T';
     case 'METEOR':
@@ -2001,6 +2601,12 @@ export function getWeaponShortKo(weapon: WeaponName | BombKind | MissileKind | s
       return '매직-2';
     case 'SUPER-530D':
       return '슈퍼 530D';
+    case 'PL-10':
+      return 'PL-10';
+    case 'PL-15':
+      return 'PL-15';
+    case 'PYTHON-5':
+      return '파이썬-5';
     case 'R-73':
       return 'R-73';
     case 'R-27ER':
@@ -2017,10 +2623,34 @@ export function getWeaponShortKo(weapon: WeaponName | BombKind | MissileKind | s
       return 'R-37M';
     case 'R-40TD':
       return 'R-40TD';
+    case 'STINGER':
+      return '스팅어';
+    case 'IGLA-S':
+      return '이글라-S';
+    case 'MISTRAL':
+      return '미스트랄';
+    case 'IRON-DOME':
+      return '아이언돔';
+    case 'PANTSIR-57E6':
+      return '57E6 SAM';
+    case 'NASAMS-AMRAAM':
+      return 'NASAMS';
+    case 'PATRIOT-PAC3':
+      return 'PAC-3';
+    case 'SM-6':
+      return 'SM-6';
+    case 'S-400':
+      return 'S-400';
     case 'MK-82':
       return 'Mk.82 폭탄';
+    case 'MK-84':
+      return 'Mk.84';
     case 'GBU-12':
       return 'GBU-12';
+    case 'GBU-28':
+      return 'GBU-28';
+    case 'GBU-39':
+      return 'SDB';
     case 'JDAM':
       return 'JDAM';
     case 'PAVEWAY':
@@ -2030,19 +2660,35 @@ export function getWeaponShortKo(weapon: WeaponName | BombKind | MissileKind | s
     case 'KAB-500':
       return 'KAB-500';
     case 'AASM':
-      return 'AASM 해머';
+      return 'AASM';
     case 'AGM-65':
       return '매버릭';
+    case 'AGM-114':
+      return '헬파이어';
+    case 'BRIMSTONE':
+      return '브림스톤';
+    case 'HYDRA-70':
+      return '히드라-70';
     case 'KH-31':
       return 'Kh-31P';
+    case 'KH-101':
+      return 'Kh-101';
     case 'EXOCET':
       return '엑조세';
+    case 'HARPOON':
+      return '하푼';
     case 'HARM':
       return 'AGM-88 함';
     case 'AGM-86':
       return 'AGM-86';
+    case 'AGM-158':
+      return 'JASSM-ER';
+    case 'STORM-SHADOW':
+      return '스톰섀도우';
     case 'TAURUS':
       return '타우러스';
+    case 'B-61':
+      return 'B61';
     case 'SAM':
       return 'SAM';
     case 'TERRAIN':
@@ -2064,6 +2710,8 @@ export function getUnitNameKo(unitType: UnitType): string {
       return 'F-14D 톰캣';
     case 'F15C':
       return 'F-15C 이글';
+    case 'F15E':
+      return 'F-15E 스트라이크 이글';
     case 'RAFALE':
       return '다쏘 라팔';
     case 'TYPHOON':
@@ -2084,14 +2732,34 @@ export function getUnitNameKo(unitType: UnitType): string {
       return 'EA-6B 프라울러 전자전기';
     case 'AV8B':
       return 'AV-8B 해리어 II';
+    case 'AH64':
+      return 'AH-64E 아파치 공격헬기';
+    case 'V22':
+      return 'V-22 오스프리 틸트로터';
+    case 'P51':
+      return 'P-51D 머스탱';
+    case 'MQ9':
+      return 'MQ-9 리퍼 무인기';
+    case 'C17':
+      return 'C-17 글로브마스터 III';
+    case 'C130':
+      return 'C-130J 슈퍼 허큘리스';
     case 'B52':
       return 'B-52 스트래토포트리스';
+    case 'B21':
+      return 'B-21 레이더 차세대 스텔스';
+    case 'B36':
+      return 'B-36J 피스메이커';
     case 'E3':
       return 'E-3 센트리 조기경보기';
     case 'KC135':
       return 'KC-135 공중급유기';
+    case 'MIG21':
+      return 'MiG-21bis 피쉬베드';
     case 'MIG29':
       return 'MiG-29 펄크럼';
+    case 'SU25':
+      return 'Su-25 프로그풋';
     case 'SU27':
       return 'Su-27 플랭커';
     case 'SU30SM':
@@ -2127,7 +2795,7 @@ export function getUnitNameKo(unitType: UnitType): string {
     case 'AC130':
       return 'AC-130J 고스트라이더 건쉽';
     case 'AA_VEHICLE':
-      return '자주대공포';
+      return '자주대공방공차량';
     case 'F16':
     default:
       return 'F-16C 파이팅 팰컨';
@@ -2146,6 +2814,8 @@ export function getUnitShortKo(unitType: UnitType): string {
       return 'F-14 톰캣';
     case 'F15C':
       return 'F-15C';
+    case 'F15E':
+      return 'F-15E';
     case 'F22':
       return 'F-22 랩터';
     case 'F35':
@@ -2156,6 +2826,8 @@ export function getUnitShortKo(unitType: UnitType): string {
       return 'Su-57 펠론';
     case 'SU24':
       return 'Su-24M';
+    case 'SU25':
+      return 'Su-25';
     case 'F117':
       return 'F-117A';
     case 'F4E':
@@ -2184,18 +2856,36 @@ export function getUnitShortKo(unitType: UnitType): string {
       return 'AC-130J';
     case 'AV8B':
       return '해리어 II';
+    case 'AH64':
+      return 'AH-64E';
+    case 'V22':
+      return 'V-22';
+    case 'P51':
+      return 'P-51D';
+    case 'MQ9':
+      return 'MQ-9';
+    case 'C17':
+      return 'C-17';
+    case 'C130':
+      return 'C-130J';
     case 'B52':
       return 'B-52';
     case 'B2':
       return 'B-2 스피릿';
+    case 'B21':
+      return 'B-21 레이더';
     case 'B1B':
       return 'B-1B 랜서';
+    case 'B36':
+      return 'B-36J';
     case 'TU160':
       return 'Tu-160M';
     case 'E3':
       return 'E-3 AWACS';
     case 'KC135':
       return 'KC-135 급유';
+    case 'MIG21':
+      return 'MiG-21';
     case 'MIG29':
       return 'MiG-29';
     case 'SU27':
@@ -2209,7 +2899,7 @@ export function getUnitShortKo(unitType: UnitType): string {
     case 'MIG31':
       return 'MiG-31';
     case 'AA_VEHICLE':
-      return '대공장갑차';
+      return '대공방공차';
     case 'F16':
     default:
       return 'F-16C';
@@ -2220,10 +2910,13 @@ function getTacticalRoleForUnit(unitType: UnitType, base: AircraftFlightSpec): T
   switch (unitType) {
     case 'F16':
     case 'MIG29':
+    case 'MIG21':
+    case 'P51':
     case 'GRIPEN':
     case 'M2000':
       return 'LIGHT_FIGHTER';
     case 'SR71':
+    case 'MQ9':
       return 'RECON';
     case 'MIG31':
     case 'F14':
@@ -2231,14 +2924,19 @@ function getTacticalRoleForUnit(unitType: UnitType, base: AircraftFlightSpec): T
     case 'A10':
     case 'A6':
     case 'AV8B':
+    case 'AH64':
     case 'SU24':
+    case 'SU25':
     case 'TORNADO':
     case 'AC130':
     case 'F117':
+    case 'F15E':
       return 'ATTACKER';
     case 'B52':
     case 'B2':
+    case 'B21':
     case 'B1B':
+    case 'B36':
     case 'TU160':
     case 'SU34':
       return 'BOMBER';
@@ -2247,6 +2945,9 @@ function getTacticalRoleForUnit(unitType: UnitType, base: AircraftFlightSpec): T
     case 'EA18G':
       return 'AWACS';
     case 'KC135':
+    case 'C17':
+    case 'C130':
+    case 'V22':
       return 'TANKER';
     case 'AA_VEHICLE':
       return 'GROUND_AA';
@@ -2280,7 +2981,8 @@ function getEcmPowerForUnit(unitType: UnitType, tacticalRole: TacticalAircraftRo
     case 'EA6B':
       return 0.9;
     case 'E3':
-      return 0.85;
+    case 'B21':
+      return 0.86;
     case 'F22':
     case 'F35':
     case 'SU57':
@@ -2288,6 +2990,7 @@ function getEcmPowerForUnit(unitType: UnitType, tacticalRole: TacticalAircraftRo
     case 'B2':
       return 0.78;
     case 'FA18E':
+    case 'F15E':
     case 'RAFALE':
     case 'TYPHOON':
     case 'SU35S':
@@ -2308,6 +3011,7 @@ function getEcmPowerForUnit(unitType: UnitType, tacticalRole: TacticalAircraftRo
     case 'FA18':
     case 'SU27':
     case 'MIG31':
+    case 'C17':
       return 0.44;
     case 'AA_VEHICLE':
       return 0.1;
@@ -3556,6 +4260,369 @@ function getBaseAircraftFlightSpecs(unitType: UnitType): AircraftFlightSpec {
         radarRange: 10800,
         radarFovCos: 0.5,
         rcs: 0.35,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: false,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'F15E':
+      return {
+        role: 'ATTACKER',
+        aircraftClass: 'MULTIROLE',
+        classLabelKo: '다목적 전투기',
+        roleLabelKo: '전천후 중장거리 전폭기',
+        specialLabelKo: 'CFT 대용량 연료 · 벙커버스터 & 타우러스 운용',
+        factionHint: 'WEST',
+        maxHp: 146,
+        cruiseSpeed: 285,
+        burnerSpeed: 685,
+        minSpeed: 64,
+        maxSpeed: 745,
+        accelRate: 1.32,
+        climbRate: 1.34,
+        maxPosG: 9.0,
+        maxNegG: -3.0,
+        pitchRate: 2.25,
+        rollRate: 3.15,
+        yawRate: 1.0,
+        maxFuelKg: 10200,
+        milFuelBurnPerSec: 2.1,
+        abFuelBurnPerSec: 9.2,
+        radarRange: 9400,
+        radarFovCos: 0.44,
+        rcs: 1.08,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: false,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'B21':
+      return {
+        role: 'BOMBER',
+        aircraftClass: 'BOMBER',
+        classLabelKo: '전략 · 전선 폭격기',
+        roleLabelKo: '차세대 전익 스텔스 폭격기',
+        specialLabelKo: '최상급 스텔스(RCS 0.04) · B61/JASSM-ER 전략타격',
+        factionHint: 'WEST',
+        maxHp: 255,
+        cruiseSpeed: 255,
+        burnerSpeed: 285,
+        minSpeed: 62,
+        maxSpeed: 300,
+        accelRate: 0.88,
+        climbRate: 0.86,
+        maxPosG: 3.8,
+        maxNegG: -1.5,
+        pitchRate: 1.15,
+        rollRate: 1.48,
+        yawRate: 0.65,
+        maxFuelKg: 68000,
+        milFuelBurnPerSec: 3.1,
+        abFuelBurnPerSec: 3.1,
+        radarRange: 9200,
+        radarFovCos: 0.45,
+        rcs: 0.04,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: false,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'B36':
+      return {
+        role: 'BOMBER',
+        aircraftClass: 'BOMBER',
+        classLabelKo: '전략 · 전선 폭격기',
+        roleLabelKo: '6프롭+4제트 초대형 전략폭격기',
+        specialLabelKo: '역대급 폭장량 & 압도적 내구도 (HP 360)',
+        factionHint: 'WEST',
+        maxHp: 360,
+        cruiseSpeed: 165,
+        burnerSpeed: 198,
+        minSpeed: 54,
+        maxSpeed: 215,
+        accelRate: 0.62,
+        climbRate: 0.6,
+        maxPosG: 2.8,
+        maxNegG: -1.2,
+        pitchRate: 0.82,
+        rollRate: 1.0,
+        yawRate: 0.5,
+        maxFuelKg: 138000,
+        milFuelBurnPerSec: 4.1,
+        abFuelBurnPerSec: 4.1,
+        radarRange: 6400,
+        radarFovCos: 0.55,
+        rcs: 2.7,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: false,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'C17':
+      return {
+        role: 'TANKER',
+        aircraftClass: 'SUPPORT',
+        classLabelKo: '조기경보 · 급유 지원기',
+        roleLabelKo: '초대형 전략 수송·래피드 드래곤',
+        specialLabelKo: 'JASSM-ER 대량 투하 · 공중급유 · 고내구도',
+        factionHint: 'WEST',
+        maxHp: 300,
+        cruiseSpeed: 225,
+        burnerSpeed: 255,
+        minSpeed: 56,
+        maxSpeed: 275,
+        accelRate: 0.78,
+        climbRate: 0.75,
+        maxPosG: 3.0,
+        maxNegG: -1.2,
+        pitchRate: 0.95,
+        rollRate: 1.25,
+        yawRate: 0.65,
+        maxFuelKg: 105000,
+        milFuelBurnPerSec: 3.2,
+        abFuelBurnPerSec: 3.2,
+        radarRange: 7200,
+        radarFovCos: 0.52,
+        rcs: 2.4,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: false,
+        awacsRadius: 0,
+        tankerRadius: 950,
+      };
+    case 'C130':
+      return {
+        role: 'TANKER',
+        aircraftClass: 'SUPPORT',
+        classLabelKo: '조기경보 · 급유 지원기',
+        roleLabelKo: '4발 터보프롭 전술 수송기',
+        specialLabelKo: 'STOL 저속 안정 · 보급 급유 & 지상지원',
+        factionHint: 'WEST',
+        maxHp: 225,
+        cruiseSpeed: 145,
+        burnerSpeed: 175,
+        minSpeed: 42,
+        maxSpeed: 192,
+        accelRate: 0.76,
+        climbRate: 0.74,
+        maxPosG: 3.5,
+        maxNegG: -1.4,
+        pitchRate: 1.18,
+        rollRate: 1.55,
+        yawRate: 0.8,
+        maxFuelKg: 26000,
+        milFuelBurnPerSec: 1.5,
+        abFuelBurnPerSec: 1.5,
+        radarRange: 5400,
+        radarFovCos: 0.58,
+        rcs: 1.95,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: false,
+        awacsRadius: 0,
+        tankerRadius: 850,
+      };
+    case 'P51':
+      return {
+        role: 'FIGHTER',
+        aircraftClass: 'ATTACKER',
+        classLabelKo: '공격기 · 전폭기',
+        roleLabelKo: '2차대전 레전드 프로펠러 전투기',
+        specialLabelKo: '경량 선회 & 초저속 기동 · M2 12.7mm ×6',
+        factionHint: 'WEST',
+        maxHp: 82,
+        cruiseSpeed: 125,
+        burnerSpeed: 175,
+        minSpeed: 32,
+        maxSpeed: 215,
+        accelRate: 0.82,
+        climbRate: 0.88,
+        maxPosG: 7.5,
+        maxNegG: -2.8,
+        pitchRate: 2.35,
+        rollRate: 3.2,
+        yawRate: 1.25,
+        maxFuelKg: 1250,
+        milFuelBurnPerSec: 0.35,
+        abFuelBurnPerSec: 0.35,
+        radarRange: 2800,
+        radarFovCos: 0.65,
+        rcs: 0.5,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: true,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'V22':
+      return {
+        role: 'ATTACKER',
+        aircraftClass: 'SUPPORT',
+        classLabelKo: '조기경보 · 급유 지원기',
+        roleLabelKo: 'VTOL 틸트로터 강습 수송/지원기',
+        specialLabelKo: '나셀 수직 전환 호버링(VTOL) · 항모 운용',
+        factionHint: 'WEST',
+        maxHp: 178,
+        cruiseSpeed: 145,
+        burnerSpeed: 172,
+        minSpeed: 0,
+        maxSpeed: 190,
+        accelRate: 0.9,
+        climbRate: 0.95,
+        maxPosG: 4.0,
+        maxNegG: -1.5,
+        pitchRate: 1.5,
+        rollRate: 1.9,
+        yawRate: 1.1,
+        maxFuelKg: 6500,
+        milFuelBurnPerSec: 0.95,
+        abFuelBurnPerSec: 0.95,
+        radarRange: 5200,
+        radarFovCos: 0.55,
+        rcs: 1.35,
+        vtolCapable: true,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: true,
+        awacsRadius: 0,
+        tankerRadius: 700,
+      };
+    case 'AH64':
+      return {
+        role: 'ATTACKER',
+        aircraftClass: 'ATTACKER',
+        classLabelKo: '공격기 · 전폭기',
+        roleLabelKo: '중무장 공격헬기 (롱보우 레이더)',
+        specialLabelKo: 'VTOL 호버링 · 헬파이어 ×16 & M230 30mm',
+        factionHint: 'WEST',
+        maxHp: 138,
+        cruiseSpeed: 92,
+        burnerSpeed: 108,
+        minSpeed: 0,
+        maxSpeed: 122,
+        accelRate: 1.05,
+        climbRate: 1.1,
+        maxPosG: 3.8,
+        maxNegG: -1.5,
+        pitchRate: 2.0,
+        rollRate: 2.2,
+        yawRate: 1.85,
+        maxFuelKg: 1420,
+        milFuelBurnPerSec: 0.42,
+        abFuelBurnPerSec: 0.42,
+        radarRange: 4800,
+        radarFovCos: 0.3,
+        rcs: 0.58,
+        vtolCapable: true,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: true,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'SU25':
+      return {
+        role: 'ATTACKER',
+        aircraftClass: 'ATTACKER',
+        classLabelKo: '공격기 · 전폭기',
+        roleLabelKo: '고내구 장갑 근접항공지원기',
+        specialLabelKo: '티타늄 조종석 장갑 · 저고도 선회 & GSh-30-1',
+        factionHint: 'EAST',
+        maxHp: 215,
+        cruiseSpeed: 195,
+        burnerSpeed: 265,
+        minSpeed: 50,
+        maxSpeed: 290,
+        accelRate: 0.92,
+        climbRate: 0.88,
+        maxPosG: 6.5,
+        maxNegG: -2.5,
+        pitchRate: 1.95,
+        rollRate: 2.65,
+        yawRate: 1.05,
+        maxFuelKg: 3800,
+        milFuelBurnPerSec: 1.1,
+        abFuelBurnPerSec: 1.1,
+        radarRange: 4200,
+        radarFovCos: 0.62,
+        rcs: 1.15,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: false,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'MIG21':
+      return {
+        role: 'INTERCEPTOR',
+        aircraftClass: 'INTERCEPTOR',
+        classLabelKo: '요격기',
+        roleLabelKo: '초경량 마하 2 델타 요격기',
+        specialLabelKo: '급상승 고속 대시 · 컴팩트 소형 실루엣',
+        factionHint: 'EAST',
+        maxHp: 88,
+        cruiseSpeed: 260,
+        burnerSpeed: 585,
+        minSpeed: 68,
+        maxSpeed: 640,
+        accelRate: 1.32,
+        climbRate: 1.38,
+        maxPosG: 8.5,
+        maxNegG: -3.0,
+        pitchRate: 2.25,
+        rollRate: 3.9,
+        yawRate: 1.0,
+        maxFuelKg: 2600,
+        milFuelBurnPerSec: 0.9,
+        abFuelBurnPerSec: 4.5,
+        radarRange: 4400,
+        radarFovCos: 0.6,
+        rcs: 0.62,
+        vtolCapable: false,
+        swingWing: false,
+        thrustVectoring: false,
+        carrierCapable: false,
+        awacsRadius: 0,
+        tankerRadius: 0,
+      };
+    case 'MQ9':
+      return {
+        role: 'ATTACKER',
+        aircraftClass: 'ATTACKER',
+        classLabelKo: '공격기 · 전폭기',
+        roleLabelKo: '중고도 무장 정찰 무인기 (UCAV)',
+        specialLabelKo: '초저피탐 RCS 0.18 · 극대 연비 · 헬파이어 ×8',
+        factionHint: 'WEST',
+        maxHp: 78,
+        cruiseSpeed: 105,
+        burnerSpeed: 138,
+        minSpeed: 30,
+        maxSpeed: 155,
+        accelRate: 0.72,
+        climbRate: 0.72,
+        maxPosG: 4.0,
+        maxNegG: -1.5,
+        pitchRate: 1.55,
+        rollRate: 1.95,
+        yawRate: 0.95,
+        maxFuelKg: 1750,
+        milFuelBurnPerSec: 0.18,
+        abFuelBurnPerSec: 0.18,
+        radarRange: 6800,
+        radarFovCos: 0.42,
+        rcs: 0.18,
         vtolCapable: false,
         swingWing: false,
         thrustVectoring: false,

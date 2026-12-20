@@ -123,13 +123,13 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({ hud, onClose
     ctx.fillStyle = 'rgba(7, 13, 21, 0.25)';
     ctx.fillRect(0, 0, size, size);
 
-    // 2. 5 km Tactical Grid
+    // 2. 10 km Tactical Grid
     ctx.strokeStyle = 'rgba(57, 255, 136, 0.14)';
     ctx.lineWidth = 1;
     ctx.font = '10px "JetBrains Mono", monospace';
     ctx.fillStyle = 'rgba(148, 163, 184, 0.75)';
 
-    for (let m = -15000; m <= 15000; m += 5000) {
+    for (let m = -30000; m <= 30000; m += 10000) {
       const p = worldToCanvas(m, m, size);
       ctx.beginPath();
       ctx.moveTo(p.x, 0);

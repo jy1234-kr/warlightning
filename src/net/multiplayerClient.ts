@@ -305,7 +305,7 @@ export class MultiplayerClient {
   public sendFireCannon(
     muzzlePos: Vec3,
     dir: Vec3,
-    kind: Exclude<ProjectileKind, 'FLAK'> = 'CANNON',
+    kind: ProjectileKind = 'CANNON',
   ): void {
     this.send({ type: 'fire_cannon', kind, muzzlePos, dir });
   }

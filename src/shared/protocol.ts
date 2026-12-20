@@ -2,6 +2,7 @@ export * from './aircraftCatalog';
 export * from './aircraftMods';
 export * from './maps';
 export * from './pilotEconomy';
+export * from './weaponStats';
 
 import type {
   AiRole,
@@ -505,7 +506,7 @@ export type ClientMessage =
     }
   | {
       type: 'fire_cannon';
-      kind?: Exclude<ProjectileKind, 'FLAK'>;
+      kind?: ProjectileKind;
       muzzlePos: Vec3;
       dir: Vec3;
     }
