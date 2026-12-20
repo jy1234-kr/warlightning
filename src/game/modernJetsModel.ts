@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { TeamId, UnitType } from '../shared/protocol';
+import { isAfterburnerCapableUnit, type TeamId, type UnitType } from '../shared/protocol';
 import {
   addDetailedCockpitAssembly,
   addWingtipNavLights,
@@ -965,32 +965,84 @@ export function createModernJetModel(
     }
   }
 
-  // 9. Landing Gear + Wheel Struts & Gear Doors
+  // 9. Landing Gear + Wheel Struts & Gear Doors (anchored flush to belly, wing-root, or nacelles)
   const gearGroup = new THREE.Group();
   const strutMat = track(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.32, metalness: 0.78 }));
   const tireMat = track(new THREE.MeshStandardMaterial({ color: 0x15181e, roughness: 0.9, metalness: 0.04 }));
-  const strutGeo = track(new THREE.CylinderGeometry(0.065, 0.055, 1.15, 8));
-  const wheelGeo = track(new THREE.CylinderGeometry(0.3, 0.3, 0.2, 12).rotateZ(Math.PI / 2));
+  const wheelBottomY = isHeavySupport ? -2.25 : -1.7;
+  const noseGearY = isHeavySupport ? -1.08 : -fuseRad * 0.62;
+  const noseGearZ = isHeavySupport ? -7.2 : unitType === 'AV8B' ? -4.4 : -fuseLen * 0.33;
+  const noseWheelR = isHeavySupport ? 0.3 : 0.27;
+  const noseStrutLen = Math.max(0.65, -wheelBottomY + noseGearY - noseWheelR);
+  const noseStrutGeo = track(new THREE.CylinderGeometry(0.065, 0.055, noseStrutLen, 8));
+  const noseWheelGeo = track(new THREE.CylinderGeometry(noseWheelR, noseWheelR, 0.19, 12).rotateZ(Math.PI / 2));
 
   const noseGearPivot = new THREE.Group();
-  noseGearPivot.position.set(0, -fuseRad * 0.65, -fuseLen * 0.32);
-  noseGearPivot.add(
-    new THREE.Mesh(strutGeo, strutMat).translateY(-0.54),
-    new THREE.Mesh(wheelGeo, tireMat).translateY(-1.08),
-  );
-  const leftMainGearPivot = new THREE.Group();
-  leftMainGearPivot.position.set(-1.35 * scaleFactor, -fuseRad * 0.55, 0.95);
-  leftMainGearPivot.add(
-    new THREE.Mesh(strutGeo, strutMat).translateY(-0.54),
-    new THREE.Mesh(wheelGeo, tireMat).translateY(-1.08),
-  );
-  const rightMainGearPivot = new THREE.Group();
-  rightMainGearPivot.position.set(1.35 * scaleFactor, -fuseRad * 0.55, 0.95);
-  rightMainGearPivot.add(
-    new THREE.Mesh(strutGeo, strutMat).translateY(-0.54),
-    new THREE.Mesh(wheelGeo, tireMat).translateY(-1.08),
-  );
+  noseGearPivot.position.set(0, noseGearY, noseGearZ);
+  noseGearPivot.add(new THREE.Mesh(noseStrutGeo, strutMat).translateY(-noseStrutLen * 0.5));
+  if (isHeavySupport) {
+    for (const nx of [-0.14, 0.14]) {
+      noseGearPivot.add(new THREE.Mesh(noseWheelGeo, tireMat).translateX(nx).translateY(-noseStrutLen));
+    }
+  } else {
+    noseGearPivot.add(new THREE.Mesh(noseWheelGeo, tireMat).translateY(-noseStrutLen));
+  }
+
+  const isUnderBodyIntake =
+    unitType === 'F14' || unitType === 'MIG29' || isFlankerFamily;
+  const mainGearX = isHeavySupport
+    ? 2.25
+    : unitType === 'AV8B'
+      ? 0.48
+      : unitType === 'F14' || isFlankerFamily
+        ? 1.26
+        : 1.04;
+  const mainGearY = isHeavySupport
+    ? -0.06
+    : unitType === 'AV8B'
+      ? -0.44
+      : isUnderBodyIntake
+        ? -0.38
+        : -0.14;
+  const mainGearZ = isHeavySupport ? 1.35 : 0.95;
+  const mainWheelR = isHeavySupport ? 0.35 : 0.3;
+  const mainStrutLen = Math.max(0.65, -wheelBottomY + mainGearY - mainWheelR);
+  const mainStrutGeo = track(new THREE.CylinderGeometry(0.075, 0.065, mainStrutLen, 8));
+  const mainWheelGeo = track(new THREE.CylinderGeometry(mainWheelR, mainWheelR, 0.21, 12).rotateZ(Math.PI / 2));
+
+  const buildMainGear = (side: -1 | 1): THREE.Group => {
+    const piv = new THREE.Group();
+    piv.position.set(side * mainGearX, mainGearY, mainGearZ);
+    piv.add(new THREE.Mesh(mainStrutGeo, strutMat).translateY(-mainStrutLen * 0.5));
+    if (isHeavySupport) {
+      for (const mx of [-0.18, 0.18]) {
+        for (const mz of [-0.34, 0.34]) {
+          piv.add(new THREE.Mesh(mainWheelGeo, tireMat).translateX(mx).translateY(-mainStrutLen).translateZ(mz));
+        }
+      }
+    } else {
+      piv.add(new THREE.Mesh(mainWheelGeo, tireMat).translateY(-mainStrutLen));
+    }
+    return piv;
+  };
+  const leftMainGearPivot = buildMainGear(-1);
+  const rightMainGearPivot = buildMainGear(1);
   gearGroup.add(noseGearPivot, leftMainGearPivot, rightMainGearPivot);
+
+  if (unitType === 'AV8B') {
+    const outStrutLen = 1.24;
+    const outStrutGeo = track(new THREE.CylinderGeometry(0.04, 0.035, outStrutLen, 8));
+    const outWheelGeo = track(new THREE.CylinderGeometry(0.18, 0.18, 0.14, 10).rotateZ(Math.PI / 2));
+    for (const s of [-1, 1]) {
+      const outG = new THREE.Group();
+      outG.position.set(s * 4.3, -0.22, 2.35);
+      outG.add(
+        new THREE.Mesh(outStrutGeo, strutMat).translateY(-outStrutLen * 0.5),
+        new THREE.Mesh(outWheelGeo, tireMat).translateY(-outStrutLen),
+      );
+      gearGroup.add(outG);
+    }
+  }
   root.add(gearGroup);
 
   // 10. Underwing Missiles + Dedicated Underwing / Belly Bomb Racks (Swiveling Pylons on Tornado!)
@@ -1249,15 +1301,25 @@ export function updateModernJetRigAnimation(
     rig.bombMeshes[i].visible = i < bombsRemaining;
   }
 
+  const abCapable = isAfterburnerCapableUnit(rig.unitType);
+  const useBurner = abCapable && afterburner;
   const flicker = 0.92 + Math.sin(time * 47) * 0.08 + Math.cos(time * 71) * 0.05;
-  const thrustScale = afterburner ? 1.56 * flicker : Math.max(0.22, throttle * 0.65 * flicker);
+  const thrustScale = useBurner
+    ? 1.56 * flicker
+    : abCapable
+      ? Math.max(0.22, throttle * 0.65 * flicker)
+      : Math.max(0.14, throttle * 0.42 * flicker);
   for (const cone of rig.afterburnerCones) {
-    cone.visible = throttle > 0.14 || afterburner || vtolHover;
-    cone.scale.set(afterburner ? 1.06 : 0.72, afterburner ? 1.06 : 0.72, thrustScale);
+    cone.visible = abCapable ? throttle > 0.14 || useBurner || vtolHover : throttle > 0.22;
+    cone.scale.set(
+      useBurner ? 1.06 : abCapable ? 0.72 : 0.56,
+      useBurner ? 1.06 : abCapable ? 0.72 : 0.56,
+      thrustScale,
+    );
   }
   for (const core of rig.afterburnerCores) {
-    core.visible = afterburner || throttle > 0.55 || vtolHover;
-    core.scale.set(afterburner ? 1.0 : 0.65, afterburner ? 1.0 : 0.65, thrustScale * 0.95);
+    core.visible = abCapable && (useBurner || throttle > 0.55 || vtolHover);
+    core.scale.set(useBurner ? 1.0 : 0.65, useBurner ? 1.0 : 0.65, thrustScale * 0.95);
   }
 
   rig.pilotGroup.visible = !isCockpitView;

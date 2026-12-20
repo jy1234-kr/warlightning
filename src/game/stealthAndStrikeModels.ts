@@ -255,6 +255,7 @@ export function createStealthStrikeModel(
   let exhaustLocal = new THREE.Vector3(0, 0, 7.6);
   let cockpitEyeLocal = new THREE.Vector3(0, 1.05, -4.4);
   let gearFuseZ = -4.5;
+  let gearNoseY = -0.45;
   let gearMainX = 1.6;
   let gearMainY = -0.58;
 
@@ -468,7 +469,9 @@ export function createStealthStrikeModel(
     exhaustLocal = new THREE.Vector3(0, 0.04, 7.9);
     cockpitEyeLocal = new THREE.Vector3(0, 0.88, -4.5);
     gearFuseZ = -4.9;
-    gearMainX = 1.65;
+    gearNoseY = -0.42;
+    gearMainX = 1.55;
+    gearMainY = -0.06;
   } else if (unitType === 'SU57') {
     // === Su-57 FELON ===
     const fuseLen = 16.4;
@@ -690,7 +693,9 @@ export function createStealthStrikeModel(
     exhaustLocal = new THREE.Vector3(0, 0, 7.8);
     cockpitEyeLocal = new THREE.Vector3(0, 0.88, -4.65);
     gearFuseZ = -4.95;
-    gearMainX = 1.9;
+    gearNoseY = -0.4;
+    gearMainX = 1.22;
+    gearMainY = -0.44;
   } else if (unitType === 'SU24') {
     // === Su-24M FENCER (Variable-Sweep Supersonic Interdictor / Tactical Bomber) ===
     const fuseLen = 16.4;
@@ -957,8 +962,9 @@ export function createStealthStrikeModel(
     exhaustLocal = new THREE.Vector3(0, 0.02, fuseLen * 0.46);
     cockpitEyeLocal = new THREE.Vector3(-0.32, 0.88, -5.25);
     gearFuseZ = -6.2;
-    gearMainX = 1.6;
-    gearMainY = -0.62;
+    gearNoseY = -0.58;
+    gearMainX = 1.08;
+    gearMainY = -0.6;
   } else {
     // === F-117A NIGHTHAWK (Pure Faceted Obsidian Stealth Diamond matching reference photo) ===
     const facetHullMat = track(
@@ -1241,38 +1247,44 @@ export function createStealthStrikeModel(
     exhaustLocal = new THREE.Vector3(0, 0.06, 4.55);
     cockpitEyeLocal = new THREE.Vector3(0, 0.92, -3.55);
     gearFuseZ = -4.2;
+    gearNoseY = -0.06;
     gearMainX = 1.55;
-    gearMainY = -0.26;
+    gearMainY = -0.06;
   }
 
   if (unitType !== 'SU24') {
     addWingtipNavLights(root, leftWingtipLocal.toArray(), rightWingtipLocal.toArray(), track, 0.075);
   }
 
-  // Shared Tricycle Retractable Landing Gear
+  // Shared Tricycle Retractable Landing Gear (flush mounted per airframe)
   const gearGroup = new THREE.Group();
   const strutMat = track(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.34, metalness: 0.78 }));
   const tireMat = track(new THREE.MeshStandardMaterial({ color: 0x15181e, roughness: 0.9, metalness: 0.05 }));
-  const strutGeo = track(new THREE.CylinderGeometry(0.065, 0.055, 1.1, 8));
-  const wheelGeo = track(new THREE.CylinderGeometry(0.29, 0.29, 0.2, 12).rotateZ(Math.PI / 2));
+  const wheelRadius = 0.29;
+  const wheelBottomTarget = -1.68;
+  const noseStrutLen = Math.max(0.75, -wheelBottomTarget + gearNoseY - wheelRadius);
+  const mainStrutLen = Math.max(0.75, -wheelBottomTarget + gearMainY - wheelRadius);
+  const noseStrutGeo = track(new THREE.CylinderGeometry(0.065, 0.055, noseStrutLen, 8));
+  const mainStrutGeo = track(new THREE.CylinderGeometry(0.065, 0.055, mainStrutLen, 8));
+  const wheelGeo = track(new THREE.CylinderGeometry(wheelRadius, wheelRadius, 0.2, 12).rotateZ(Math.PI / 2));
 
   const noseGearPivot = new THREE.Group();
-  noseGearPivot.position.set(0, gearMainY, gearFuseZ);
+  noseGearPivot.position.set(0, gearNoseY, gearFuseZ);
   noseGearPivot.add(
-    new THREE.Mesh(strutGeo, strutMat).translateY(-0.5),
-    new THREE.Mesh(wheelGeo, tireMat).translateY(-1.02),
+    new THREE.Mesh(noseStrutGeo, strutMat).translateY(-noseStrutLen * 0.5),
+    new THREE.Mesh(wheelGeo, tireMat).translateY(-noseStrutLen),
   );
   const leftMainGearPivot = new THREE.Group();
   leftMainGearPivot.position.set(-gearMainX, gearMainY, 0.9);
   leftMainGearPivot.add(
-    new THREE.Mesh(strutGeo, strutMat).translateY(-0.5),
-    new THREE.Mesh(wheelGeo, tireMat).translateY(-1.02),
+    new THREE.Mesh(mainStrutGeo, strutMat).translateY(-mainStrutLen * 0.5),
+    new THREE.Mesh(wheelGeo, tireMat).translateY(-mainStrutLen),
   );
   const rightMainGearPivot = new THREE.Group();
   rightMainGearPivot.position.set(gearMainX, gearMainY, 0.9);
   rightMainGearPivot.add(
-    new THREE.Mesh(strutGeo, strutMat).translateY(-0.5),
-    new THREE.Mesh(wheelGeo, tireMat).translateY(-1.02),
+    new THREE.Mesh(mainStrutGeo, strutMat).translateY(-mainStrutLen * 0.5),
+    new THREE.Mesh(wheelGeo, tireMat).translateY(-mainStrutLen),
   );
   gearGroup.add(noseGearPivot, leftMainGearPivot, rightMainGearPivot);
   root.add(gearGroup);
@@ -1390,7 +1402,7 @@ export function updateStealthStrikeRigAnimation(
   const flicker = 0.92 + Math.sin(time * 47) * 0.08 + Math.cos(time * 71) * 0.05;
   const thrustScale = afterburner ? 1.56 * flicker : Math.max(0.22, throttle * 0.65 * flicker);
   for (const cone of rig.afterburnerCones) {
-    cone.visible = throttle > 0.14 || afterburner;
+    cone.visible = rig.unitType === 'F117' ? throttle > 0.2 : throttle > 0.14 || afterburner;
     if (rig.unitType === 'F117') {
       cone.scale.set(1, 1, 0.7 + throttle * 0.45);
     } else {
@@ -1398,12 +1410,8 @@ export function updateStealthStrikeRigAnimation(
     }
   }
   for (const core of rig.afterburnerCores) {
-    core.visible = afterburner || throttle > 0.55;
-    if (rig.unitType === 'F117') {
-      core.scale.set(1, 1, 0.8 + throttle * 0.3);
-    } else {
-      core.scale.set(afterburner ? 1.0 : 0.65, afterburner ? 1.0 : 0.65, thrustScale * 0.95);
-    }
+    core.visible = rig.unitType !== 'F117' && (afterburner || throttle > 0.55);
+    core.scale.set(afterburner ? 1.0 : 0.65, afterburner ? 1.0 : 0.65, thrustScale * 0.95);
   }
 
   rig.pilotGroup.visible = !isCockpitView;
