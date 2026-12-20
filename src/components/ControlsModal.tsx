@@ -84,7 +84,7 @@ const CONTROL_SECTIONS: ControlSection[] = [
       { keys: 'M', action: '전구 전술 지도 열기 / 닫기' },
       { keys: 'Tab (유지)', action: '전황판 및 격추 기록 확인' },
       { keys: 'N', action: '사운드 음소거 토글' },
-      { keys: 'F1 · ?', action: '이 조작법 표 열기 / 숨기기' },
+      { keys: '/ (?) · `', action: '이 조작법 표 열기 / 숨기기 (크롬북 지원)' },
       { keys: 'Esc', action: '열린 창 닫기 / 일시정지' },
     ],
   },
@@ -113,7 +113,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({ onClose }) => {
             className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs text-slate-100 cursor-pointer whitespace-nowrap"
           >
             <X className="w-3.5 h-3.5" />
-            <span>숨기기 [F1]</span>
+            <span>숨기기 [/ · `]</span>
           </button>
         </div>
 
@@ -145,7 +145,7 @@ export const ControlsModal: React.FC<ControlsModalProps> = ({ onClose }) => {
 
         <div className="mt-3 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
           <span>※ 아군 항공기는 레이더 탐지 거리를 벗어나도 데이터링크(DL)로 레이더·HUD·미니맵에 계속 표시됩니다.</span>
-          <span className="text-slate-300">F1 · ? · Esc 로 빠르게 숨기기</span>
+          <span className="text-slate-300">/ (?) · ` · Esc 로 빠르게 숨기기</span>
         </div>
       </div>
     </div>

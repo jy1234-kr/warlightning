@@ -200,6 +200,35 @@ export class CombatRoomDO {
     await this.ctx.storage.put('roomMeta', serializePersistedRoomMeta(this.room));
   }
 
+  private async removeFromRegistry(roomId: string): Promise<void> {
+    if (!this.env.ROOM_REGISTRY) return;
+    try {
+      const regId = this.env.ROOM_REGISTRY.idFromName('global');
+      const stub = this.env.ROOM_REGISTRY.get(regId);
+      await stub.fetch('https://registry.internal/remove', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ roomId }),
+      });
+    } catch {
+      // Best-effort registry cleanup
+    }
+  }
+
+  private async destroyRoom(roomIdHint?: string): Promise<void> {
+    const targetRoomId = this.room?.roomId || roomIdHint;
+    if (this.room) {
+      this.room.players.clear();
+      this.room = null;
+    }
+    this.tickCount = 0;
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.delete('roomMeta');
+    if (targetRoomId) {
+      await this.removeFromRegistry(targetRoomId);
+    }
+  }
+
   private async ensureAlarmRunning(): Promise<void> {
     const hasHumans = this.ctx.getWebSockets().length > 0;
     if (hasHumans) {
@@ -334,14 +363,20 @@ export class CombatRoomDO {
 
   private async handleDisconnect(ws: CfWebSocket): Promise<void> {
     const attachment = (ws.deserializeAttachment?.() as SocketAttachment | undefined) || {};
-    if (!this.room || !attachment.playerId) return;
-    this.room.players.delete(attachment.playerId);
-    reconcileRoomBots(this.room);
-    const humansLeft = Array.from(this.room.players.values()).filter((p) => !p.isBot).length;
-    if (humansLeft === 0) {
-      this.room.lastEmptyAt = Date.now();
-      await this.ctx.storage.deleteAlarm();
+    const roomIdHint = this.room?.roomId || attachment.roomId;
+    if (this.room && attachment.playerId) {
+      this.room.players.delete(attachment.playerId);
     }
+    const humansLeft = this.room
+      ? Array.from(this.room.players.values()).filter((p) => !p.isBot).length
+      : 0;
+    const activeSockets = this.ctx.getWebSockets().filter((sock) => sock !== ws);
+    if (humansLeft === 0 && activeSockets.length === 0) {
+      await this.destroyRoom(roomIdHint);
+      return;
+    }
+    if (!this.room) return;
+    reconcileRoomBots(this.room);
     await this.persistRoomMeta();
     await this.syncRegistry();
   }
@@ -355,8 +390,13 @@ export class CombatRoomDO {
       if (att?.playerId) activePlayerIds.add(att.playerId);
     }
 
+    const humansLeft = Array.from(this.room.players.values()).filter((p) => !p.isBot).length;
+    if (sockets.length === 0 || (humansLeft === 0 && activePlayerIds.size === 0)) {
+      await this.destroyRoom(this.room.roomId);
+      return;
+    }
     if (activePlayerIds.size === 0) {
-      await this.syncRegistry();
+      await this.ctx.storage.setAlarm(Date.now() + TICK_MS);
       return;
     }
 
