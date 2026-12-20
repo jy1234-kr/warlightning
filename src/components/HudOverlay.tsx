@@ -15,9 +15,11 @@ import {
   AlertTriangle,
   Coins,
   Smartphone,
+  Keyboard,
 } from 'lucide-react';
 import type { CameraMode, HudTelemetry } from '../game/engine';
 import { Minimap } from './Minimap';
+import { ControlsModal } from './ControlsModal';
 import {
   getAircraftFlightSpecs,
   getGameModeMeta,
@@ -182,10 +184,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const [mobileRadarOpen, setMobileRadarOpen] = useState(false);
   const [tacticalOpen, setTacticalOpen] = useState(false);
   const [sysOpen, setSysOpen] = useState(true);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const showScoreboard = tabHeld || rosterPinned;
 
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      if (e.code === 'Escape' && controlsOpen) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setControlsOpen(false);
+        return;
+      }
+      if (!e.repeat && (e.code === 'F1' || e.code === 'Slash')) {
+        e.preventDefault();
+        setControlsOpen((v) => !v);
+        return;
+      }
       if (e.code === 'Tab') {
         e.preventDefault();
         setTabHeld(true);
@@ -197,13 +214,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         setTabHeld(false);
       }
     };
-    window.addEventListener('keydown', onDown);
+    window.addEventListener('keydown', onDown, true);
     window.addEventListener('keyup', onUp);
     return () => {
-      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keydown', onDown, true);
       window.removeEventListener('keyup', onUp);
     };
-  }, []);
+  }, [controlsOpen]);
 
   const specs = getAircraftFlightSpecs(hud.unitType);
   const modeMeta = getGameModeMeta(hud.gameMode);
@@ -491,26 +508,29 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       {hud.targets.map((t) => {
         if (t.team === hud.team) {
           const distLabel = t.distance >= 1000 ? `${(t.distance / 1000).toFixed(1)}KM` : `${t.distance}M`;
+          const beyond = Boolean(t.beyondRadar);
+          const off = !t.onScreen;
           return (
             <div
               key={t.id}
               className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-              style={{ left: t.x, top: t.y }}
+              style={{ left: t.x, top: t.y, opacity: beyond && off ? 0.72 : beyond ? 0.88 : 0.96 }}
             >
               <svg width="24" height="16" viewBox="0 0 24 16" className="mx-auto">
                 <polyline
-                  points="5,4 12,12 19,4"
+                  points={off ? '5,12 12,4 19,12' : '5,4 12,12 19,4'}
                   fill="none"
                   stroke="#38bdf8"
-                  strokeWidth="1.7"
-                  strokeOpacity="0.9"
+                  strokeWidth={off ? '1.5' : '1.7'}
+                  strokeDasharray={beyond ? '3 2' : undefined}
+                  strokeOpacity="0.92"
                 />
               </svg>
               <div
-                className="font-mono-hud text-[9.5px] leading-tight text-center text-sky-300 whitespace-nowrap tabular-nums"
+                className="font-mono-hud text-[9px] leading-tight text-center text-sky-300 whitespace-nowrap tabular-nums"
                 style={hudShadow}
               >
-                {t.callsign} · 아군 · {distLabel}
+                {t.callsign} · {beyond ? '아군 DL' : '아군'} · {distLabel}
               </div>
             </div>
           );
@@ -622,7 +642,21 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </div>
                 <div>
                   {distLabel}
+                  {t.detectSource === 'VISUAL'
+                    ? ' · 시야'
+                    : t.detectSource === 'DATALINK'
+                      ? ' · DL'
+                      : t.kind === 'JET'
+                        ? ' · RDR'
+                        : ''}
                   {t.stealthLowAlt ? ' · 저공은폐' : ''}
+                  {t.isLocked && t.kind === 'JET'
+                    ? isIrLocked || isRadarLocked
+                      ? ' · 락온'
+                      : t.lockProgress > 0.08 || t.radarLockProgress > 0.08
+                        ? ' · 추적중'
+                        : ' · 탐색'
+                    : ''}
                 </div>
               </div>
             </div>
@@ -1142,6 +1176,18 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   THR {hud.engineFlameout ? 'OUT' : hud.vtolHover ? 'VTOL' : hud.afterburner ? 'AB' : `${thrPct}%`}
                 </span>
                 <span className="text-cyan-300">{hud.iasSpeedKnots}KT</span>
+                <span className={hud.engineTemp > 820 ? 'text-rose-400 animate-pulse' : hud.engineTemp > 650 ? 'text-amber-300' : 'text-slate-300'}>
+                  EGT {Math.round(hud.engineTemp)}°C
+                </span>
+                {hud.fuelJettison && (
+                  <span className="text-rose-400 animate-pulse font-extrabold">JETTISON</span>
+                )}
+                {hud.isGliding && (
+                  <span className="text-emerald-300 font-bold">
+                    GLIDE {Math.round(hud.glideRatio ?? 10)}:1
+                    {(hud.updraftMps ?? 0) >= 0.4 ? ` ↑${(hud.updraftMps ?? 0).toFixed(1)}` : ''}
+                  </span>
+                )}
                 <span className={hud.bingoFuel ? 'text-rose-400' : hud.fuelPct <= 35 ? 'text-amber-300' : 'text-slate-200'}>
                   FUEL {hud.fuelPct}%
                 </span>
@@ -1860,7 +1906,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     <polygon points="94,144 98,152 90,152" fill="#39ff88" />
 
                     {hud.radarBlips
-                      .filter((b) => Math.abs(b.relAzimuthDeg) <= 68 || b.isLocked || b.id === activeTargetId)
+                      .filter(
+                        (b) =>
+                          (b.team === hud.team && b.kind === 'JET') ||
+                          Math.abs(b.relAzimuthDeg) <= 68 ||
+                          b.isLocked ||
+                          b.id === activeTargetId,
+                      )
                       .map((b) => {
                         const clampedAz = Math.max(-64, Math.min(64, b.relAzimuthDeg));
                         const fracR = Math.max(0.03, Math.min(1, b.rangeMeters / maxBScopeRange));
@@ -1879,7 +1931,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                         return (
                           <g
                             key={b.id}
-                            opacity={b.staleAlpha ?? 1}
+                            opacity={b.staleAlpha ?? (b.beyondRadar ? 0.85 : 1)}
                             className="cursor-pointer"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -1895,7 +1947,15 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                             {b.kind === 'RUNWAY' || b.kind === 'CARRIER' ? (
                               <rect x={bx - 5.5} y={by - 1.8} width="11" height="3.6" fill={color} fillOpacity="0.8" />
                             ) : isFriendly ? (
-                              <circle cx={bx} cy={by} r={isFocused ? 4.2 : 3} fill="none" stroke={color} strokeWidth="1.5" />
+                              <circle
+                                cx={bx}
+                                cy={by}
+                                r={isFocused ? 4.2 : 3.1}
+                                fill="none"
+                                stroke={color}
+                                strokeDasharray={b.beyondRadar ? '2 1.5' : undefined}
+                                strokeWidth="1.5"
+                              />
                             ) : b.kind === 'SAM' ? (
                               <polygon points={`${bx},${by - 4.5} ${bx + 4},${by + 3.5} ${bx - 4},${by + 3.5}`} fill={color} stroke="#fff" strokeWidth="0.7" />
                             ) : (
@@ -1991,9 +2051,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                               cx={px}
                               cy={py}
                               r={isFocused ? 4.5 : 3.2}
-                              fill={b.viaAwacs ? 'none' : color}
+                              fill={b.viaAwacs || b.beyondRadar ? 'none' : color}
                               stroke={isFocused ? '#fbbf24' : color}
-                              strokeDasharray={b.viaAwacs ? '2 1.5' : undefined}
+                              strokeDasharray={b.viaAwacs || b.beyondRadar ? '2 1.5' : undefined}
                               strokeWidth="1.4"
                             />
                             {isFocused && (
@@ -2344,6 +2404,17 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setControlsOpen((v) => !v)}
+            className={`flex items-center gap-1 px-1.5 py-1 rounded cursor-pointer whitespace-nowrap ${
+              controlsOpen ? 'bg-[#39ff88] text-slate-950 font-bold' : 'bg-slate-800/90 hover:bg-slate-700 text-slate-200'
+            }`}
+            title="조작법 표 열기 / 숨기기 (F1 또는 ?)"
+          >
+            <Keyboard className="w-3 h-3" />
+            <span className="text-[9.5px]">F1</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onCycleCamera()}
             className="flex items-center gap-1 px-1.5 py-1 rounded bg-slate-800/90 hover:bg-slate-700 text-slate-200 cursor-pointer whitespace-nowrap"
             title="시점 전환 (C)"
@@ -2492,6 +2563,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
         </div>
       )}
+
+      {controlsOpen && <ControlsModal onClose={() => setControlsOpen(false)} />}
     </div>
   );
 };

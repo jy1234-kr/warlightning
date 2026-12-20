@@ -82,8 +82,8 @@ export interface SectorSpec {
   radius: number;
 }
 
-export const ARENA_RADIUS = 16500;
-export const MAX_ALTITUDE = 4500;
+export const ARENA_RADIUS = 36000;
+export const MAX_ALTITUDE = 6800;
 export const WATER_LEVEL = 0;
 export const LOW_ALT_STEALTH_AGL = 65;
 
@@ -524,9 +524,9 @@ export function terrainHeightAt(x: number, z: number, mapId: MapId = 'COASTAL'):
     h -= fjordFactor * 195;
   }
 
-  if (dist > 11800 && mapId !== 'NAVAL') {
-    const rim = Math.min(1.75, (dist - 11800) / 4200);
-    h += rim * rim * (360 + 200 * Math.abs(Math.sin(Math.atan2(z, x) * 5)));
+  if (dist > 28000 && mapId !== 'NAVAL') {
+    const rim = Math.min(1.85, (dist - 28000) / 6200);
+    h += rim * rim * (420 + 220 * Math.abs(Math.sin(Math.atan2(z, x) * 5)));
   }
 
   // Generous flat grading plateau around ground runways + deep sea basins for carrier strike groups
@@ -879,20 +879,46 @@ export function createInitialFacilities(mapId: MapId): FacilitySpec[] {
     );
   }
 
+  // War Thunder-style contested frontline artillery & supply columns across wider battlefield
+  if (mapId !== 'NAVAL') {
+    const artyPositions: Array<{ id: string; team: TeamId; x: number; z: number; kind: FacilityKind; label: string; hp: number }> = [
+      { id: 'FAC_BLUE_ARTY_W', team: 'BLUE', x: -3400, z: 1150, kind: 'AA_SITE', label: '블루 서부 전선 야포·방공진지', hp: 900 },
+      { id: 'FAC_BLUE_ARTY_E', team: 'BLUE', x: 3200, z: 1300, kind: 'GROUND_BASE', label: '블루 동부 보급·장갑 집결지', hp: 1150 },
+      { id: 'FAC_RED_ARTY_W', team: 'RED', x: -3200, z: -1300, kind: 'GROUND_BASE', label: '레드 서부 보급·장갑 집결지', hp: 1150 },
+      { id: 'FAC_RED_ARTY_E', team: 'RED', x: 3400, z: -1150, kind: 'AA_SITE', label: '레드 동부 전선 야포·방공진지', hp: 900 },
+    ];
+    for (const a of artyPositions) {
+      const elev = terrainHeightAt(a.x, a.z, mapId);
+      if (elev < 2 && mapId === 'COASTAL') continue;
+      facilities.push({
+        id: a.id,
+        team: a.team,
+        kind: a.kind,
+        labelKo: a.label,
+        x: a.x,
+        y: Math.max(4, elev),
+        z: a.z,
+        yaw: a.team === 'BLUE' ? 0 : Math.PI,
+        radius: 68,
+        maxHp: a.hp,
+      });
+    }
+  }
+
   return facilities;
 }
 
 export function createInitialSectors(mapId: MapId): SectorSpec[] {
   if (mapId === 'NAVAL') {
     return [
-      { id: 'SEC_ALPHA', label: 'A', labelKo: 'A 해역 (서부 환초)', x: -2500, y: 850, z: 200, radius: 1350 },
-      { id: 'SEC_BRAVO', label: 'B', labelKo: 'B 해역 (중앙 공역)', x: 0, y: 950, z: 0, radius: 1450 },
-      { id: 'SEC_CHARLIE', label: 'C', labelKo: 'C 해역 (동부 공역)', x: 2500, y: 850, z: -200, radius: 1350 },
+      { id: 'SEC_ALPHA', label: 'A', labelKo: 'A 해역 (서부 환초)', x: -4200, y: 850, z: 320, radius: 1750 },
+      { id: 'SEC_BRAVO', label: 'B', labelKo: 'B 해역 (중앙 공역)', x: 0, y: 950, z: 0, radius: 1850 },
+      { id: 'SEC_CHARLIE', label: 'C', labelKo: 'C 해역 (동부 공역)', x: 4200, y: 850, z: -320, radius: 1750 },
     ];
   }
   return [
-    { id: 'SEC_ALPHA', label: 'A', labelKo: 'A 거점 (서부 회랑)', x: -2800, y: 900, z: 400, radius: 1350 },
-    { id: 'SEC_BRAVO', label: 'B', labelKo: 'B 거점 (중앙 공역)', x: 0, y: 1050, z: 0, radius: 1450 },
-    { id: 'SEC_CHARLIE', label: 'C', labelKo: 'C 거점 (동부 고지)', x: 2800, y: 900, z: -400, radius: 1350 },
+    { id: 'SEC_ALPHA', label: 'A', labelKo: 'A 거점 (서부 회랑)', x: -4200, y: 900, z: 500, radius: 1750 },
+    { id: 'SEC_BRAVO', label: 'B', labelKo: 'B 거점 (중앙 공역)', x: 0, y: 1050, z: 0, radius: 1850 },
+    { id: 'SEC_CHARLIE', label: 'C', labelKo: 'C 거점 (동부 고지)', x: 4200, y: 900, z: -500, radius: 1750 },
   ];
 }

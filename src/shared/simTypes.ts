@@ -3,8 +3,12 @@ import {
   LOW_ALT_STEALTH_AGL,
   WATER_LEVEL,
   getAircraftFlightSpecs,
+  getBombStats,
+  getCannonStats,
+  getCannonStatsByProjectileKind,
   getLoadoutPreset,
   getMapRunways,
+  getMissileStats,
   terrainHeightAt,
   type AiDifficulty,
   type AiRole,
@@ -172,17 +176,26 @@ export interface RoomState {
   sectorTickAccum: number;
 }
 
-export function getCannonKindForUnit(unitType: UnitType): Exclude<ProjectileKind, 'FLAK'> {
+export function getCannonKindForUnit(unitType: UnitType): ProjectileKind {
   switch (unitType) {
-    case 'A10':
     case 'AC130':
+      return 'M102';
+    case 'A10':
       return 'GAU8';
+    case 'AH64':
+      return 'M230';
+    case 'P51':
+    case 'MQ9':
+      return 'M250';
     case 'AV8B':
     case 'F35':
+    case 'C130':
+    case 'V22':
       return 'GAU12';
     case 'M2000':
       return 'DEFA554';
     case 'MIG29':
+    case 'SU25':
     case 'SU27':
     case 'SU30SM':
     case 'SU34':
@@ -190,6 +203,7 @@ export function getCannonKindForUnit(unitType: UnitType): Exclude<ProjectileKind
     case 'SU57':
     case 'J20':
       return 'GSH30';
+    case 'MIG21':
     case 'MIG31':
     case 'SU24':
     case 'TU160':
@@ -200,6 +214,8 @@ export function getCannonKindForUnit(unitType: UnitType): Exclude<ProjectileKind
       return 'BK27';
     case 'RAFALE':
       return 'GIAT30';
+    case 'AA_VEHICLE':
+      return 'FLAK';
     default:
       return 'CANNON';
   }
@@ -207,61 +223,17 @@ export function getCannonKindForUnit(unitType: UnitType): Exclude<ProjectileKind
 
 export function getProjectileKindForWeapon(
   cannon: import('./protocol').CannonWeaponName,
-): Exclude<ProjectileKind, 'FLAK'> {
-  switch (cannon) {
-    case 'GAU-8':
-      return 'GAU8';
-    case 'GAU-12':
-      return 'GAU12';
-    case 'DEFA-554':
-      return 'DEFA554';
-    case 'GSH-30-1':
-      return 'GSH30';
-    case 'GSH-6-23':
-      return 'GSH23';
-    case 'BK-27':
-      return 'BK27';
-    case 'GIAT-30':
-      return 'GIAT30';
-    case 'CANNON':
-    default:
-      return 'CANNON';
-  }
+): ProjectileKind {
+  return getCannonStats(cannon).projectileKind;
 }
 
 export function getCannonWeaponName(kind: ProjectileKind): Exclude<WeaponName, 'TERRAIN'> {
-  switch (kind) {
-    case 'FLAK':
-      return 'FLAK_35MM';
-    case 'GAU8':
-      return 'GAU-8';
-    case 'GAU12':
-      return 'GAU-12';
-    case 'DEFA554':
-      return 'DEFA-554';
-    case 'GSH30':
-      return 'GSH-30-1';
-    case 'GSH23':
-      return 'GSH-6-23';
-    case 'BK27':
-      return 'BK-27';
-    case 'GIAT30':
-      return 'GIAT-30';
-    case 'CANNON':
-    default:
-      return 'CANNON';
-  }
+  return getCannonStatsByProjectileKind(kind).id;
 }
 
 export function isStandoffBomb(kind: BombKind | null): boolean {
-  return (
-    kind === 'AGM-65' ||
-    kind === 'AGM-86' ||
-    kind === 'TAURUS' ||
-    kind === 'KH-31' ||
-    kind === 'EXOCET' ||
-    kind === 'HARM'
-  );
+  if (!kind) return false;
+  return getBombStats(kind).standoff;
 }
 
 export function getMissileBallistics(kind: MissileKind, seeker: MissileSeekerKind): {
@@ -271,48 +243,18 @@ export function getMissileBallistics(kind: MissileKind, seeker: MissileSeekerKin
   damage: number;
   maxTtl: number;
   startBonus: number;
+  splashRadius: number;
 } {
-  switch (kind) {
-    case 'R-37M':
-      return { maxSpeed: 720, maxTurnRate: 2.7, boostTime: 4.6, damage: 86, maxTtl: 17.5, startBonus: 210 };
-    case 'AIM-54':
-      return { maxSpeed: 685, maxTurnRate: 2.55, boostTime: 4.5, damage: 84, maxTtl: 17.0, startBonus: 200 };
-    case 'R-33':
-      return { maxSpeed: 650, maxTurnRate: 2.4, boostTime: 3.8, damage: 80, maxTtl: 15.5, startBonus: 190 };
-    case 'METEOR':
-      return { maxSpeed: 655, maxTurnRate: 3.6, boostTime: 4.5, damage: 78, maxTtl: 15.5, startBonus: 190 };
-    case 'R-77-1':
-      return { maxSpeed: 615, maxTurnRate: 3.5, boostTime: 3.5, damage: 76, maxTtl: 13.5, startBonus: 185 };
-    case 'R-77':
-    case 'AIM-120':
-    case 'MICA-EM':
-      return { maxSpeed: 590, maxTurnRate: 3.35, boostTime: 3.3, damage: 74, maxTtl: 12.5, startBonus: 180 };
-    case 'R-27ER':
-    case 'SUPER-530D':
-      return { maxSpeed: 575, maxTurnRate: 2.95, boostTime: 3.4, damage: 75, maxTtl: 12.0, startBonus: 175 };
-    case 'AIM-7':
-      return { maxSpeed: 545, maxTurnRate: 2.75, boostTime: 3.1, damage: 72, maxTtl: 11.2, startBonus: 165 };
-    case 'R-40TD':
-      return { maxSpeed: 530, maxTurnRate: 3.1, boostTime: 2.9, damage: 78, maxTtl: 10.2, startBonus: 155 };
-    case 'R-27T':
-      return { maxSpeed: 515, maxTurnRate: 3.5, boostTime: 2.8, damage: 72, maxTtl: 9.8, startBonus: 150 };
-    case 'AIM-9X':
-    case 'R-73':
-    case 'IRIS-T':
-    case 'MICA-IR':
-    case 'MAGIC-2':
-      return { maxSpeed: 495, maxTurnRate: 4.5, boostTime: 2.5, damage: 68, maxTtl: 8.8, startBonus: 145 };
-    case 'SAM':
-    default:
-      return {
-        maxSpeed: seeker === 'RADAR' ? 525 : 485,
-        maxTurnRate: 3.2,
-        boostTime: 2.8,
-        damage: 70,
-        maxTtl: 9.2,
-        startBonus: 155,
-      };
-  }
+  const s = getMissileStats(kind);
+  return {
+    maxSpeed: kind === 'SAM' && seeker === 'RADAR' ? 560 : s.maxSpeed,
+    maxTurnRate: s.maxTurnRate,
+    boostTime: s.boostTime,
+    damage: s.damage,
+    maxTtl: s.maxTtl,
+    startBonus: s.startBonus,
+    splashRadius: s.splashRadius,
+  };
 }
 
 export function getOperationalRunwaySet(room: RoomState): Set<string> {
@@ -343,7 +285,19 @@ export function pickIntactRunway(
       if (carriers.length > 0 && preferredIndex === 0) {
         teamRunways = [...carriers, ...allTeamRunways.filter((r) => !r.isCarrier)];
       }
-    } else if (unitType === 'B52' || unitType === 'E3' || unitType === 'KC135') {
+    } else if (
+      unitType === 'B52' ||
+      unitType === 'B2' ||
+      unitType === 'B21' ||
+      unitType === 'B1B' ||
+      unitType === 'B36' ||
+      unitType === 'TU160' ||
+      unitType === 'C17' ||
+      unitType === 'C130' ||
+      unitType === 'AC130' ||
+      unitType === 'E3' ||
+      unitType === 'KC135'
+    ) {
       const landStrips = allTeamRunways.filter((r) => !r.isCarrier);
       if (landStrips.length > 0) teamRunways = landStrips;
     }

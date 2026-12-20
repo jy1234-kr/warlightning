@@ -40,6 +40,12 @@ import {
   updateNavalAttackRigAnimation,
   type NavalAttackRig,
 } from './navalAttackModels';
+import {
+  createNewFleetModel,
+  isNewFleetType,
+  updateNewFleetRigAnimation,
+  type NewFleetRig,
+} from './newFleetModels';
 
 export interface UnifiedAirRig {
   unitType: UnitType;
@@ -116,9 +122,13 @@ function createLowDetailProxy(unitType: UnitType, team: TeamId): { group: THREE.
     unitType === 'E3' ||
     unitType === 'KC135' ||
     unitType === 'B2' ||
+    unitType === 'B21' ||
     unitType === 'B1B' ||
+    unitType === 'B36' ||
     unitType === 'TU160' ||
-    unitType === 'AC130';
+    unitType === 'AC130' ||
+    unitType === 'C17' ||
+    unitType === 'C130';
   const isDelta =
     unitType === 'RAFALE' ||
     unitType === 'TYPHOON' ||
@@ -126,20 +136,24 @@ function createLowDetailProxy(unitType: UnitType, team: TeamId): { group: THREE.
     unitType === 'GRIPEN' ||
     unitType === 'F117' ||
     unitType === 'B2' ||
+    unitType === 'B21' ||
     unitType === 'J20' ||
+    unitType === 'MIG21' ||
     unitType === 'SR71';
   const isStealth = unitType === 'F22' || unitType === 'SU57' || unitType === 'F35' || unitType === 'J20';
-  const isWideAttack = unitType === 'A6' || unitType === 'EA6B' || unitType === 'EA18G';
+  const isWideAttack = unitType === 'A6' || unitType === 'EA6B' || unitType === 'EA18G' || unitType === 'SU25';
   const span = isHeavy ? 15.5 : isStealth ? 6.8 : isWideAttack ? 6.8 : 5.8;
   const len = isHeavy ? 21 : isStealth ? 15.2 : 13.5;
   const color =
     unitType === 'F117' || unitType === 'B2' || unitType === 'SR71'
       ? 0x1e242d
-      : unitType === 'TU160'
+      : unitType === 'TU160' || unitType === 'B36' || unitType === 'P51'
         ? 0xe2e8f0
-        : team === 'BLUE'
-          ? 0x5c84b0
-          : 0x9b545a;
+        : unitType === 'B21'
+          ? 0xcbd5e1
+          : team === 'BLUE'
+            ? 0x5c84b0
+            : 0x9b545a;
   const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.35 });
 
   const bodyGeo = new THREE.CylinderGeometry(isHeavy ? 0.9 : 0.42, isHeavy ? 1.1 : 0.62, len, 8).rotateX(Math.PI / 2);
@@ -214,7 +228,30 @@ export function createUnifiedAircraftRig(
   let updateFn: UnifiedAirRig['update'];
   let innerDispose: () => void;
 
-  if (isStealthStrikeType(unitType)) {
+  if (isNewFleetType(unitType)) {
+    const rig: NewFleetRig = createNewFleetModel(unitType, team, isSoftwareGl, maxAnisotropy);
+    highDetailGroup = rig.root;
+    leftWingtipLocal = rig.leftWingtipLocal;
+    rightWingtipLocal = rig.rightWingtipLocal;
+    muzzleLocal = rig.muzzleLocal;
+    exhaustLocal = rig.exhaustLocal;
+    cockpitEyeLocal = rig.cockpitEyeLocal;
+    chaseDistance = rig.chaseDistance;
+    chaseHeight = rig.chaseHeight;
+    updateFn = (p) =>
+      updateNewFleetRigAnimation(
+        rig,
+        p.throttle,
+        p.afterburner,
+        p.missilesRemaining,
+        p.bombsRemaining,
+        p.time,
+        p.isCockpitView,
+        p.gearAmount,
+        p.vtolHover,
+      );
+    innerDispose = rig.dispose;
+  } else if (isStealthStrikeType(unitType)) {
     const rig: StealthStrikeRig = createStealthStrikeModel(unitType, team, isSoftwareGl, maxAnisotropy);
     highDetailGroup = rig.root;
     leftWingtipLocal = rig.leftWingtipLocal;

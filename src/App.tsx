@@ -259,6 +259,7 @@ const INITIAL_HUD: HudTelemetry = {
   iasSpeedKmh: 0,
   stalled: false,
   fuelLeaking: false,
+  fuelJettison: false,
   ecmActive: false,
   radarEmitting: true,
   flapsLevel: 0,
