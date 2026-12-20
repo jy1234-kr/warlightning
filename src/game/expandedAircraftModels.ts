@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { TeamId, UnitType } from '../shared/protocol';
+import { isAfterburnerCapableUnit, type TeamId, type UnitType } from '../shared/protocol';
 import {
   addDetailedCockpitAssembly,
   addWingtipNavLights,
@@ -192,7 +192,27 @@ export function createExpandedAircraftModel(
   let cockpitEyeLocal = new THREE.Vector3(0, 1.08, -4.1);
   let canopyPos = new THREE.Vector3(0, 0.72, -3.5);
   let canopyScale = new THREE.Vector3(0.46, 0.42, 1.8);
-  let gearPositions: [number, number, number] = [-3.4, -0.9, -1.6];
+  let gearSpec: {
+    noseY: number;
+    noseZ: number;
+    noseStrutLen: number;
+    mainX: number;
+    mainY: number;
+    mainZ: number;
+    mainStrutLen: number;
+    wheelRadius: number;
+    dualNose?: boolean;
+    bogieMain?: boolean;
+  } = {
+    noseY: -0.38,
+    noseZ: -4.6,
+    noseStrutLen: 1.05,
+    mainX: 1.55,
+    mainY: -0.1,
+    mainZ: 1.3,
+    mainStrutLen: 1.28,
+    wheelRadius: 0.3,
+  };
 
   const addBurnerPair = (xPos: number, yPos: number, zPos: number, radius: number) => {
     const noz = createFeatheredNozzleGroup(radius, radius * 1.16, track, darkMat, steelMat);
@@ -314,7 +334,16 @@ export function createExpandedAircraftModel(
     canopyPos = new THREE.Vector3(0, 0.52, -4.2);
     canopyScale = new THREE.Vector3(0.4, 0.28, 1.4);
     cockpitEyeLocal = new THREE.Vector3(0, 0.9, -4.2);
-    gearPositions = [-2.0, -0.85, -1.6];
+    gearSpec = {
+      noseY: -0.36,
+      noseZ: -4.55,
+      noseStrutLen: 1.05,
+      mainX: 1.48,
+      mainY: -0.06,
+      mainZ: 1.35,
+      mainStrutLen: 1.28,
+      wheelRadius: 0.3,
+    };
 
     for (const x of [-2.4, 2.4, -3.5, 3.5]) {
       const m = createDetailedMissileMesh(x < 0, team, track);
@@ -424,7 +453,16 @@ export function createExpandedAircraftModel(
     canopyPos = new THREE.Vector3(0, 0.48, -6.1);
     canopyScale = new THREE.Vector3(0.4, 0.28, 1.45);
     cockpitEyeLocal = new THREE.Vector3(0, 0.88, -6.0);
-    gearPositions = [-2.2, -0.95, -2.0];
+    gearSpec = {
+      noseY: -0.38,
+      noseZ: -5.85,
+      noseStrutLen: 1.08,
+      mainX: 1.58,
+      mainY: -0.06,
+      mainZ: 1.95,
+      mainStrutLen: 1.32,
+      wheelRadius: 0.32,
+    };
 
     for (const x of [-2.4, 2.4, -3.7, 3.7]) {
       const m = createDetailedMissileMesh(x < 0, team, track);
@@ -588,8 +626,6 @@ export function createExpandedAircraftModel(
     leftDragBot.position.y = -0.14;
     leftDragBot.rotation.x = -0.22;
 
-    addBurnerPair(-2.75, 0.18, 2.75, 0.28);
-    addBurnerPair(2.75, 0.18, 2.75, 0.28);
     root.add(rWing, lWing, hump, rightFlaperon, leftFlaperon, rightDragBot, leftDragBot);
 
     leftWingtipLocal = new THREE.Vector3(-14.4, 0.08, 2.45);
@@ -599,7 +635,18 @@ export function createExpandedAircraftModel(
     canopyPos = new THREE.Vector3(0, 0.42, -4.15);
     canopyScale = new THREE.Vector3(0.42, 0.08, 0.45);
     cockpitEyeLocal = new THREE.Vector3(0, 1.18, -4.25);
-    gearPositions = [-4.2, -1.15, -0.75];
+    gearSpec = {
+      noseY: -0.1,
+      noseZ: -4.65,
+      noseStrutLen: 1.42,
+      mainX: 2.85,
+      mainY: -0.1,
+      mainZ: 0.65,
+      mainStrutLen: 1.38,
+      wheelRadius: 0.32,
+      dualNose: true,
+      bogieMain: true,
+    };
 
     for (const bx of [-1.2, 1.2]) {
       for (const bz of [-0.5, 1.2]) {
@@ -786,7 +833,18 @@ export function createExpandedAircraftModel(
     canopyPos = new THREE.Vector3(0, 0.58, -fuseLen * 0.56 + 3.4);
     canopyScale = new THREE.Vector3(0.76, 0.34, 1.3);
     cockpitEyeLocal = new THREE.Vector3(0, 1.15, -fuseLen * 0.56 + 3.35);
-    gearPositions = [-3.4, -1.5, -1.2];
+    gearSpec = {
+      noseY: -0.72,
+      noseZ: isWhiteSwan ? -8.4 : -7.9,
+      noseStrutLen: 1.08,
+      mainX: 2.08,
+      mainY: -0.96,
+      mainZ: 1.65,
+      mainStrutLen: 0.8,
+      wheelRadius: 0.34,
+      dualNose: true,
+      bogieMain: true,
+    };
 
     for (const bx of [-0.7, 0.7]) {
       for (const bz of [-2.2, 0.4, 3.0]) {
@@ -896,6 +954,19 @@ export function createExpandedAircraftModel(
 
     root.add(fuse, nose, tailCone, rw, lw, fin, rightStab, leftStab, rightFlaperon, leftFlaperon);
 
+    // Signature C-130/AC-130J lower-fuselage wheel sponson fairings housing tandem main gear
+    const sponsonGeo = track(new THREE.BoxGeometry(0.84, 0.96, 4.9));
+    const sponsonNoseGeo = track(new THREE.ConeGeometry(0.46, 1.3, 8).rotateX(-Math.PI / 2));
+    for (const side of [-1, 1]) {
+      const sp = new THREE.Mesh(sponsonGeo, hullMat);
+      sp.position.set(side * 1.44, -0.86, 0.3);
+      const spNose = new THREE.Mesh(sponsonNoseGeo, hullMat);
+      spNose.scale.set(0.9, 1.02, 1.0);
+      spNose.position.set(side * 1.44, -0.86, -2.78);
+      root.add(sp, spNose);
+      shadowMeshes.push(sp);
+    }
+
     leftWingtipLocal = new THREE.Vector3(-12.6, 1.25, -0.8);
     rightWingtipLocal = new THREE.Vector3(12.6, 1.25, -0.8);
     muzzleLocal = new THREE.Vector3(-2.3, -0.4, -2.5);
@@ -903,7 +974,18 @@ export function createExpandedAircraftModel(
     canopyPos = new THREE.Vector3(0, 0.82, -7.85);
     canopyScale = new THREE.Vector3(0.95, 0.38, 1.15);
     cockpitEyeLocal = new THREE.Vector3(0, 1.45, -7.85);
-    gearPositions = [-2.3, -1.75, -0.2];
+    gearSpec = {
+      noseY: -1.16,
+      noseZ: -7.25,
+      noseStrutLen: 0.7,
+      mainX: 1.56,
+      mainY: -1.24,
+      mainZ: 0.35,
+      mainStrutLen: 0.56,
+      wheelRadius: 0.34,
+      dualNose: true,
+      bogieMain: true,
+    };
 
     for (const bx of [-5.6, 5.6, -9.2, 9.2]) {
       const b = createDetailedBombMesh('GBU', team, track);
@@ -1020,7 +1102,16 @@ export function createExpandedAircraftModel(
     canopyPos = new THREE.Vector3(0, 0.46, -4.1);
     canopyScale = new THREE.Vector3(0.4, 0.29, 1.65);
     cockpitEyeLocal = new THREE.Vector3(0, 0.9, -4.3);
-    gearPositions = [-2.4, -0.95, -1.6];
+    gearSpec = {
+      noseY: -0.45,
+      noseZ: -5.1,
+      noseStrutLen: 0.98,
+      mainX: 1.95,
+      mainY: -0.04,
+      mainZ: 0.85,
+      mainStrutLen: 1.33,
+      wheelRadius: 0.32,
+    };
 
     for (const x of [-2.3, 2.3, -3.5, 3.5]) {
       const m = createDetailedMissileMesh(x < 0, team, track);
@@ -1109,7 +1200,18 @@ export function createExpandedAircraftModel(
     canopyPos = new THREE.Vector3(0, 0.46, -7.8);
     canopyScale = new THREE.Vector3(0.38, 0.24, 1.4);
     cockpitEyeLocal = new THREE.Vector3(0, 0.84, -7.8);
-    gearPositions = [-2.2, -1.05, -0.5];
+    gearSpec = {
+      noseY: -0.52,
+      noseZ: -8.2,
+      noseStrutLen: 1.15,
+      mainX: 1.85,
+      mainY: -0.06,
+      mainZ: 1.55,
+      mainStrutLen: 1.53,
+      wheelRadius: 0.34,
+      dualNose: true,
+      bogieMain: true,
+    };
 
     for (const x of [-1.4, 1.4]) {
       const m = createDetailedMissileMesh(true, team, track);
@@ -1156,29 +1258,65 @@ export function createExpandedAircraftModel(
     );
   }
 
-  // Landing gear rig
+  // Landing gear rig (flush belly/wing/nacelle/sponson attachments per aircraft)
   const gearGroup = new THREE.Group();
   const noseGearPivot = new THREE.Group();
-  noseGearPivot.position.set(0, gearPositions[1] * 0.45, -4.6);
-  const ngStrut = new THREE.Mesh(track(new THREE.CylinderGeometry(0.08, 0.08, 1.15, 8)), steelMat);
-  ngStrut.position.y = -0.52;
-  const ngWheel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.28, 0.28, 0.22, 12).rotateZ(Math.PI / 2)), darkMat);
-  ngWheel.position.y = -1.1;
-  noseGearPivot.add(ngStrut, ngWheel);
+  noseGearPivot.position.set(0, gearSpec.noseY, gearSpec.noseZ);
+  const ngStrut = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.075, 0.065, gearSpec.noseStrutLen, 8)),
+    steelMat,
+  );
+  ngStrut.position.y = -gearSpec.noseStrutLen * 0.5;
+  noseGearPivot.add(ngStrut);
+  const noseWheelRadius = Math.max(0.24, gearSpec.wheelRadius * 0.82);
+  const ngWheelGeo = track(
+    new THREE.CylinderGeometry(noseWheelRadius, noseWheelRadius, 0.18, 12).rotateZ(Math.PI / 2),
+  );
+  const noseWheelY = -(gearSpec.noseStrutLen + (gearSpec.wheelRadius - noseWheelRadius));
+  if (gearSpec.dualNose) {
+    for (const nx of [-0.14, 0.14]) {
+      const w = new THREE.Mesh(ngWheelGeo, darkMat);
+      w.position.set(nx, noseWheelY, 0);
+      noseGearPivot.add(w);
+    }
+  } else {
+    const ngWheel = new THREE.Mesh(ngWheelGeo, darkMat);
+    ngWheel.position.y = noseWheelY;
+    noseGearPivot.add(ngWheel);
+  }
 
-  const leftMainGearPivot = new THREE.Group();
-  leftMainGearPivot.position.set(gearPositions[0], gearPositions[1] * 0.45, gearPositions[2]);
-  const lgStrut = new THREE.Mesh(track(new THREE.CylinderGeometry(0.1, 0.1, 1.25, 8)), steelMat);
-  lgStrut.position.y = -0.56;
-  const lgWheel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.36, 0.36, 0.26, 12).rotateZ(Math.PI / 2)), darkMat);
-  lgWheel.position.y = -1.18;
-  leftMainGearPivot.add(lgStrut, lgWheel);
+  const buildMainGearPivot = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * gearSpec.mainX, gearSpec.mainY, gearSpec.mainZ);
+    const strut = new THREE.Mesh(
+      track(new THREE.CylinderGeometry(0.095, 0.085, gearSpec.mainStrutLen, 8)),
+      steelMat,
+    );
+    strut.position.y = -gearSpec.mainStrutLen * 0.5;
+    pivot.add(strut);
+    const wGeo = track(
+      new THREE.CylinderGeometry(gearSpec.wheelRadius, gearSpec.wheelRadius, 0.22, 12).rotateZ(Math.PI / 2),
+    );
+    if (gearSpec.bogieMain) {
+      const offsetsZ = [-0.38, 0.38];
+      const offsetsX = unitType === 'AC130' ? [0] : [-0.2, 0.2];
+      for (const bx of offsetsX) {
+        for (const bz of offsetsZ) {
+          const w = new THREE.Mesh(wGeo, darkMat);
+          w.position.set(bx, -gearSpec.mainStrutLen, bz);
+          pivot.add(w);
+        }
+      }
+    } else {
+      const w = new THREE.Mesh(wGeo, darkMat);
+      w.position.y = -gearSpec.mainStrutLen;
+      pivot.add(w);
+    }
+    return pivot;
+  };
 
-  const rightMainGearPivot = new THREE.Group();
-  rightMainGearPivot.position.set(-gearPositions[0], gearPositions[1] * 0.45, gearPositions[2]);
-  const rgStrut = lgStrut.clone();
-  const rgWheel = lgWheel.clone();
-  rightMainGearPivot.add(rgStrut, rgWheel);
+  const leftMainGearPivot = buildMainGearPivot(-1);
+  const rightMainGearPivot = buildMainGearPivot(1);
 
   gearGroup.add(noseGearPivot, leftMainGearPivot, rightMainGearPivot);
   root.add(gearGroup);
@@ -1233,7 +1371,7 @@ export function updateExpandedAircraftRigAnimation(
   gearAmount = 0,
   wingSweep = 0.25,
 ): void {
-  const showFlame = afterburner && throttle > 0.72 && rig.unitType !== 'AC130';
+  const showFlame = isAfterburnerCapableUnit(rig.unitType) && afterburner && throttle > 0.72;
   const pulse = 1 + Math.sin(time * 48) * 0.08 + Math.cos(time * 73) * 0.05;
   const lenScale = showFlame ? (0.85 + throttle * 0.65) * pulse : 0.01;
   for (const c of rig.afterburnerCones) {
@@ -1289,11 +1427,16 @@ export function updateExpandedAircraftRigAnimation(
   }
 
   const gAmt = THREE.MathUtils.clamp(gearAmount, 0, 1);
+  const retract = 1 - gAmt;
   rig.gearGroup.visible = gAmt > 0.04;
   if (rig.gearGroup.visible) {
-    rig.noseGearPivot.rotation.x = (1 - gAmt) * 1.45;
-    rig.leftMainGearPivot.rotation.x = -(1 - gAmt) * 1.38;
-    rig.rightMainGearPivot.rotation.x = -(1 - gAmt) * 1.38;
+    const tuckScale = THREE.MathUtils.clamp(gAmt * 1.45, 0.22, 1);
+    rig.noseGearPivot.rotation.x = -retract * 1.45;
+    rig.noseGearPivot.scale.setScalar(tuckScale);
+    rig.leftMainGearPivot.rotation.x = -retract * 1.38;
+    rig.leftMainGearPivot.scale.setScalar(tuckScale);
+    rig.rightMainGearPivot.rotation.x = -retract * 1.38;
+    rig.rightMainGearPivot.scale.setScalar(tuckScale);
   }
 
   rig.canopyMesh.visible = !isCockpitView;

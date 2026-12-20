@@ -67,6 +67,7 @@ export interface UnifiedAirRig {
     gearAmount: number;
     vtolHover: boolean;
     wingSweep: number;
+    airbrake?: boolean;
   }) => void;
   dispose: () => void;
 }
@@ -601,6 +602,60 @@ export function createUnifiedAircraftRig(
     innerDispose = rig.dispose;
   }
 
+  // Articulated Dorsal Speedbrake / Airbrake Assembly (visible deployment on spine when braking)
+  const isHeavyAirframe = chaseDistance > 30;
+  const abScale = isHeavyAirframe ? 1.45 : 1.0;
+  const abZ = Math.min(exhaustLocal.z - 2.35 * abScale, cockpitEyeLocal.z + 3.45 * abScale);
+  const abY = isHeavyAirframe ? 1.35 : 0.72;
+  const abGroup = new THREE.Group();
+  abGroup.position.set(0, abY, abZ);
+
+  const abBayGeo = new THREE.BoxGeometry(0.86 * abScale, 0.06, 1.48 * abScale);
+  const abBayMat = new THREE.MeshStandardMaterial({
+    color: 0x3b1818,
+    roughness: 0.75,
+    metalness: 0.35,
+  });
+  const abBay = new THREE.Mesh(abBayGeo, abBayMat);
+  abBay.position.set(0, -0.02, 0.74 * abScale);
+  abBay.visible = false;
+
+  const abHinge = new THREE.Group();
+  const abPanelGeo = new THREE.BoxGeometry(0.92 * abScale, 0.065, 1.56 * abScale);
+  const abPanelMat = new THREE.MeshStandardMaterial({
+    color: team === 'BLUE' ? 0x64748b : 0x57534e,
+    roughness: 0.44,
+    metalness: 0.55,
+  });
+  const abPanel = new THREE.Mesh(abPanelGeo, abPanelMat);
+  abPanel.position.set(0, 0.02, 0.78 * abScale);
+
+  const abEdgeGeo = new THREE.BoxGeometry(0.94 * abScale, 0.025, 0.14 * abScale);
+  const abEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    roughness: 0.4,
+    metalness: 0.3,
+  });
+  const abEdge = new THREE.Mesh(abEdgeGeo, abEdgeMat);
+  abEdge.position.set(0, 0.01, 1.5 * abScale);
+
+  const abStrutGeo = new THREE.CylinderGeometry(0.032 * abScale, 0.032 * abScale, 0.72 * abScale, 6);
+  const abStrutMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.25,
+    metalness: 0.85,
+  });
+  const abStrut = new THREE.Mesh(abStrutGeo, abStrutMat);
+  abStrut.position.set(0, -0.26 * abScale, 0.85 * abScale);
+  abStrut.rotation.x = 0.42;
+  abStrut.visible = false;
+
+  abHinge.add(abPanel, abEdge, abStrut);
+  abGroup.add(abBay, abHinge);
+  highDetailGroup.add(abGroup);
+
+  let airbrakeAmount = 0;
+
   if (enableLod) {
     lod.addLevel(highDetailGroup, 0);
     lod.addLevel(proxy.group, 1450);
@@ -621,8 +676,25 @@ export function createUnifiedAircraftRig(
     cockpitEyeLocal,
     chaseDistance,
     chaseHeight,
-    update: updateFn,
+    update: (params) => {
+      updateFn(params);
+      const targetAb = params.airbrake ? 1 : 0;
+      airbrakeAmount += (targetAb - airbrakeAmount) * 0.18;
+      if (Math.abs(targetAb - airbrakeAmount) < 0.005) airbrakeAmount = targetAb;
+      abGroup.visible = !params.isCockpitView && airbrakeAmount > 0.02;
+      abBay.visible = airbrakeAmount > 0.06;
+      abStrut.visible = airbrakeAmount > 0.12;
+      abHinge.rotation.x = airbrakeAmount * 0.82;
+    },
     dispose: () => {
+      abBayGeo.dispose();
+      abBayMat.dispose();
+      abPanelGeo.dispose();
+      abPanelMat.dispose();
+      abEdgeGeo.dispose();
+      abEdgeMat.dispose();
+      abStrutGeo.dispose();
+      abStrutMat.dispose();
       innerDispose();
       proxy.dispose();
     },

@@ -29,6 +29,7 @@ import {
   getUnitNameKo,
   getUnitShortKo,
   getPilotCredits,
+  isAfterburnerCapableUnit,
   calculateModUpgradeCost,
   purchaseAndSaveMod,
   type AircraftClassId,
@@ -157,17 +158,19 @@ export const AircraftModdingModal: React.FC<Props> = ({
     maxBombs: 0,
   });
 
+  const hasAfterburner = isAfterburnerCapableUnit(selectedUnit);
+
   useEffect(() => {
     livePreviewRef.current = {
       testThrottle,
-      testAfterburner,
+      testAfterburner: hasAfterburner && testAfterburner,
       testWingSweep,
       testGearDown,
       autoRotate,
       totalMissiles: (modConfig.maxIrMissiles || 0) + (modConfig.maxRadarMissiles || 0),
       maxBombs: modConfig.maxBombs || 0,
     };
-  }, [testThrottle, testAfterburner, testWingSweep, testGearDown, autoRotate, modConfig.maxIrMissiles, modConfig.maxRadarMissiles, modConfig.maxBombs]);
+  }, [hasAfterburner, testThrottle, testAfterburner, testWingSweep, testGearDown, autoRotate, modConfig.maxIrMissiles, modConfig.maxRadarMissiles, modConfig.maxBombs]);
 
   // Camera Orbit state
   const orbitState = useRef({
@@ -609,18 +612,24 @@ export const AircraftModdingModal: React.FC<Props> = ({
         <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
           {/* Interactive Rig Test Toggles */}
           <div className="flex flex-wrap items-center gap-2 pointer-events-auto bg-[#09121d]/90 border border-slate-700/80 backdrop-blur-md px-3 py-1.5 rounded-lg shadow-xl text-xs">
-            <button
-              type="button"
-              onClick={() => setTestAfterburner(!testAfterburner)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded border font-bold transition-all ${
-                testAfterburner
-                  ? 'bg-amber-500/25 border-amber-400 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.4)]'
-                  : 'bg-slate-800/70 border-slate-700 text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Flame className="w-3.5 h-3.5" />
-              <span>애프터버너 점화 {testAfterburner ? 'ON' : 'OFF'}</span>
-            </button>
+            {hasAfterburner ? (
+              <button
+                type="button"
+                onClick={() => setTestAfterburner(!testAfterburner)}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded border font-bold transition-all ${
+                  testAfterburner
+                    ? 'bg-amber-500/25 border-amber-400 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.4)]'
+                    : 'bg-slate-800/70 border-slate-700 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>애프터버너 점화 {testAfterburner ? 'ON' : 'OFF'}</span>
+              </button>
+            ) : (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded border bg-slate-900/70 border-slate-800 text-slate-400 font-bold">
+                <span>비후연기 엔진 (터보프롭/아음속)</span>
+              </div>
+            )}
 
             <button
               type="button"
@@ -854,7 +863,7 @@ export const AircraftModdingModal: React.FC<Props> = ({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-slate-400 block mb-1">
-                      최고 속도 (버너 가동)
+                      {hasAfterburner ? '최고 속도 (버너 가동)' : '최고 속도 (최대 추력)'}
                       <span className="text-slate-500 ml-1">
                         ({Math.round(modConfig.burnerSpeed * 3.6)} km/h · Mach{' '}
                         {(modConfig.burnerSpeed / 340).toFixed(2)})
@@ -1421,40 +1430,42 @@ export const AircraftModdingModal: React.FC<Props> = ({
                       <div className="flex items-center gap-2">
                         <input
                           type="range"
-                          min="4"
-                          max="60"
-                          step="2"
+                          min="0.5"
+                          max="12"
+                          step="0.1"
                           value={modConfig.milFuelBurnPerSec}
                           onChange={(e) =>
-                            setModConfig({ ...modConfig, milFuelBurnPerSec: parseInt(e.target.value, 10) })
+                            setModConfig({ ...modConfig, milFuelBurnPerSec: parseFloat(e.target.value) })
                           }
                           className="flex-1 accent-cyan-400 cursor-pointer"
                         />
-                        <span className="w-14 text-right font-bold text-cyan-300">
-                          {modConfig.milFuelBurnPerSec} kg/s
+                        <span className="w-16 text-right font-bold text-cyan-300">
+                          {Number(modConfig.milFuelBurnPerSec).toFixed(1)} kg/s
                         </span>
                       </div>
                     </div>
 
-                    <div>
-                      <label className="text-slate-400 block mb-1">애프터버너 연비</label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="range"
-                          min="15"
-                          max="160"
-                          step="5"
-                          value={modConfig.abFuelBurnPerSec}
-                          onChange={(e) =>
-                            setModConfig({ ...modConfig, abFuelBurnPerSec: parseInt(e.target.value, 10) })
-                          }
-                          className="flex-1 accent-cyan-400 cursor-pointer"
-                        />
-                        <span className="w-14 text-right font-bold text-cyan-300">
-                          {modConfig.abFuelBurnPerSec} kg/s
-                        </span>
+                    {hasAfterburner && (
+                      <div>
+                        <label className="text-slate-400 block mb-1">애프터버너 연비</label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="range"
+                            min="0.5"
+                            max="35"
+                            step="0.5"
+                            value={modConfig.abFuelBurnPerSec}
+                            onChange={(e) =>
+                              setModConfig({ ...modConfig, abFuelBurnPerSec: parseFloat(e.target.value) })
+                            }
+                            className="flex-1 accent-cyan-400 cursor-pointer"
+                          />
+                          <span className="w-16 text-right font-bold text-cyan-300">
+                            {Number(modConfig.abFuelBurnPerSec).toFixed(1)} kg/s
+                          </span>
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 </div>
               </div>

@@ -14,7 +14,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import type { HudTelemetry, TouchAction, TouchInputState } from '../game/engine';
-import { getAircraftFlightSpecs, getWeaponShortKo } from '../shared/protocol';
+import { getAircraftFlightSpecs, getWeaponShortKo, isAfterburnerCapableUnit } from '../shared/protocol';
 
 interface MobileControlsProps {
   hud: HudTelemetry;
@@ -24,7 +24,6 @@ interface MobileControlsProps {
   onDisableTouchUi: () => void;
 }
 
-const NO_AB_UNITS = new Set(['A10', 'B52', 'E3', 'KC135', 'AV8B']);
 const STICK_DEADZONE = 0.08;
 const STICK_MAX_RADIUS = 44;
 
@@ -42,7 +41,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const isAa = hud.unitType === 'AA_VEHICLE';
   const hasBombs = hud.maxBombs > 0 && hud.bombKind !== null;
   const hasBvrRadar = hud.maxRadarMissiles > 0 && hud.radarMissileKind !== null;
-  const hasAfterburner = !isAa && !NO_AB_UNITS.has(hud.unitType);
+  const hasAfterburner = isAfterburnerCapableUnit(hud.unitType);
   const specs = getAircraftFlightSpecs(hud.unitType);
   const lockThreshold = isAa ? 0.7 : 0.85;
   const isIrLocked = hud.lockProgress >= lockThreshold && Boolean(hud.lockedTargetId);
@@ -142,11 +141,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     const normFactor = (mag - STICK_DEADZONE) / (1 - STICK_DEADZONE);
     const ux = (nx / mag) * normFactor;
     const uy = (ny / mag) * normFactor;
-    // Match desktop mapping: W/Up -> +pitch, A/Left -> +roll, D/Right -> -roll
+    // Match desktop mapping: W/Up -> +pitch, A/Left -> -roll, D/Right -> +roll
     onTouchInput({
       active: true,
       pitch: clamp(-uy, -1, 1),
-      roll: clamp(-ux, -1, 1),
+      roll: clamp(ux, -1, 1),
     });
   };
 
@@ -534,18 +533,6 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onPointerDown={handleYawDown(1)}
-                onPointerUp={handleYawUp}
-                onPointerCancel={handleYawUp}
-                className={`w-12 py-1 rounded border text-[9.5px] font-bold cursor-pointer ${
-                  yawHeld === 1 ? 'border-sky-300 text-sky-100' : 'border-slate-600/75 text-slate-300'
-                }`}
-                style={{ backgroundColor: yawHeld === 1 ? 'rgba(14, 72, 110, 0.9)' : 'rgba(8, 16, 26, 0.72)' }}
-              >
-                ◀ Y
-              </button>
-              <button
-                type="button"
                 onPointerDown={handleYawDown(-1)}
                 onPointerUp={handleYawUp}
                 onPointerCancel={handleYawUp}
@@ -553,6 +540,18 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                   yawHeld === -1 ? 'border-sky-300 text-sky-100' : 'border-slate-600/75 text-slate-300'
                 }`}
                 style={{ backgroundColor: yawHeld === -1 ? 'rgba(14, 72, 110, 0.9)' : 'rgba(8, 16, 26, 0.72)' }}
+              >
+                ◀ Y
+              </button>
+              <button
+                type="button"
+                onPointerDown={handleYawDown(1)}
+                onPointerUp={handleYawUp}
+                onPointerCancel={handleYawUp}
+                className={`w-12 py-1 rounded border text-[9.5px] font-bold cursor-pointer ${
+                  yawHeld === 1 ? 'border-sky-300 text-sky-100' : 'border-slate-600/75 text-slate-300'
+                }`}
+                style={{ backgroundColor: yawHeld === 1 ? 'rgba(14, 72, 110, 0.9)' : 'rgba(8, 16, 26, 0.72)' }}
               >
                 Y ▶
               </button>

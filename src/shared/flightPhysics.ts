@@ -8,7 +8,7 @@ import type {
 import { clamp, rotateVecByQuat, vecDot, vecLen, vecNorm } from './simMath';
 import { derivePartFlightEffects } from './damageModel';
 
-export const GRAVITY_ACCEL = 19.6; // Tuned for game world spatial scale (m/s^2)
+export const GRAVITY_ACCEL = 9.81; // Real Earth gravity (m/s^2)
 
 export interface AerodynamicInput {
   pitchCmd: number; // -1..1
@@ -220,33 +220,51 @@ export function stepFixedWingFlight(
   const aoaStallFactor = clamp((Math.abs(aoaDeg) - aero.stallAoaDeg) / 14, 0, 1);
   const stallIntensity = stalled ? clamp(Math.max(speedStallFactor, aoaStallFactor), 0.08, 1) : 0;
 
-  // Dynamic pressure Q scaling for aerodynamic control authority
-  const refSpeed = Math.max(55, spec.cruiseSpeed);
+  // Dynamic pressure Q scaling for aerodynamic control authority (agile and responsive)
   const dynamicAuthority = clamp(
-    (iasSpeed / Math.max(48, spec.minSpeed * 1.15 + 32)) * (0.45 + 0.55 * densityRatio),
-    vtolActive ? 0.65 : 0.16,
-    1.18,
+    (iasSpeed / Math.max(44, spec.minSpeed * 0.98 + 22)) * (0.62 + 0.38 * densityRatio),
+    vtolActive ? 0.72 : 0.48,
+    1.08,
   );
   // Subtle high-Mach control stiffening (aircraft feel weightier at top speed)
-  const highSpeedStiff = mach > 1.35 ? clamp(1.12 - (mach - 1.35) * 0.28, 0.72, 1.0) : 1.0;
+  const highSpeedStiff = mach > 1.35 ? clamp(1.12 - (mach - 1.35) * 0.2, 0.78, 1.0) : 1.0;
 
+  // Responsive, well-balanced angular rates: crisp dogfight turns & effortless Q/E left-right yaw
   const pitchRate =
-    spec.pitchRate * effects.pitchAuthority * dynamicAuthority * highSpeedStiff * (stalled ? 0.55 : 1.0);
+    spec.pitchRate * 0.78 * effects.pitchAuthority * dynamicAuthority * highSpeedStiff * (stalled ? 0.65 : 1.0);
   const rollRate =
-    spec.rollRate * effects.rollAuthority * dynamicAuthority * (stalled ? 0.5 : 1.0);
-  const yawRate = spec.yawRate * effects.yawAuthority * dynamicAuthority;
+    spec.rollRate * 0.74 * effects.rollAuthority * dynamicAuthority * (stalled ? 0.62 : 1.0);
+  const yawRate = spec.yawRate * 1.08 * effects.yawAuthority * dynamicAuthority;
 
-  // G-blackout degrades pilot input precision when gStamina gets very low
-  const pilotEfficiency = prev.gStamina < 22 ? clamp(0.45 + (prev.gStamina / 22) * 0.55, 0.45, 1) : 1.0;
+  // Smooth progressive curve: fine precision near center, full authority on hold
+  const curveCmd = (v: number) => {
+    const c = clamp(v, -1, 1);
+    return 0.82 * c + 0.18 * Math.sign(c) * c * c;
+  };
 
-  let dPitch = input.pitchCmd * pitchRate * pilotEfficiency * dt;
-  let dRoll = -input.rollCmd * rollRate * pilotEfficiency * dt;
-  let dYaw = -input.yawCmd * yawRate * dt;
+  // G-load control authority degradation: minimal (keeps high responsiveness even under G-strain)
+  const pilotEfficiency = prev.gStamina < 15 ? clamp(0.84 + (prev.gStamina / 15) * 0.16, 0.84, 1) : 1.0;
 
-  // Stall nose-drop & asymmetric wing drop physics
+  let dPitch = curveCmd(input.pitchCmd) * pitchRate * pilotEfficiency * dt;
+  let dRoll = -curveCmd(input.rollCmd) * rollRate * pilotEfficiency * dt;
+  let dYaw = -curveCmd(input.yawCmd) * yawRate * dt;
+  let dWorldTurnYaw = 0;
+
+  // Fly-by-wire (FBW) stability augmentation — strong coordinated left/right bank-to-turn around WORLD Y axis
+  if (!prev.onGround && !vtolActive) {
+    // 1. Coordinated Turn around WORLD up-axis so banking left/right carves a crisp left/right turn
+    const bankMagnitude = -right.y; // + when right wing down (banking right)
+    dWorldTurnYaw = -bankMagnitude * clamp(30.0 / Math.max(58, airSpeed), 0.18, 0.56) * dt;
+
+    // 2. Gentle wing-leveler ONLY when nearly wings-level AND hands completely off
+    if (Math.abs(input.rollCmd) < 0.03 && Math.abs(input.pitchCmd) < 0.03 && Math.abs(right.y) < 0.2) {
+      dRoll += -right.y * 0.34 * dt;
+    }
+  }
+
+  // Smooth aerodynamic stall nose-drop (predictable recovery, no chaotic jerk)
   if (stalled && !prev.onGround) {
-    dPitch -= stallIntensity * 0.68 * dt; // Aerodynamic nose drop helps recovery
-    dRoll += (Math.sin(env.timeSec * 3.1) > 0 ? 1 : -1) * stallIntensity * 0.85 * dt;
+    dPitch -= stallIntensity * 0.42 * dt;
   }
 
   // Wing damage asymmetry & weather turbulence in flight
@@ -255,26 +273,35 @@ export function stepFixedWingFlight(
     dPitch += turbPitch * dt;
   }
 
-  // Ground steering restrictions
+  // Ground steering: zero rotation when stationary, smooth progressive nosewheel authority on roll, wings-level stabilization
   if (prev.onGround) {
-    dRoll = 0;
+    const groundSpeed = Math.hypot(vel.x, vel.z);
+    dRoll = -clamp(right.y, -0.5, 0.5) * 6.0 * dt;
     const minRotateSpeed = Math.max(38, spec.minSpeed * 0.62);
     if (airSpeed < minRotateSpeed && !vtolActive) {
-      dPitch = Math.min(dPitch, 0);
+      dPitch = Math.min(dPitch, 0) - clamp(fwd.y, -0.45, 0.45) * 4.5 * dt;
     } else if (input.pitchCmd > 0.05) {
-      // Allow rotation at takeoff speed while nose cannot slam into ground
       dPitch = Math.max(0, dPitch);
     } else {
-      dPitch = 0;
+      dPitch = -clamp(fwd.y, -0.45, 0.45) * 3.5 * dt;
     }
-    dYaw = -input.yawCmd * Math.max(0.55, spec.yawRate * 0.72) * dt * clamp(airSpeed / 18, 0.2, 1.0);
+    const combinedSteer = clamp(input.yawCmd + input.rollCmd * 0.85, -1, 1);
+    const groundSpeedSteer =
+      groundSpeed < 1.2
+        ? 0
+        : clamp((groundSpeed - 1.2) / 14, 0, 1.0) * clamp(1.15 - groundSpeed / 130, 0.4, 1.0);
+    dYaw = -combinedSteer * Math.max(0.75, spec.yawRate * 0.9) * dt * groundSpeedSteer;
   }
 
-  // Apply local rotations smoothly
+  // Apply local body rotations (yaw, pitch, roll), then world-Y coordinated turn
   const qYaw = axisAngleQuat({ x: 0, y: 1, z: 0 }, dYaw);
   const qPitch = axisAngleQuat({ x: 1, y: 0, z: 0 }, dPitch);
   const qRoll = axisAngleQuat({ x: 0, y: 0, z: 1 }, dRoll);
   quat = normalizeQuat(mulQuat(quat, mulQuat(mulQuat(qYaw, qPitch), qRoll)));
+  if (Math.abs(dWorldTurnYaw) > 1e-6) {
+    const qWorldTurn = axisAngleQuat({ x: 0, y: 1, z: 0 }, dWorldTurnYaw);
+    quat = normalizeQuat(mulQuat(qWorldTurn, quat));
+  }
 
   // Recompute body frame vectors after rotation
   fwd = vecNorm(rotateVecByQuat({ x: 0, y: 0, z: -1 }, quat));
@@ -303,31 +330,35 @@ export function stepFixedWingFlight(
   // Thrust curve: altitude density + service ceiling lapse + engine health
   const ceilingRatio = clamp((pos.y - aero.serviceCeilingM * 0.72) / (aero.serviceCeilingM * 0.45), 0, 1);
   const thrustDensityFactor = (0.38 + 0.62 * densityRatio) * (1 - ceilingRatio * 0.52);
-  const speedRatioToBurner = airSpeed / Math.max(80, spec.burnerSpeed);
-  const topSpeedFactor = clamp(1.18 - speedRatioToBurner * 0.35, 0.35, 1.15);
 
-  const rawThrustMag = canBurn
-    ? (15 + throttle * 39) *
-      spec.accelRate *
-      (afterburner ? 1.48 : 1.0) *
-      effects.thrustMult *
-      thrustDensityFactor *
-      topSpeedFactor
-    : 0;
+  const targetCruise = Math.max(70, spec.cruiseSpeed);
+  const targetBurner = Math.max(targetCruise * 1.15, spec.burnerSpeed);
+
+  // Smooth realistic thrust profile: 0% throttle = zero forward push so aircraft can fully park/stop
+  const throttleNorm = throttle <= 0.03 ? 0 : (throttle - 0.03) / 0.97;
+  const milMaxAccel = 22 * spec.accelRate * effects.thrustMult * thrustDensityFactor;
+  const burnerRatio = clamp((targetBurner * targetBurner) / (targetCruise * targetCruise), 1.0, 2.8);
+  const thrustBaseAccel =
+    throttleNorm *
+    22 *
+    spec.accelRate *
+    (afterburner ? burnerRatio : 1.0) *
+    effects.thrustMult *
+    thrustDensityFactor;
+  const rawThrustMag = canBurn ? thrustBaseAccel : 0;
 
   // Lift & Drag forces
-  // Nominal level flight weight = GRAVITY_ACCEL
   const flapLiftBonus = flapsLevel === 2 ? 0.46 : flapsLevel === 1 ? 0.24 : 0;
   const clBase = clamp((aoaDeg + 2.2) * aero.clSlope, -1.1, 1.45) + flapLiftBonus;
   const clEffective = isAoaStall ? clBase * (0.48 + 0.52 * (1 - aoaStallFactor)) : clBase;
 
-  // Wings generate lift proportional to q = rho * IAS^2
-  const stallCruiseRef = Math.max(58, spec.cruiseSpeed * 0.64);
+  // Wings generate lift proportional to q = rho * IAS^2 anchored to real stall/approach speed
+  const stallCruiseRef = Math.max(60, spec.minSpeed > 0 ? spec.minSpeed * 1.65 : 95);
   const liftNormSpeed = (iasSpeed / stallCruiseRef) * (iasSpeed / stallCruiseRef);
   const wingLiftMag =
     (prev.onGround && airSpeed < 34) || vtolActive
       ? 0
-      : clamp(liftNormSpeed * (0.62 + 0.52 * Math.max(0, clEffective)), 0, 6.2) *
+      : clamp(liftNormSpeed * (0.62 + 0.52 * Math.max(0, clEffective)), 0, 5.2) *
         GRAVITY_ACCEL *
         effects.liftMult *
         aero.wingLoadingFactor;
@@ -335,8 +366,8 @@ export function stepFixedWingFlight(
   // Induced & parasitic drag
   const flapDrag = flapsLevel === 2 ? 0.032 : flapsLevel === 1 ? 0.015 : 0;
   const gearDrag = gearDown ? 0.022 : 0;
-  const brakeDrag = airbrake ? 0.055 : 0;
-  const waveDrag = mach > 0.96 ? clamp((mach - 0.96) * 0.045, 0, 0.04) : 0;
+  const brakeDrag = airbrake ? 0.12 : 0;
+  const waveDrag = mach > 0.96 ? clamp((mach - 0.96) * 0.04, 0, 0.035) : 0;
   const totalCd =
     aero.cd0 +
     aero.inducedDragK * clEffective * clEffective +
@@ -345,55 +376,68 @@ export function stepFixedWingFlight(
     brakeDrag +
     waveDrag;
 
-  // Calibrated drag keeps top speed aligned cleanly with spec.maxSpeed / spec.burnerSpeed
-  const dragScale = (totalCd / Math.max(0.01, aero.cd0)) * 0.095 * densityRatio * (airSpeed / Math.max(85, refSpeed));
-  const dragAccelMag = airSpeed * clamp(dragScale, 0.01, 1.85);
+  // Single continuous quadratic drag anchored permanently to cruiseSpeed (NO jump when toggling afterburner!)
+  const cdRatio = totalCd / Math.max(0.01, aero.cd0);
+  const kQuad = Math.max(0.00008, milMaxAccel / (targetCruise * targetCruise));
+  const baseQuadDrag = kQuad * airSpeed * airSpeed * (0.82 + 0.18 * cdRatio);
+  const extraDecelDrag =
+    airSpeed * ((airbrake ? 0.34 : 0) + (gearDown ? 0.035 : 0) + flapsLevel * 0.016) +
+    (airbrake ? 9.0 : 0);
+  const dragAccelMag = clamp(baseQuadDrag + extraDecelDrag, 0, Math.min(airSpeed * 0.42 + 9, 52));
 
-  // Decompose velocity toward aircraft flight path (weathercock stability aligns flight path smoothly with nose unless stalling)
+  // Decompose velocity toward aircraft flight path (crisp weathercock stability aligns flight path with nose)
   const flowDir = airSpeed > 6 ? vecNorm(airVel) : fwd;
   const alignRate = prev.onGround
-    ? 12.0
-    : (stalled ? 0.75 : 2.35 + spec.climbRate * 0.45) * effects.pitchDamping * clamp(densityRatio * 1.15, 0.35, 1.0);
+    ? 14.0
+    : (stalled ? 1.2 : 5.4 + spec.climbRate * 0.8) * effects.pitchDamping * clamp(densityRatio * 1.15, 0.48, 1.0);
 
   // Force accumulation
-  let ax = fwd.x * rawThrustMag - flowDir.x * dragAccelMag;
-  let ay = fwd.y * rawThrustMag - flowDir.y * dragAccelMag - GRAVITY_ACCEL;
-  let az = fwd.z * rawThrustMag - flowDir.z * dragAccelMag;
+  let ax = vtolActive ? 0 : fwd.x * rawThrustMag - flowDir.x * dragAccelMag;
+  let ay = vtolActive ? -GRAVITY_ACCEL : fwd.y * rawThrustMag - flowDir.y * dragAccelMag - GRAVITY_ACCEL;
+  let az = vtolActive ? 0 : fwd.z * rawThrustMag - flowDir.z * dragAccelMag;
 
-  // Wing lift along local aircraft up vector + level flight lift assist so pitch holds nose/attitude predictably
+  // Wing lift along local aircraft up vector + smooth level flight lift across turns
   const desiredSpeedAlongFwd = vecDot(vel, fwd);
   if (!vtolActive && !prev.onGround) {
-    // Redirect velocity smoothly toward forward vector (simulating aerodynamic angle-of-attack weathercocking + lift)
     const targetVx = fwd.x * airSpeed + windX;
     const targetVy = fwd.y * airSpeed;
     const targetVz = fwd.z * airSpeed + windZ;
-    const kAlign = clamp(alignRate * dt, 0, 0.32);
+    const kAlign = clamp(alignRate * dt, 0, 0.48);
     vel.x += (targetVx - vel.x) * kAlign;
     vel.y += (targetVy - vel.y) * kAlign;
     vel.z += (targetVz - vel.z) * kAlign;
 
-    // Net vertical wing support vs gravity based on bank angle and airspeed
-    const speedLiftAuthority = clamp((iasSpeed - Math.max(35, effectiveStallSpeed * 0.78)) / Math.max(32, effectiveStallSpeed * 0.45 + 32), 0, 1);
-    const bankCos = clamp(up.y, -0.3, 1);
+    // Smooth vertical wing support that doesn't plummet wildly during steep banked turns
+    const speedLiftAuthority = clamp(
+      (iasSpeed - Math.max(32, effectiveStallSpeed * 0.75)) / Math.max(30, effectiveStallSpeed * 0.42 + 28),
+      0,
+      1,
+    );
+    const bankFactor = clamp(0.45 + 0.55 * Math.max(0, up.y), 0.35, 1.0);
     const wingSupport =
-      (1 - stallIntensity * 0.65) *
+      (1 - stallIntensity * 0.6) *
       speedLiftAuthority *
       effects.liftMult *
-      clamp(0.75 + 0.35 * densityRatio, 0.4, 1.1) *
+      clamp(0.8 + 0.25 * densityRatio, 0.45, 1.05) *
       GRAVITY_ACCEL *
-      Math.max(0.15, bankCos);
+      bankFactor;
     ay += wingSupport;
-    // Slight wing lift contribution when banking hard (pulling turns)
-    const bankLiftSide = Math.max(0, 1 - Math.abs(up.y)) * wingLiftMag * 0.12;
+    // Gentle turning lift along local wing-up during steep banks
+    const bankLiftSide = Math.max(0, 1 - Math.abs(up.y)) * wingLiftMag * 0.08;
     ax += up.x * bankLiftSide;
     az += up.z * bankLiftSide;
   } else if (vtolActive) {
-    // Harrier VTOL vertical vectored thrust counteracts gravity cleanly
-    const hoverThrust = GRAVITY_ACCEL * (0.62 + throttle * 0.85) * effects.thrustMult;
-    ay += hoverThrust + input.pitchCmd * 7.5;
-    ax += fwd.x * (throttle * 14 - airVel.x * 0.65);
-    az += fwd.z * (throttle * 14 - airVel.z * 0.65);
-    vel.y *= Math.max(0, 1 - 1.2 * dt);
+    // Harrier / F-35B VTOL vertical thrust hovers level at idle throttle and stops cleanly in mid-air
+    const hoverClimb = input.pitchCmd * 11.5;
+    ay += GRAVITY_ACCEL * (canBurn ? 1.0 : 0.4) + hoverClimb;
+    const vtolHorizDamp = throttle <= 0.05 ? 2.6 : 1.15;
+    ax += fwd.x * (throttleNorm * 26) - airVel.x * vtolHorizDamp;
+    az += fwd.z * (throttleNorm * 26) - airVel.z * vtolHorizDamp;
+    vel.y *= Math.max(0, 1 - 1.6 * dt);
+    if (throttle <= 0.05 && Math.hypot(vel.x, vel.z) < 0.75) {
+      vel.x = 0;
+      vel.z = 0;
+    }
   }
 
   // Carrier catapult launch assist
@@ -402,27 +446,36 @@ export function stepFixedWingFlight(
     az += fwd.z * 46;
   }
 
-  // Ground roll, wheel braking, arresting hook
+  // Ground roll, wheel braking, full stop & arresting hook
   if (prev.onGround) {
     ay = Math.max(0, ay);
-    const brakeDecel = input.wheelBrake || (throttle < 0.08 && airbrake) ? 26 : 4.2;
+    const braking = input.wheelBrake || throttle <= 0.04;
+    const brakeDecel = input.wheelBrake ? 42 : throttle <= 0.04 ? 18 : 4.2;
     const rollVelMag = Math.hypot(vel.x, vel.z);
-    if (rollVelMag > 0.1) {
+    if (braking && rollVelMag < 1.2) {
+      vel.x = 0;
+      vel.z = 0;
+      if (rawThrustMag <= 1.0) {
+        ax = 0;
+        az = 0;
+      }
+    } else if (rollVelMag > 0.05) {
       const decel = Math.min(rollVelMag, brakeDecel * dt);
-      vel.x -= (vel.x / rollVelMag) * decel;
-      vel.z -= (vel.z / rollVelMag) * decel;
+      const nextMag = Math.max(0, desiredSpeedAlongFwd - decel);
+      vel.x = fwd.x * nextMag;
+      vel.z = fwd.z * nextMag;
+    } else {
+      vel.x = fwd.x * Math.max(0, desiredSpeedAlongFwd);
+      vel.z = fwd.z * Math.max(0, desiredSpeedAlongFwd);
     }
-    // Align ground velocity with nosewheel heading
-    vel.x = fwd.x * Math.max(0, desiredSpeedAlongFwd);
-    vel.z = fwd.z * Math.max(0, desiredSpeedAlongFwd);
   }
 
   vel.x += ax * dt;
   vel.y += ay * dt;
   vel.z += az * dt;
 
-  // Enforce physical aircraft speed ceiling gently via aerodynamic envelope
-  const maxTrueSpeed = spec.maxSpeed * (afterburner ? 1.04 : 0.88) * (effects.thrustMult * 0.4 + 0.6);
+  // Enforce structural overspeed envelope gently while letting drag decelerate naturally when AB cuts off
+  const maxTrueSpeed = Math.max(spec.maxSpeed * 1.04, spec.burnerSpeed * 1.06);
   const newSpeed = vecLen(vel);
   if (newSpeed > maxTrueSpeed) {
     const scale = maxTrueSpeed / newSpeed;
@@ -507,24 +560,37 @@ export function stepFixedWingFlight(
     : 0;
 
   // G-load & G-stamina simulation
-  const turnAccel = Math.abs(input.pitchCmd * pitchRate) * airSpeed;
+  // Aerodynamic normal G-load felt by pilot along local up-axis
+  const normalTurnG = (input.pitchCmd * pitchRate * airSpeed) / GRAVITY_ACCEL;
+  // FBW G-limiter prevents pilot from accidentally exceeding aircraft rating in level flight
+  const fbwGLimit = spec.maxPosG;
   const rawG = onGround
     ? 1.0
-    : clamp(up.y + (input.pitchCmd >= 0 ? 1 : -1) * (turnAccel / GRAVITY_ACCEL) * 0.92, spec.maxNegG - 1.2, spec.maxPosG + 2.5);
-  const gLoad = prev.gLoad + (rawG - prev.gLoad) * clamp(dt * 8, 0, 1);
+    : clamp(
+        up.y + normalTurnG * 0.36,
+        spec.maxNegG,
+        fbwGLimit + (mach > 1.4 ? 1.0 : 0.4),
+      );
+  const gLoad = prev.gLoad + (rawG - prev.gLoad) * clamp(dt * 6.5, 0, 1);
 
+  // Modern combat flight suit + pilot stamina
+  // Trained fighter pilots sustain 7.0G easily; stamina drains only under extreme sustained >7.2G or <-2.2G
   let gStamina = prev.gStamina;
-  if (gLoad > 5.4 || gLoad < -1.8) {
-    const excess = gLoad > 5.4 ? gLoad - 5.4 : Math.abs(gLoad + 1.8) * 1.4;
-    gStamina = clamp(gStamina - excess * 8.5 * dt, 0, 100);
+  if (gLoad > 7.2) {
+    const excess = gLoad - 7.2;
+    gStamina = clamp(gStamina - excess * 2.2 * dt, 0, 100);
+  } else if (gLoad < -2.2) {
+    const excess = Math.abs(gLoad + 2.2);
+    gStamina = clamp(gStamina - excess * 2.8 * dt, 0, 100);
   } else {
-    gStamina = clamp(gStamina + 14.5 * dt, 0, 100);
+    // Fast stamina recovery when relaxing Gs (<6.0G)
+    gStamina = clamp(gStamina + 22.0 * dt, 0, 100);
   }
 
-  // Structural Over-G wing stress when pulling past aircraft's structural limit
+  // Structural Over-G wing stress: only when pulling > 135% of airframe structural rating
   let overGEventDamage = 0;
-  if (!onGround && (gLoad > spec.maxPosG * 1.15 || gLoad < spec.maxNegG * 1.22)) {
-    overGEventDamage = clamp((Math.abs(gLoad) - spec.maxPosG) * 14 * dt, 1, 18);
+  if (!onGround && (gLoad > spec.maxPosG * 1.35 || gLoad < spec.maxNegG * 1.4)) {
+    overGEventDamage = clamp((Math.abs(gLoad) - spec.maxPosG * 1.35) * 8.0 * dt, 1, 12);
   }
 
   return {

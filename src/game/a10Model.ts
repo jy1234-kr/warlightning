@@ -485,7 +485,7 @@ export function updateA10RigAnimation(
   }
 
   const flicker = 0.9 + Math.sin(time * 42) * 0.1;
-  const exhaustScale = afterburner ? 1.25 * flicker : Math.max(0.25, throttle * 0.75 * flicker);
+  const exhaustScale = Math.max(0.22, throttle * 0.72 * flicker);
   rig.leftExhaustGlow.scale.set(0.85, 0.85, exhaustScale);
   rig.rightExhaustGlow.scale.set(0.85, 0.85, exhaustScale);
 

@@ -69,8 +69,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 1.05,
     yawRate: 0.55,
     maxFuelKg: 181000, // 181 tons fuel capacity
-    milFuelBurnPerSec: 38,
-    abFuelBurnPerSec: 38,
+    milFuelBurnPerSec: 4.8,
+    abFuelBurnPerSec: 4.8,
     radarRange: 160000, // AN/APQ-166 multimode radar 160km
     radarFovCos: 0.5,
     rcs: 2.5, // 100+ m² RCS
@@ -102,8 +102,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 2.85,
     yawRate: 0.98,
     maxFuelKg: 12100, // 12.1 tons internal fuel
-    milFuelBurnPerSec: 24,
-    abFuelBurnPerSec: 82,
+    milFuelBurnPerSec: 2.4,
+    abFuelBurnPerSec: 10.5,
     radarRange: 140000, // Leninets V-004 phased array 140km
     radarFovCos: 0.48,
     rcs: 1.15,
@@ -135,8 +135,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 2.9,
     yawRate: 0.95,
     maxFuelKg: 7350,
-    milFuelBurnPerSec: 25,
-    abFuelBurnPerSec: 92,
+    milFuelBurnPerSec: 2.1,
+    abFuelBurnPerSec: 9.6,
     radarRange: 160000, // AWG-9 / APG-71 pulse-Doppler 160km+
     radarFovCos: 0.46,
     rcs: 1.25,
@@ -168,8 +168,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.35,
     yawRate: 1.05,
     maxFuelKg: 6100,
-    milFuelBurnPerSec: 23,
-    abFuelBurnPerSec: 84,
+    milFuelBurnPerSec: 1.85,
+    abFuelBurnPerSec: 8.8,
     radarRange: 150000, // AN/APG-63(V)3 AESA 150km
     radarFovCos: 0.46,
     rcs: 1.05,
@@ -201,8 +201,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 2.45,
     yawRate: 0.82,
     maxFuelKg: 16350, // Massive fuel for high Mach dash
-    milFuelBurnPerSec: 32,
-    abFuelBurnPerSec: 115,
+    milFuelBurnPerSec: 3.2,
+    abFuelBurnPerSec: 15.5,
     radarRange: 220000, // Zaslon-AM phased array 200km+
     radarFovCos: 0.42,
     rcs: 1.45,
@@ -234,8 +234,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.5,
     yawRate: 1.25,
     maxFuelKg: 11500,
-    milFuelBurnPerSec: 25,
-    abFuelBurnPerSec: 88,
+    milFuelBurnPerSec: 2.1,
+    abFuelBurnPerSec: 9.4,
     radarRange: 250000, // Irbis-E passive electronically scanned array 250km
     radarFovCos: 0.42,
     rcs: 0.95,
@@ -267,8 +267,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 2.65,
     yawRate: 1.15,
     maxFuelKg: 4990,
-    milFuelBurnPerSec: 15,
-    abFuelBurnPerSec: 15,
+    milFuelBurnPerSec: 0.85,
+    abFuelBurnPerSec: 0.85,
     radarRange: 45000,
     radarFovCos: 0.6,
     rcs: 1.35,
@@ -300,8 +300,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.65,
     yawRate: 1.12,
     maxFuelKg: 3200,
-    milFuelBurnPerSec: 19,
-    abFuelBurnPerSec: 68,
+    milFuelBurnPerSec: 0.95,
+    abFuelBurnPerSec: 4.8,
     radarRange: 110000, // APG-68(V)9 radar 110km
     radarFovCos: 0.5,
     rcs: 0.85,
@@ -333,8 +333,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.75,
     yawRate: 1.18,
     maxFuelKg: 4700,
-    milFuelBurnPerSec: 18,
-    abFuelBurnPerSec: 66,
+    milFuelBurnPerSec: 1.4,
+    abFuelBurnPerSec: 6.6,
     radarRange: 160000, // Thales RBE2 AESA 160km
     radarFovCos: 0.45,
     rcs: 0.55, // Low RCS canard delta
@@ -366,8 +366,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.85,
     yawRate: 1.2,
     maxFuelKg: 5000,
-    milFuelBurnPerSec: 19,
-    abFuelBurnPerSec: 72,
+    milFuelBurnPerSec: 1.45,
+    abFuelBurnPerSec: 6.8,
     radarRange: 180000, // Captor-E AESA 180km
     radarFovCos: 0.44,
     rcs: 0.58,
@@ -399,8 +399,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.55,
     yawRate: 1.12,
     maxFuelKg: 5400,
-    milFuelBurnPerSec: 20,
-    abFuelBurnPerSec: 70,
+    milFuelBurnPerSec: 1.65,
+    abFuelBurnPerSec: 7.6,
     radarRange: 160000, // Hanwha Systems AESA 160km
     radarFovCos: 0.45,
     rcs: 0.48, // Low RCS faceted chine stealth geometry
@@ -432,8 +432,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 2.9,
     yawRate: 0.95,
     maxFuelKg: 7100,
-    milFuelBurnPerSec: 24,
-    abFuelBurnPerSec: 86,
+    milFuelBurnPerSec: 1.6,
+    abFuelBurnPerSec: 8.2,
     radarRange: 95000,
     radarFovCos: 0.52,
     rcs: 1.15,
@@ -465,8 +465,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.2,
     yawRate: 1.15,
     maxFuelKg: 3519,
-    milFuelBurnPerSec: 22,
-    abFuelBurnPerSec: 22,
+    milFuelBurnPerSec: 1.1,
+    abFuelBurnPerSec: 1.1,
     radarRange: 75000, // APG-65 radar
     radarFovCos: 0.52,
     rcs: 0.92,
@@ -498,8 +498,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.6,
     yawRate: 1.15,
     maxFuelKg: 3490,
-    milFuelBurnPerSec: 22,
-    abFuelBurnPerSec: 76,
+    milFuelBurnPerSec: 1.35,
+    abFuelBurnPerSec: 6.2,
     radarRange: 85000, // N019 Rubin 85km
     radarFovCos: 0.52,
     rcs: 0.95,
@@ -531,8 +531,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.45,
     yawRate: 1.12,
     maxFuelKg: 9400, // 9.4 tons massive internal fuel
-    milFuelBurnPerSec: 24,
-    abFuelBurnPerSec: 82,
+    milFuelBurnPerSec: 2.05,
+    abFuelBurnPerSec: 9.4,
     radarRange: 110000, // Phazotron N001 110km
     radarFovCos: 0.5,
     rcs: 1.1,
@@ -564,8 +564,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.4,
     yawRate: 1.2,
     maxFuelKg: 9720,
-    milFuelBurnPerSec: 24,
-    abFuelBurnPerSec: 84,
+    milFuelBurnPerSec: 2.1,
+    abFuelBurnPerSec: 9.5,
     radarRange: 140000, // Bars-R N011M PESA 140km
     radarFovCos: 0.46,
     rcs: 1.05,
@@ -597,8 +597,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.45,
     yawRate: 1.08,
     maxFuelKg: 4930,
-    milFuelBurnPerSec: 19,
-    abFuelBurnPerSec: 68,
+    milFuelBurnPerSec: 1.6,
+    abFuelBurnPerSec: 7.2,
     radarRange: 90000, // APG-73 90km
     radarFovCos: 0.52,
     rcs: 0.88,
@@ -630,8 +630,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.35,
     yawRate: 1.08,
     maxFuelKg: 6780,
-    milFuelBurnPerSec: 21,
-    abFuelBurnPerSec: 74,
+    milFuelBurnPerSec: 1.8,
+    abFuelBurnPerSec: 7.8,
     radarRange: 150000, // APG-79 AESA 150km
     radarFovCos: 0.46,
     rcs: 0.72,
@@ -663,8 +663,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.18,
     yawRate: 1.04,
     maxFuelKg: 6530,
-    milFuelBurnPerSec: 21,
-    abFuelBurnPerSec: 72,
+    milFuelBurnPerSec: 1.8,
+    abFuelBurnPerSec: 7.8,
     radarRange: 165000, // APG-79 AESA + ALQ-218 passive EW receiver
     radarFovCos: 0.42,
     rcs: 0.85,
@@ -696,8 +696,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 2.25,
     yawRate: 0.86,
     maxFuelKg: 7230,
-    milFuelBurnPerSec: 17,
-    abFuelBurnPerSec: 24,
+    milFuelBurnPerSec: 1.35,
+    abFuelBurnPerSec: 1.35,
     radarRange: 80000, // APQ-148 attack radar
     radarFovCos: 0.56,
     rcs: 1.25,
@@ -729,8 +729,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 2.05,
     yawRate: 0.8,
     maxFuelKg: 7000,
-    milFuelBurnPerSec: 18,
-    abFuelBurnPerSec: 25,
+    milFuelBurnPerSec: 1.4,
+    abFuelBurnPerSec: 1.4,
     radarRange: 140000, // ALQ-99 wideband EW detection
     radarFovCos: 0.25,
     rcs: 1.3,
@@ -762,8 +762,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.8,
     yawRate: 1.15,
     maxFuelKg: 3160,
-    milFuelBurnPerSec: 18,
-    abFuelBurnPerSec: 64,
+    milFuelBurnPerSec: 1.05,
+    abFuelBurnPerSec: 5.2,
     radarRange: 100000, // RDI radar 100km
     radarFovCos: 0.5,
     rcs: 0.78,
@@ -795,8 +795,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.75,
     yawRate: 1.15,
     maxFuelKg: 3000,
-    milFuelBurnPerSec: 16,
-    abFuelBurnPerSec: 58,
+    milFuelBurnPerSec: 0.95,
+    abFuelBurnPerSec: 4.6,
     radarRange: 120000, // PS-05/A radar 120km
     radarFovCos: 0.48,
     rcs: 0.62,
@@ -828,8 +828,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 1.0,
     yawRate: 0.55,
     maxFuelKg: 65000,
-    milFuelBurnPerSec: 28,
-    abFuelBurnPerSec: 28,
+    milFuelBurnPerSec: 3.4,
+    abFuelBurnPerSec: 3.4,
     radarRange: 400000, // AN/APY-2 360° radar 400km
     radarFovCos: -1.0, // 360 degrees full coverage
     rcs: 2.6,
@@ -861,8 +861,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 1.0,
     yawRate: 0.55,
     maxFuelKg: 90700, // 90.7 tons fuel capacity
-    milFuelBurnPerSec: 30,
-    abFuelBurnPerSec: 30,
+    milFuelBurnPerSec: 3.6,
+    abFuelBurnPerSec: 3.6,
     radarRange: 90000,
     radarFovCos: 0.5,
     rcs: 2.6,
@@ -894,8 +894,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.7,
     yawRate: 1.35,
     maxFuelKg: 8200,
-    milFuelBurnPerSec: 23,
-    abFuelBurnPerSec: 78,
+    milFuelBurnPerSec: 1.95,
+    abFuelBurnPerSec: 8.5,
     radarRange: 210000, // AN/APG-77 AESA LPI 210km+
     radarFovCos: 0.42,
     rcs: 0.08, // 0.0001 m² ultra-stealth frontal RCS
@@ -927,8 +927,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.75,
     yawRate: 1.38,
     maxFuelKg: 10300,
-    milFuelBurnPerSec: 26,
-    abFuelBurnPerSec: 88,
+    milFuelBurnPerSec: 2.1,
+    abFuelBurnPerSec: 9.2,
     radarRange: 220000, // N036 Byelka AESA + L-band array
     radarFovCos: 0.4,
     rcs: 0.14,
@@ -960,8 +960,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 2.55,
     yawRate: 0.88,
     maxFuelKg: 11100,
-    milFuelBurnPerSec: 30,
-    abFuelBurnPerSec: 96,
+    milFuelBurnPerSec: 2.3,
+    abFuelBurnPerSec: 10.2,
     radarRange: 100000, // Orion-A attack/terrain-following radar
     radarFovCos: 0.56,
     rcs: 1.3,
@@ -993,8 +993,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 2.35,
     yawRate: 0.84,
     maxFuelKg: 7600,
-    milFuelBurnPerSec: 18,
-    abFuelBurnPerSec: 18,
+    milFuelBurnPerSec: 1.45,
+    abFuelBurnPerSec: 1.45,
     radarRange: 65000, // FLIR/DLIR passive IRADS precision targeting
     radarFovCos: 0.6,
     rcs: 0.05, // Pure faceted stealth bomber
@@ -1026,8 +1026,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.28,
     yawRate: 1.05,
     maxFuelKg: 8278,
-    milFuelBurnPerSec: 21,
-    abFuelBurnPerSec: 70,
+    milFuelBurnPerSec: 1.55,
+    abFuelBurnPerSec: 6.8,
     radarRange: 170000, // AN/APG-81 AESA 170km
     radarFovCos: 0.42,
     rcs: 0.1, // Very low observable stealth
@@ -1059,8 +1059,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 3.35,
     yawRate: 1.15,
     maxFuelKg: 11300,
-    milFuelBurnPerSec: 25,
-    abFuelBurnPerSec: 84,
+    milFuelBurnPerSec: 2.2,
+    abFuelBurnPerSec: 9.8,
     radarRange: 185000, // Type 1475 AESA 185km
     radarFovCos: 0.42,
     rcs: 0.14,
@@ -1092,8 +1092,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 1.32,
     yawRate: 0.58,
     maxFuelKg: 75750,
-    milFuelBurnPerSec: 32,
-    abFuelBurnPerSec: 32,
+    milFuelBurnPerSec: 3.8,
+    abFuelBurnPerSec: 3.8,
     radarRange: 145000, // AN/APQ-181 LPI AESA
     radarFovCos: 0.48,
     rcs: 0.05, // Flying-wing ultra stealth
@@ -1125,8 +1125,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 1.56,
     yawRate: 0.65,
     maxFuelKg: 88450,
-    milFuelBurnPerSec: 44,
-    abFuelBurnPerSec: 118,
+    milFuelBurnPerSec: 4.5,
+    abFuelBurnPerSec: 18.5,
     radarRange: 140000, // AN/APQ-164 PESA
     radarFovCos: 0.5,
     rcs: 1.35,
@@ -1158,8 +1158,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 1.48,
     yawRate: 0.62,
     maxFuelKg: 148000,
-    milFuelBurnPerSec: 52,
-    abFuelBurnPerSec: 136,
+    milFuelBurnPerSec: 5.5,
+    abFuelBurnPerSec: 24.0,
     radarRange: 155000, // Obzor-K / Novella NV-70
     radarFovCos: 0.5,
     rcs: 1.75,
@@ -1191,8 +1191,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 1.45,
     yawRate: 0.75,
     maxFuelKg: 26800,
-    milFuelBurnPerSec: 20,
-    abFuelBurnPerSec: 20,
+    milFuelBurnPerSec: 1.8,
+    abFuelBurnPerSec: 1.8,
     radarRange: 95000,
     radarFovCos: 0.56,
     rcs: 2.1,
@@ -1224,8 +1224,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 2.85,
     yawRate: 0.9,
     maxFuelKg: 7540,
-    milFuelBurnPerSec: 22,
-    abFuelBurnPerSec: 76,
+    milFuelBurnPerSec: 2.0,
+    abFuelBurnPerSec: 9.8,
     radarRange: 90000, // AN/APQ-120
     radarFovCos: 0.52,
     rcs: 1.25,
@@ -1257,8 +1257,8 @@ export const REAL_WORLD_SPECS: Record<UnitType, AircraftModConfig> = {
     rollRate: 2.15,
     yawRate: 0.78,
     maxFuelKg: 36200,
-    milFuelBurnPerSec: 34,
-    abFuelBurnPerSec: 94,
+    milFuelBurnPerSec: 4.8,
+    abFuelBurnPerSec: 22.0,
     radarRange: 195000, // AN/ASG-18 long-range fire control
     radarFovCos: 0.5,
     rcs: 0.25, // Chined titanium low-RCS airframe

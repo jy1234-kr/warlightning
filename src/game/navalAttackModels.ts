@@ -467,8 +467,8 @@ export function createNavalAttackModel(
     exhaustLocal = new THREE.Vector3(0, -0.22, 3.2);
     cockpitEyeLocal = new THREE.Vector3(-0.34, 1.06, -3.7 - stretch * 0.68);
     noseGearZ = -4.2 - stretch * 0.65;
-    mainGearX = 1.95;
-    mainGearY = -0.38;
+    mainGearX = 1.85;
+    mainGearY = 0.12;
   } else {
     // === EA-18G GROWLER (Two-Seat Super Hornet Electronic Attack Aircraft) ===
     // 1. Sleek Continuous Super Hornet Fuselage
@@ -737,8 +737,8 @@ export function createNavalAttackModel(
     exhaustLocal = new THREE.Vector3(0, 0.04, 6.5);
     cockpitEyeLocal = new THREE.Vector3(0, 0.92, -4.35);
     noseGearZ = -4.85;
-    mainGearX = 1.55;
-    mainGearY = -0.3;
+    mainGearX = 1.45;
+    mainGearY = 0.02;
   }
 
   addWingtipNavLights(
@@ -754,22 +754,27 @@ export function createNavalAttackModel(
   const strutMat = track(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.72 }));
   const tireMat = track(new THREE.MeshStandardMaterial({ color: 0x161a1f, roughness: 0.86 }));
 
+  const noseGearY = unitType === 'EA18G' ? -0.36 : -0.5;
+  const wheelBottomTarget = -1.78;
+  const noseStrutLen = Math.max(0.75, -wheelBottomTarget + noseGearY - 0.24);
+  const mainStrutLen = Math.max(0.75, -wheelBottomTarget + mainGearY - 0.34);
+
   const noseGearPivot = new THREE.Group();
-  noseGearPivot.position.set(0, mainGearY, noseGearZ);
-  const noseStrut = new THREE.Mesh(track(new THREE.CylinderGeometry(0.065, 0.055, 1.0, 8)), strutMat);
-  noseStrut.position.y = -0.5;
+  noseGearPivot.position.set(0, noseGearY, noseGearZ);
+  const noseStrut = new THREE.Mesh(track(new THREE.CylinderGeometry(0.065, 0.055, noseStrutLen, 8)), strutMat);
+  noseStrut.position.y = -noseStrutLen * 0.5;
   const nw1 = new THREE.Mesh(track(new THREE.CylinderGeometry(0.24, 0.24, 0.16, 12).rotateZ(Math.PI / 2)), tireMat);
-  nw1.position.set(-0.1, -0.98, 0);
+  nw1.position.set(-0.1, -noseStrutLen, 0);
   const nw2 = nw1.clone();
   nw2.position.x = 0.1;
   noseGearPivot.add(noseStrut, nw1, nw2);
 
   const leftMainGearPivot = new THREE.Group();
   leftMainGearPivot.position.set(-mainGearX, mainGearY, 1.05);
-  const lmStrut = new THREE.Mesh(track(new THREE.CylinderGeometry(0.085, 0.075, 1.05, 8)), strutMat);
-  lmStrut.position.y = -0.52;
+  const lmStrut = new THREE.Mesh(track(new THREE.CylinderGeometry(0.085, 0.075, mainStrutLen, 8)), strutMat);
+  lmStrut.position.y = -mainStrutLen * 0.5;
   const lmWheel = new THREE.Mesh(track(new THREE.CylinderGeometry(0.34, 0.34, 0.26, 14).rotateZ(Math.PI / 2)), tireMat);
-  lmWheel.position.set(-0.08, -1.06, 0);
+  lmWheel.position.set(-0.08, -mainStrutLen, 0);
   leftMainGearPivot.add(lmStrut, lmWheel);
 
   const rightMainGearPivot = new THREE.Group();
