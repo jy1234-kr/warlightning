@@ -198,7 +198,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         setControlsOpen(false);
         return;
       }
-      if (!e.repeat && (e.code === 'F1' || e.code === 'Slash')) {
+      if (!e.repeat && (e.code === 'Slash' || e.code === 'Backquote')) {
         e.preventDefault();
         setControlsOpen((v) => !v);
         return;
@@ -2408,10 +2408,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             className={`flex items-center gap-1 px-1.5 py-1 rounded cursor-pointer whitespace-nowrap ${
               controlsOpen ? 'bg-[#39ff88] text-slate-950 font-bold' : 'bg-slate-800/90 hover:bg-slate-700 text-slate-200'
             }`}
-            title="조작법 표 열기 / 숨기기 (F1 또는 ?)"
+            title="조작법 표 열기 / 숨기기 (/ 또는 ` 키)"
           >
             <Keyboard className="w-3 h-3" />
-            <span className="text-[9.5px]">F1</span>
+            <span className="text-[9.5px]">?</span>
           </button>
           <button
             type="button"

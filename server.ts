@@ -82,6 +82,16 @@ function getOrCreateLocalRoom(
   return bundle;
 }
 
+function destroyRoomIfEmpty(bundle: LocalRoomBundle): boolean {
+  const humansLeft = Array.from(bundle.state.players.values()).filter((p) => !p.isBot).length;
+  if (humansLeft === 0 && bundle.sockets.size === 0) {
+    bundle.state.players.clear();
+    rooms.delete(bundle.state.roomId);
+    return true;
+  }
+  return false;
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json());
@@ -91,7 +101,9 @@ async function startServer() {
   });
 
   app.get('/api/rooms', (_req, res) => {
-    const list = Array.from(rooms.values()).map((b) => getRoomSummary(b.state));
+    const list = Array.from(rooms.values())
+      .map((b) => getRoomSummary(b.state))
+      .filter((s) => s.humans > 0);
     res.json({ rooms: list });
   });
 
@@ -102,6 +114,19 @@ async function startServer() {
     let currentBundle: LocalRoomBundle | null = null;
     let currentPlayer: ServerPlayer | null = null;
 
+    const detachCurrentPlayer = () => {
+      if (!currentBundle || !currentPlayer) return;
+      const oldBundle = currentBundle;
+      const oldPlayer = currentPlayer;
+      currentBundle = null;
+      currentPlayer = null;
+      oldBundle.state.players.delete(oldPlayer.id);
+      oldBundle.sockets.delete(oldPlayer.id);
+      if (!destroyRoomIfEmpty(oldBundle)) {
+        reconcileRoomBots(oldBundle.state);
+      }
+    };
+
     ws.on('message', (raw) => {
       let msg: ClientMessage;
       try {
@@ -111,6 +136,7 @@ async function startServer() {
       }
 
       if (msg.type === 'join') {
+        detachCurrentPlayer();
         const bundle = getOrCreateLocalRoom(
           msg.roomId || 'ALPHA-1',
           msg.fillBots !== false,
@@ -123,11 +149,6 @@ async function startServer() {
           msg.weather,
           msg.timeOfDay,
         );
-        if (currentBundle && currentPlayer) {
-          currentBundle.state.players.delete(currentPlayer.id);
-          currentBundle.sockets.delete(currentPlayer.id);
-          reconcileRoomBots(currentBundle.state);
-        }
 
         currentBundle = bundle;
         currentPlayer = joinPlayerToRoom(bundle.state, msg, {
@@ -151,27 +172,13 @@ async function startServer() {
       handleRoomMessage(currentBundle.state, currentPlayer, msg, currentBundle.transport);
     });
 
-    ws.on('close', () => {
-      if (currentBundle && currentPlayer) {
-        currentBundle.state.players.delete(currentPlayer.id);
-        currentBundle.sockets.delete(currentPlayer.id);
-        reconcileRoomBots(currentBundle.state);
-        const humansLeft = Array.from(currentBundle.state.players.values()).filter((p) => !p.isBot).length;
-        if (humansLeft === 0) {
-          currentBundle.state.lastEmptyAt = Date.now();
-        }
-      }
-    });
+    ws.on('close', detachCurrentPlayer);
+    ws.on('error', detachCurrentPlayer);
   });
 
   setInterval(() => {
-    const now = Date.now();
-    for (const [roomId, bundle] of rooms) {
-      const humans = Array.from(bundle.state.players.values()).filter((p) => !p.isBot).length;
-      if (humans === 0) {
-        if (now - bundle.state.lastEmptyAt > 60_000) {
-          rooms.delete(roomId);
-        }
+    for (const [, bundle] of rooms) {
+      if (destroyRoomIfEmpty(bundle)) {
         continue;
       }
       tickRoom(bundle.state, bundle.transport, TICK_DT);
